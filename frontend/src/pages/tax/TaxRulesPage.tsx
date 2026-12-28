@@ -5,6 +5,8 @@ import type { ColumnDef } from '@tanstack/react-table'
 import { useEffect, useState } from 'react'
 import { Controller, useForm } from 'react-hook-form'
 import { DataTable } from '../../components/DataTable.tsx'
+import { PageHeader } from '../../components/PageHeader.tsx'
+import { SlideOver } from '../../components/SlideOver.tsx'
 import { listMyOrganizations } from '../../features/organizations/api.ts'
 import { createTaxRule, listTaxRules, updateTaxRule, type TaxRule } from '../../features/tax/api.ts'
 import {
@@ -97,6 +99,7 @@ export function TaxRulesPage() {
     {
       header: 'Rate',
       accessorFn: (rule) => `${fromRateBasisPoints(rule.rateBasisPoints)}%`,
+      cell: (c) => <span className="font-numeric">{c.getValue() as string}</span>,
     },
     {
       header: 'Pricing',
@@ -136,25 +139,39 @@ export function TaxRulesPage() {
   ]
 
   if (currentOrganizationId === null) {
-    return <p className="text-gray-600">Create or select an organization first.</p>
+    return (
+      <div className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6 text-sm text-[var(--color-ink-secondary)]">
+        Create or select an organization first.
+      </div>
+    )
   }
 
   if (!canManage) {
-    return <p className="text-gray-600">You don't have access to tax settings.</p>
+    return (
+      <div className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6 text-sm text-[var(--color-ink-secondary)]">
+        You don't have access to tax settings.
+      </div>
+    )
   }
 
   return (
-    <div>
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold text-gray-900">Tax settings</h1>
-        <Button onClick={() => (showForm ? setShowForm(false) : openCreateForm())}>
-          {showForm ? 'Cancel' : 'New tax rule'}
-        </Button>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Workspace · Tax Engine"
+        title="Tax settings"
+        description="Configure inclusive or exclusive tax rules calculated in integer basis points."
+        actions={<Button onClick={openCreateForm}>New tax rule</Button>}
+      />
 
-      {showForm && (
+      <SlideOver
+        open={showForm}
+        onClose={() => setShowForm(false)}
+        eyebrow={editingRule ? 'Tax Rule · Edit' : 'Tax Rule · New'}
+        title={editingRule ? 'Edit tax rule' : 'New tax rule'}
+        description="Changes apply only to new quotations and invoices; past documents stay snapshotted."
+      >
         <form
-          className="mt-4 flex max-w-md flex-col gap-4 rounded border border-gray-200 bg-white p-4"
+          className="flex flex-col gap-4"
           onSubmit={handleSubmit((values) => saveMutation.mutate(values))}
         >
           {saveMutation.isError && (
@@ -167,37 +184,58 @@ export function TaxRulesPage() {
             </Callout.Root>
           )}
 
-          <label className="flex flex-col gap-1 text-sm text-gray-700">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
             Name
             <TextField.Root placeholder="e.g. VAT, Sales Tax" {...register('name')} />
-            {errors.name && <span className="text-sm text-red-600">{errors.name.message}</span>}
+            {errors.name && (
+              <span className="text-xs font-normal text-red-600">{errors.name.message}</span>
+            )}
           </label>
 
-          <label className="flex flex-col gap-1 text-sm text-gray-700">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
             Rate (%)
             <TextField.Root inputMode="decimal" placeholder="0.00" {...register('rate')} />
-            {errors.rate && <span className="text-sm text-red-600">{errors.rate.message}</span>}
+            {errors.rate && (
+              <span className="text-xs font-normal text-red-600">{errors.rate.message}</span>
+            )}
           </label>
 
-          <label className="flex items-center gap-2 text-sm text-gray-700">
+          <label className="flex items-center gap-2.5 text-sm text-[var(--color-ink-secondary)]">
             <Controller
               control={control}
               name="isInclusive"
               render={({ field }) => (
-                <Checkbox checked={field.value} onCheckedChange={(checked) => field.onChange(checked === true)} />
+                <Checkbox
+                  checked={field.value}
+                  onCheckedChange={(checked) => field.onChange(checked === true)}
+                />
               )}
             />
             Prices already include this tax
           </label>
 
-          <Button type="submit" disabled={saveMutation.isPending}>
-            {saveMutation.isPending ? 'Saving...' : editingRule ? 'Save changes' : 'Create tax rule'}
-          </Button>
+          <div className="mt-2 flex items-center gap-3 border-t border-[var(--color-hairline)] pt-4">
+            <Button type="submit" disabled={saveMutation.isPending}>
+              {saveMutation.isPending
+                ? 'Saving...'
+                : editingRule
+                  ? 'Save changes'
+                  : 'Create tax rule'}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              color="gray"
+              onClick={() => setShowForm(false)}
+            >
+              Cancel
+            </Button>
+          </div>
         </form>
-      )}
+      </SlideOver>
 
-      <div className="mt-6">
-        {isLoading && <p className="text-gray-600">Loading...</p>}
+      <div>
+        {isLoading && <p className="text-sm text-[var(--color-ink-muted)]">Loading...</p>}
         {rules && (
           <DataTable
             columns={columns}

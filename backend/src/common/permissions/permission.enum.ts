@@ -40,4 +40,20 @@ export enum Permission {
   SALES_TAX_RULES_VIEW = 'sales.tax_rules.view',
   SALES_TAX_RULES_CREATE = 'sales.tax_rules.create',
   SALES_TAX_RULES_MANAGE = 'sales.tax_rules.manage',
+
+  SALES_QUOTATIONS_VIEW = 'sales.quotations.view',
+  SALES_QUOTATIONS_CREATE = 'sales.quotations.create',
+  SALES_QUOTATIONS_SEND = 'sales.quotations.send',
+  /** Editing a draft's items/customer/notes, and recording accept/reject/expire -- see role-permissions.ts. */
+  SALES_QUOTATIONS_MANAGE = 'sales.quotations.manage',
+
+  INVOICING_INVOICES_VIEW = 'invoicing.invoices.view',
+  /** Create (standalone or converted from a quotation) and edit a still-draft invoice -- see role-permissions.ts. */
+  INVOICING_INVOICES_CREATE = 'invoicing.invoices.create',
+  INVOICING_INVOICES_SEND = 'invoicing.invoices.send',
+  /** Void -- the one invoice action gated beyond create/send; see role-permissions.ts. */
+  INVOICING_INVOICES_MANAGE = 'invoicing.invoices.manage',
+
+  INVOICING_CREDIT_NOTES_VIEW = 'invoicing.credit_notes.view',
+  INVOICING_CREDIT_NOTES_CREATE = 'invoicing.credit_notes.create',
 }

@@ -103,6 +103,16 @@ export class OrganizationsService {
     return { ...organization, settings };
   }
 
+  /** See OrganizationSettingsRepository.reserveNextInvoiceNumber and docs/architecture/invoicing.md. */
+  reserveNextInvoiceNumber(): Promise<{ number: number; prefix: string }> {
+    return this.organizationSettings.reserveNextInvoiceNumber();
+  }
+
+  /** See OrganizationSettingsRepository.reserveNextCreditNoteNumber. */
+  reserveNextCreditNoteNumber(): Promise<number> {
+    return this.organizationSettings.reserveNextCreditNoteNumber();
+  }
+
   async updateCurrentOrganizationSettings(dto: UpdateOrganizationSettingsDto) {
     const settings = await this.organizationSettings.findForCurrentOrganization();
     if (!settings) {

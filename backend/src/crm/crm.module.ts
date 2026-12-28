@@ -20,5 +20,10 @@ import { LeadsRepository } from './repositories/leads.repository.js';
     ContactsRepository,
     CustomerNotesRepository,
   ],
+  // CustomersService is used by sales/quotations (Step 8) to validate a
+  // quotation's customerId and read the recipient email for the send flow --
+  // CLAUDE.md rule 1: cross-module access goes through a service, never a
+  // repository.
+  exports: [CustomersService],
 })
 export class CrmModule {}

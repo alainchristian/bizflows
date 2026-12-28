@@ -26,8 +26,27 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 5
+      # Step 9 wires up real BullMQ (invoicing's overdue-check job) --
+      # unlike STORAGE_DRIVER/EMAIL_DRIVER, there's no in-memory fallback
+      # for the queue itself (Redis is core infra here, the same way
+      # Postgres already is, not a swappable provider), so CI needs a
+      # real instance.
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
     env:
       DATABASE_URL: postgres://bizflow:bizflow@localhost:5432/bizflow
+      # See docs/architecture/scheduled-jobs.md -- the bizflow_system role
+      # is created by the CreateSystemRole migration, which runs (like
+      # every migration here) via DATABASE_URL since MIGRATION_DATABASE_URL
+      # isn't set in CI.
+      SYSTEM_DATABASE_URL: postgres://bizflow_system:bizflow_system_dev_password@localhost:5432/bizflow
       REDIS_URL: redis://localhost:6379
       JWT_ACCESS_SECRET: ci-access-secret-change-me-please-0123456789
       JWT_REFRESH_SECRET: ci-refresh-secret-change-me-please-0123456789

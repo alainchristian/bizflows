@@ -1,0 +1,320 @@
+import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { CustomersService } from '../../crm/customers.service.js';
+import { EMAIL_PROVIDER } from '../../common/email/email-provider.interface.js';
+import type { EmailProvider } from '../../common/email/email-provider.interface.js';
+import { OrganizationsService } from '../../organizations/organizations.service.js';
+import { PdfService } from '../../common/pdf/pdf.service.js';
+import { STORAGE_PROVIDER } from '../../common/storage/storage-provider.interface.js';
+import type { StorageProvider } from '../../common/storage/storage-provider.interface.js';
+import { CatalogItemsService } from '../catalog-items.service.js';
+import { TaxCalculationService } from '../tax-calculation.service.js';
+import type { TaxLineInput, TaxRuleInput } from '../tax-calculation.types.js';
+import { TaxRulesService } from '../tax-rules.service.js';
+import { CreateQuotationItemDto } from './dto/create-quotation-item.dto.js';
+import { CreateQuotationDto } from './dto/create-quotation.dto.js';
+import { UpdateQuotationDto } from './dto/update-quotation.dto.js';
+import { QuotationItem } from './entities/quotation-item.entity.js';
+import { Quotation } from './entities/quotation.entity.js';
+import { buildQuotationPdfDocDefinition } from './quotation-pdf.builder.js';
+import { QuotationStatus } from './quotation-status.enum.js';
+import { assertValidQuotationTransition } from './quotation-status.state-machine.js';
+import { QuotationItemsRepository } from './repositories/quotation-items.repository.js';
+import { QuotationsRepository } from './repositories/quotations.repository.js';
+
+export interface QuotationDetail extends Quotation {
+  items: QuotationItem[];
+}
+
+const PDF_SIGNED_URL_TTL_SECONDS = 5 * 60;
+
+@Injectable()
+export class QuotationsService {
+  constructor(
+    private readonly quotationsRepository: QuotationsRepository,
+    private readonly quotationItemsRepository: QuotationItemsRepository,
+    private readonly catalogItemsService: CatalogItemsService,
+    private readonly taxRulesService: TaxRulesService,
+    private readonly taxCalculationService: TaxCalculationService,
+    private readonly customersService: CustomersService,
+    private readonly organizationsService: OrganizationsService,
+    private readonly pdfService: PdfService,
+    @Inject(STORAGE_PROVIDER) private readonly storageProvider: StorageProvider,
+    @Inject(EMAIL_PROVIDER) private readonly emailProvider: EmailProvider,
+  ) {}
+
+  list(): Promise<Quotation[]> {
+    return this.quotationsRepository.listForCurrentOrganization();
+  }
+
+  async findById(id: string): Promise<Quotation> {
+    const quotation = await this.quotationsRepository.findByIdInCurrentOrganization(id);
+    if (!quotation) {
+      throw new NotFoundException('Quotation not found');
+    }
+    return quotation;
+  }
+
+  async findDetailById(id: string): Promise<QuotationDetail> {
+    const quotation = await this.findById(id);
+    const items = await this.quotationItemsRepository.listForQuotation(id);
+    return { ...quotation, items };
+  }
+
+  async create(dto: CreateQuotationDto): Promise<QuotationDetail> {
+    await this.customersService.findById(dto.customerId); // 404s on a missing/foreign customer
+
+    const { lineInputs, snapshots } = await this.resolveLineItems(dto.items, dto.currencyCode);
+    const calculation = this.taxCalculationService.calculate(lineInputs);
+
+    const number = await this.quotationsRepository.nextNumber();
+    const quotation = await this.quotationsRepository.create({
+      number,
+      customerId: dto.customerId,
+      status: QuotationStatus.DRAFT,
+      currencyCode: dto.currencyCode,
+      subtotalAmount: calculation.subtotal,
+      taxTotalAmount: calculation.taxTotal,
+      totalAmount: calculation.total,
+      validUntil: dto.validUntil ?? null,
+      notes: dto.notes ?? null,
+      pdfStorageKey: null,
+      sentAt: null,
+      respondedAt: null,
+    });
+
+    const items = await this.saveItems(quotation.id, snapshots, calculation.lines);
+    return { ...quotation, items };
+  }
+
+  async update(id: string, dto: UpdateQuotationDto): Promise<QuotationDetail> {
+    const quotation = await this.findById(id);
+    if (quotation.status !== QuotationStatus.DRAFT) {
+      throw new BadRequestException('Only a draft quotation can be edited');
+    }
+
+    const currencyCode = dto.currencyCode ?? quotation.currencyCode;
+    if (dto.currencyCode && dto.currencyCode !== quotation.currencyCode && !dto.items) {
+      throw new BadRequestException(
+        'Changing currencyCode requires resubmitting items so they can be re-validated against it',
+      );
+    }
+    if (dto.customerId) {
+      await this.customersService.findById(dto.customerId);
+    }
+
+    let updated = await this.quotationsRepository.mergeAndSave(quotation, {
+      customerId: dto.customerId,
+      currencyCode,
+      validUntil: dto.validUntil !== undefined ? dto.validUntil : quotation.validUntil,
+      notes: dto.notes !== undefined ? dto.notes : quotation.notes,
+    });
+
+    let items = await this.quotationItemsRepository.listForQuotation(id);
+
+    if (dto.items) {
+      const { lineInputs, snapshots } = await this.resolveLineItems(dto.items, currencyCode);
+      const calculation = this.taxCalculationService.calculate(lineInputs);
+
+      await this.quotationItemsRepository.deleteAllForQuotation(id);
+      items = await this.saveItems(id, snapshots, calculation.lines);
+
+      updated = await this.quotationsRepository.mergeAndSave(updated, {
+        subtotalAmount: calculation.subtotal,
+        taxTotalAmount: calculation.taxTotal,
+        totalAmount: calculation.total,
+      });
+    }
+
+    return { ...updated, items };
+  }
+
+  /** Generates the PDF, uploads it, emails it to the customer, and transitions draft -> sent. */
+  async send(id: string): Promise<QuotationDetail> {
+    const quotation = await this.findById(id);
+    assertValidQuotationTransition(quotation.status, QuotationStatus.SENT);
+
+    const items = await this.quotationItemsRepository.listForQuotation(id);
+    const customer = await this.customersService.findById(quotation.customerId);
+    if (!customer.email) {
+      throw new BadRequestException('Customer has no email address on file');
+    }
+    const organization = await this.organizationsService.getCurrentOrganization();
+
+    const pdfBuffer = await this.pdfService.generate(
+      buildQuotationPdfDocDefinition({
+        organizationName: organization.name,
+        customerName: customer.name,
+        customerEmail: customer.email,
+        quotation,
+        items,
+      }),
+    );
+
+    const pdfStorageKey = `org/${quotation.organizationId}/quotations/${quotation.id}/quotation-${quotation.number}.pdf`;
+    await this.storageProvider.upload({
+      key: pdfStorageKey,
+      body: pdfBuffer,
+      contentType: 'application/pdf',
+    });
+
+    await this.emailProvider.send({
+      to: customer.email,
+      subject: `${organization.name}: Quotation Q-${String(quotation.number).padStart(4, '0')}`,
+      text: `Hi ${customer.name},\n\nPlease find attached quotation Q-${String(quotation.number).padStart(4, '0')} for your review.\n\nThanks,\n${organization.name}`,
+      attachments: [
+        {
+          filename: `quotation-${quotation.number}.pdf`,
+          content: pdfBuffer,
+          contentType: 'application/pdf',
+        },
+      ],
+    });
+
+    const updated = await this.quotationsRepository.mergeAndSave(quotation, {
+      status: QuotationStatus.SENT,
+      pdfStorageKey,
+      sentAt: new Date(),
+    });
+    return { ...updated, items };
+  }
+
+  async accept(id: string): Promise<Quotation> {
+    return this.transition(id, QuotationStatus.ACCEPTED);
+  }
+
+  async reject(id: string): Promise<Quotation> {
+    return this.transition(id, QuotationStatus.REJECTED);
+  }
+
+  async expire(id: string): Promise<Quotation> {
+    return this.transition(id, QuotationStatus.EXPIRED);
+  }
+
+  async getPdfDownloadUrl(id: string): Promise<{ url: string }> {
+    const quotation = await this.findById(id);
+    if (!quotation.pdfStorageKey) {
+      throw new BadRequestException('This quotation has not been sent yet, so no PDF exists');
+    }
+    const url = await this.storageProvider.getSignedDownloadUrl(
+      quotation.pdfStorageKey,
+      PDF_SIGNED_URL_TTL_SECONDS,
+    );
+    return { url };
+  }
+
+  private async transition(id: string, to: QuotationStatus): Promise<Quotation> {
+    const quotation = await this.findById(id);
+    assertValidQuotationTransition(quotation.status, to);
+    return this.quotationsRepository.mergeAndSave(quotation, {
+      status: to,
+      respondedAt: to === QuotationStatus.EXPIRED ? quotation.respondedAt : new Date(),
+    });
+  }
+
+  /**
+   * Resolves each line's catalog item (and its tax rule, if any) and
+   * snapshots every priced/tax field onto plain data -- nothing here is
+   * re-read from `catalog_items`/`tax_rules` once the quotation exists, per
+   * docs/architecture/tax-engine.md.
+   */
+  private async resolveLineItems(
+    itemDtos: CreateQuotationItemDto[],
+    currencyCode: string,
+  ): Promise<{
+    lineInputs: TaxLineInput[];
+    snapshots: Omit<
+      QuotationItem,
+      | 'id'
+      | 'organizationId'
+      | 'quotationId'
+      | 'lineTaxableAmount'
+      | 'lineTaxAmount'
+      | 'lineTotalAmount'
+      | 'createdAt'
+      | 'updatedAt'
+    >[];
+  }> {
+    const lineInputs: TaxLineInput[] = [];
+    const snapshots: Omit<
+      QuotationItem,
+      | 'id'
+      | 'organizationId'
+      | 'quotationId'
+      | 'lineTaxableAmount'
+      | 'lineTaxAmount'
+      | 'lineTotalAmount'
+      | 'createdAt'
+      | 'updatedAt'
+    >[] = [];
+
+    for (const [index, itemDto] of itemDtos.entries()) {
+      const catalogItem = await this.catalogItemsService.findById(itemDto.catalogItemId);
+      if (catalogItem.currencyCode !== currencyCode) {
+        throw new BadRequestException(
+          `Catalog item "${catalogItem.name}" is priced in ${catalogItem.currencyCode}, not the quotation's currency ${currencyCode}`,
+        );
+      }
+
+      let taxRules: TaxRuleInput[] = [];
+      let taxRuleId: string | null = null;
+      let taxRuleName: string | null = null;
+      let taxRateBasisPoints = 0;
+      let taxIsInclusive = false;
+
+      if (catalogItem.taxRuleId) {
+        const taxRule = await this.taxRulesService.findById(catalogItem.taxRuleId);
+        taxRuleId = taxRule.id;
+        taxRuleName = taxRule.name;
+        taxRateBasisPoints = taxRule.rateBasisPoints;
+        taxIsInclusive = taxRule.isInclusive;
+        taxRules = [
+          {
+            id: taxRule.id,
+            name: taxRule.name,
+            rateBasisPoints: taxRule.rateBasisPoints,
+            isInclusive: taxRule.isInclusive,
+          },
+        ];
+      }
+
+      const lineAmount = catalogItem.priceAmount * itemDto.quantity;
+      lineInputs.push({ amount: lineAmount, taxRules });
+      snapshots.push({
+        position: index,
+        catalogItemId: catalogItem.id,
+        name: itemDto.name ?? catalogItem.name,
+        description: itemDto.description ?? catalogItem.description,
+        quantity: itemDto.quantity,
+        unitPriceAmount: catalogItem.priceAmount,
+        lineAmount,
+        taxRuleId,
+        taxRuleName,
+        taxRateBasisPoints,
+        taxIsInclusive,
+      });
+    }
+
+    return { lineInputs, snapshots };
+  }
+
+  private async saveItems(
+    quotationId: string,
+    snapshots: Awaited<ReturnType<typeof this.resolveLineItems>>['snapshots'],
+    lineResults: ReturnType<TaxCalculationService['calculate']>['lines'],
+  ): Promise<QuotationItem[]> {
+    const items: QuotationItem[] = [];
+    for (const [index, snapshot] of snapshots.entries()) {
+      const lineResult = lineResults[index];
+      items.push(
+        await this.quotationItemsRepository.create({
+          quotationId,
+          ...snapshot,
+          lineTaxableAmount: lineResult.taxableAmount,
+          lineTaxAmount: lineResult.taxTotal,
+          lineTotalAmount: lineResult.total,
+        }),
+      );
+    }
+    return items;
+  }
+}

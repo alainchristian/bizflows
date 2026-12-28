@@ -1,6 +1,75 @@
 @import 'tailwindcss';
 @import '@radix-ui/themes/styles.css';
 
+@theme {
+  --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-serif: 'Instrument Serif', Georgia, Cambria, 'Times New Roman', serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Swiss Financial Press Palette */
+  --color-paper: #f5f2eb;
+  --color-paper-subtle: #ebe6da;
+  --color-surface: #fcfbf8;
+  --color-ink: #111110;
+  --color-ink-secondary: #4e4c47;
+  --color-ink-muted: #78746c;
+  --color-rule: #111110;
+  --color-hairline: #d6d1c4;
+  --color-hairline-strong: #b8b2a3;
+  --color-vermilion: #c43a22;
+  --color-vermilion-hover: #9f2d19;
+  --color-vermilion-soft: #f7e6e2;
+  --color-pine: #164e39;
+  --color-pine-soft: #e4efe9;
+}
+
+:root {
+  --default-font-family: var(--font-sans);
+  --heading-font-family: var(--font-sans);
+  --code-font-family: var(--font-mono);
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
 body {
   margin: 0;
+  background-color: var(--color-paper);
+  color: var(--color-ink);
+}
+
+.radix-themes {
+  --default-font-family: var(--font-sans);
+  --heading-font-family: var(--font-sans);
+  --code-font-family: var(--font-mono);
+  background-color: transparent;
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+  letter-spacing: -0.025em;
+}
+
+.font-numeric {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp double-rule financial press divider */
+.press-double-rule {
+  border-top: 2px solid var(--color-ink);
+  border-bottom: 1px solid var(--color-ink);
+  height: 5px;
+}
+
+/* Subtle architectural column rules */
+.swiss-hairline-grid {
+  background-image: linear-gradient(to right, rgba(17, 17, 16, 0.05) 1px, transparent 1px);
+  background-size: 96px 100%;
 }

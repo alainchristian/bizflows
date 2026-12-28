@@ -7,5 +7,12 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['**/*.e2e-spec.ts'],
+    // Tests assert on the in-memory adapters (e.g. MemoryEmailProvider's
+    // sentMessages), so force them regardless of the native dev .env's
+    // local/file drivers. Process env wins over .env in ConfigModule.
+    env: {
+      STORAGE_DRIVER: 'memory',
+      EMAIL_DRIVER: 'memory',
+    },
   },
 });

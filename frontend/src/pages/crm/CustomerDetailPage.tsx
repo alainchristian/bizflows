@@ -2,13 +2,10 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { Button, Callout, TextField } from '@radix-ui/themes'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
-import { useParams } from 'react-router-dom'
-import {
-  addCustomerContact,
-  addCustomerNote,
-  getCustomer,
-} from '../../features/crm/api.ts'
+import { Link, useParams } from 'react-router-dom'
 import { z } from 'zod'
+import { PageHeader } from '../../components/PageHeader.tsx'
+import { addCustomerContact, addCustomerNote, getCustomer } from '../../features/crm/api.ts'
 import { addContactSchema, type AddContactValues } from '../../features/crm/schemas.ts'
 import { ApiError } from '../../lib/api.ts'
 
@@ -58,33 +55,43 @@ export function CustomerDetailPage() {
     formState: { errors: contactErrors },
   } = useForm<AddContactValues>({ resolver: zodResolver(addContactSchema) })
 
-  if (isLoading) return <p className="text-gray-600">Loading...</p>
+  if (isLoading) return <p className="text-sm text-[var(--color-ink-muted)]">Loading...</p>
   if (!customer) return null
 
   return (
-    <div>
-      <h1 className="text-2xl font-semibold text-gray-900">{customer.name}</h1>
-      <p className="mt-1 text-gray-600">
-        {customer.email ?? 'No email'} · {customer.phone ?? 'No phone'}
-      </p>
+    <div className="space-y-6">
+      <div className="text-xs text-[var(--color-ink-muted)]">
+        <Link to="/crm/customers" className="hover:text-[var(--color-ink)]">
+          ← Customers
+        </Link>
+      </div>
 
-      <div className="mt-8 grid grid-cols-1 gap-8 md:grid-cols-2">
-        <section>
-          <h2 className="text-lg font-semibold text-gray-900">Contacts</h2>
-          {customer.contacts.length === 0 && (
-            <p className="mt-2 text-gray-600">No contacts yet.</p>
+      <PageHeader
+        eyebrow="Customer record"
+        title={customer.name}
+        description={`${customer.email ?? 'No email'} · ${customer.phone ?? 'No phone'}`}
+      />
+
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+        <section className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6">
+          <h2 className="text-base font-semibold text-[var(--color-ink)]">Contacts</h2>
+          {customer.contacts.length === 0 ? (
+            <p className="mt-2 text-sm text-[var(--color-ink-muted)]">No contacts yet.</p>
+          ) : (
+            <ul className="mt-3 divide-y divide-[var(--color-hairline)]">
+              {customer.contacts.map((contact) => (
+                <li key={contact.id} className="py-2.5 text-sm text-[var(--color-ink)]">
+                  <span className="font-medium">{contact.fullName}</span>
+                  {contact.email && (
+                    <span className="text-[var(--color-ink-secondary)]"> · {contact.email}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
           )}
-          <ul className="mt-2 flex flex-col gap-2">
-            {customer.contacts.map((contact) => (
-              <li key={contact.id} className="text-gray-600">
-                {contact.fullName}
-                {contact.email ? ` · ${contact.email}` : ''}
-              </li>
-            ))}
-          </ul>
 
           <form
-            className="mt-4 flex flex-col gap-3"
+            className="mt-5 flex flex-col gap-3 border-t border-[var(--color-hairline)] pt-5"
             onSubmit={handleContactSubmit((values) => contactMutation.mutate(values))}
           >
             {contactMutation.isError && (
@@ -98,35 +105,41 @@ export function CustomerDetailPage() {
             )}
             <TextField.Root placeholder="Contact name" {...registerContact('fullName')} />
             {contactErrors.fullName && (
-              <span className="text-sm text-red-600">{contactErrors.fullName.message}</span>
+              <span className="text-xs text-red-600">{contactErrors.fullName.message}</span>
             )}
             <TextField.Root
               type="email"
               placeholder="Contact email (optional)"
               {...registerContact('email')}
             />
-            <Button type="submit" size="1" disabled={contactMutation.isPending}>
+            <Button type="submit" size="2" className="w-fit" disabled={contactMutation.isPending}>
               Add contact
             </Button>
           </form>
         </section>
 
-        <section>
-          <h2 className="text-lg font-semibold text-gray-900">Notes</h2>
-          {customer.notes.length === 0 && <p className="mt-2 text-gray-600">No notes yet.</p>}
-          <ul className="mt-2 flex flex-col gap-3">
-            {customer.notes.map((note) => (
-              <li key={note.id} className="rounded border border-gray-200 p-3 text-gray-700">
-                <p>{note.body}</p>
-                <p className="mt-1 text-xs text-gray-500">
-                  {new Date(note.createdAt).toLocaleString()}
-                </p>
-              </li>
-            ))}
-          </ul>
+        <section className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6">
+          <h2 className="text-base font-semibold text-[var(--color-ink)]">Notes</h2>
+          {customer.notes.length === 0 ? (
+            <p className="mt-2 text-sm text-[var(--color-ink-muted)]">No notes yet.</p>
+          ) : (
+            <ul className="mt-3 flex flex-col gap-3">
+              {customer.notes.map((note) => (
+                <li
+                  key={note.id}
+                  className="border border-[var(--color-hairline)] bg-[var(--color-paper)]/60 p-3.5 text-sm text-[var(--color-ink)]"
+                >
+                  <p className="leading-relaxed">{note.body}</p>
+                  <p className="font-numeric mt-1.5 text-[11px] text-[var(--color-ink-muted)]">
+                    {new Date(note.createdAt).toLocaleString()}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
 
           <form
-            className="mt-4 flex flex-col gap-3"
+            className="mt-5 flex flex-col gap-3 border-t border-[var(--color-hairline)] pt-5"
             onSubmit={handleNoteSubmit((values) => noteMutation.mutate(values.body))}
           >
             {noteMutation.isError && (
@@ -139,15 +152,15 @@ export function CustomerDetailPage() {
               </Callout.Root>
             )}
             <textarea
-              className="rounded border border-gray-300 p-2 text-sm"
+              className="border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] p-2.5 text-sm text-[var(--color-ink)] outline-none focus:border-[var(--color-pine)]"
               rows={3}
               placeholder="Add a note..."
               {...registerNote('body')}
             />
             {noteErrors.body && (
-              <span className="text-sm text-red-600">{noteErrors.body.message}</span>
+              <span className="text-xs text-red-600">{noteErrors.body.message}</span>
             )}
-            <Button type="submit" size="1" disabled={noteMutation.isPending}>
+            <Button type="submit" size="2" className="w-fit" disabled={noteMutation.isPending}>
               Add note
             </Button>
           </form>

@@ -26,16 +26,27 @@ export function InvitationAcceptPage() {
 
   if (!isAuthenticated) {
     return (
-      <div className="mx-auto max-w-sm">
-        <h1 className="text-2xl font-semibold text-gray-900">You've been invited</h1>
-        <p className="mt-2 text-gray-600">
-          Log in or create an account to accept this invitation.
+      <div>
+        <p className="font-numeric text-[11px] uppercase tracking-[0.14em] text-[var(--color-vermilion)]">
+          Team invitation
         </p>
-        <div className="mt-4 flex gap-4">
-          <Link className="text-blue-600" to="/login">
+        <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-[var(--color-ink)]">
+          You've been invited
+        </h1>
+        <p className="mt-2 text-sm leading-relaxed text-[var(--color-ink-secondary)]">
+          Log in or create an account to accept this invitation and join the organization.
+        </p>
+        <div className="mt-6 flex items-center gap-3">
+          <Link
+            className="inline-flex flex-1 items-center justify-center bg-[var(--color-vermilion)] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[var(--color-vermilion-hover)]"
+            to="/login"
+          >
             Log in
           </Link>
-          <Link className="text-blue-600" to="/register">
+          <Link
+            className="inline-flex flex-1 items-center justify-center border border-[var(--color-hairline-strong)] px-4 py-2.5 text-sm font-medium text-[var(--color-ink)] transition-colors hover:bg-[var(--color-paper)]"
+            to="/register"
+          >
             Sign up
           </Link>
         </div>
@@ -44,8 +55,16 @@ export function InvitationAcceptPage() {
   }
 
   return (
-    <div className="mx-auto max-w-sm">
-      <h1 className="text-2xl font-semibold text-gray-900">You've been invited</h1>
+    <div>
+      <p className="font-numeric text-[11px] uppercase tracking-[0.14em] text-[var(--color-vermilion)]">
+        Team invitation
+      </p>
+      <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-[var(--color-ink)]">
+        You've been invited
+      </h1>
+      <p className="mt-2 text-sm text-[var(--color-ink-secondary)]">
+        Accept below to join this organization and switch your active workspace.
+      </p>
 
       {mutation.isError && (
         <Callout.Root color="red" className="mt-4">
@@ -57,7 +76,12 @@ export function InvitationAcceptPage() {
         </Callout.Root>
       )}
 
-      <Button className="mt-4" onClick={() => mutation.mutate()} disabled={mutation.isPending}>
+      <Button
+        size="3"
+        className="mt-6 w-full"
+        onClick={() => mutation.mutate()}
+        disabled={mutation.isPending}
+      >
         {mutation.isPending ? 'Accepting...' : 'Accept invitation'}
       </Button>
     </div>

@@ -1,0 +1,69 @@
+import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { RequirePermission } from '../../common/decorators/require-permission.decorator.js';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
+import { OrganizationContextGuard } from '../../common/guards/organization-context.guard.js';
+import { PermissionGuard } from '../../common/guards/permission.guard.js';
+import { Permission } from '../../common/permissions/permission.enum.js';
+import { CreateQuotationDto } from './dto/create-quotation.dto.js';
+import { UpdateQuotationDto } from './dto/update-quotation.dto.js';
+import { QuotationsService } from './quotations.service.js';
+
+@Controller('sales/quotations')
+@UseGuards(JwtAuthGuard, OrganizationContextGuard, PermissionGuard)
+export class QuotationsController {
+  constructor(private readonly quotationsService: QuotationsService) {}
+
+  @RequirePermission(Permission.SALES_QUOTATIONS_VIEW)
+  @Get()
+  list() {
+    return this.quotationsService.list();
+  }
+
+  @RequirePermission(Permission.SALES_QUOTATIONS_VIEW)
+  @Get(':id')
+  findById(@Param('id') id: string) {
+    return this.quotationsService.findDetailById(id);
+  }
+
+  @RequirePermission(Permission.SALES_QUOTATIONS_VIEW)
+  @Get(':id/pdf')
+  getPdfDownloadUrl(@Param('id') id: string) {
+    return this.quotationsService.getPdfDownloadUrl(id);
+  }
+
+  @RequirePermission(Permission.SALES_QUOTATIONS_CREATE)
+  @Post()
+  create(@Body() dto: CreateQuotationDto) {
+    return this.quotationsService.create(dto);
+  }
+
+  @RequirePermission(Permission.SALES_QUOTATIONS_MANAGE)
+  @Patch(':id')
+  update(@Param('id') id: string, @Body() dto: UpdateQuotationDto) {
+    return this.quotationsService.update(id, dto);
+  }
+
+  @RequirePermission(Permission.SALES_QUOTATIONS_SEND)
+  @Post(':id/send')
+  send(@Param('id') id: string) {
+    return this.quotationsService.send(id);
+  }
+
+  @RequirePermission(Permission.SALES_QUOTATIONS_MANAGE)
+  @Post(':id/accept')
+  accept(@Param('id') id: string) {
+    return this.quotationsService.accept(id);
+  }
+
+  @RequirePermission(Permission.SALES_QUOTATIONS_MANAGE)
+  @Post(':id/reject')
+  reject(@Param('id') id: string) {
+    return this.quotationsService.reject(id);
+  }
+
+  @RequirePermission(Permission.SALES_QUOTATIONS_MANAGE)
+  @Post(':id/expire')
+  expire(@Param('id') id: string) {
+    return this.quotationsService.expire(id);
+  }
+}

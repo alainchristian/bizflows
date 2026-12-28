@@ -3,6 +3,7 @@ import { Button, Callout, Select, TextField } from '@radix-ui/themes'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Controller, useForm } from 'react-hook-form'
 import { useNavigate } from 'react-router-dom'
+import { PageHeader } from '../../components/PageHeader.tsx'
 import { createOrganization } from '../../features/organizations/api.ts'
 import {
   COUNTRY_OPTIONS,
@@ -40,11 +41,15 @@ export function CreateOrganizationPage() {
   })
 
   return (
-    <div className="mx-auto max-w-sm">
-      <h1 className="text-2xl font-semibold text-gray-900">Create your organization</h1>
+    <div className="mx-auto max-w-lg">
+      <PageHeader
+        eyebrow="Workspace"
+        title="Create your organization"
+        description="Set the entity name, country, and default billing currency."
+      />
 
       <form
-        className="mt-6 flex flex-col gap-4"
+        className="mt-6 flex flex-col gap-5 border border-[var(--color-ink)] bg-[var(--color-surface)] p-6"
         onSubmit={handleSubmit((values) => mutation.mutate(values))}
       >
         {mutation.isError && (
@@ -57,15 +62,15 @@ export function CreateOrganizationPage() {
           </Callout.Root>
         )}
 
-        <label className="flex flex-col gap-1 text-sm text-gray-700">
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
           Organization name
-          <TextField.Root type="text" {...register('name')} />
+          <TextField.Root type="text" placeholder="Northwind Studio LLC" {...register('name')} />
           {errors.name && (
-            <span className="text-sm text-red-600">{errors.name.message}</span>
+            <span className="text-xs font-normal text-red-600">{errors.name.message}</span>
           )}
         </label>
 
-        <label className="flex flex-col gap-1 text-sm text-gray-700">
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
           Country
           <Controller
             control={control}
@@ -84,11 +89,11 @@ export function CreateOrganizationPage() {
             )}
           />
           {errors.countryCode && (
-            <span className="text-sm text-red-600">{errors.countryCode.message}</span>
+            <span className="text-xs font-normal text-red-600">{errors.countryCode.message}</span>
           )}
         </label>
 
-        <label className="flex flex-col gap-1 text-sm text-gray-700">
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
           Currency
           <Controller
             control={control}
@@ -107,11 +112,11 @@ export function CreateOrganizationPage() {
             )}
           />
           {errors.baseCurrency && (
-            <span className="text-sm text-red-600">{errors.baseCurrency.message}</span>
+            <span className="text-xs font-normal text-red-600">{errors.baseCurrency.message}</span>
           )}
         </label>
 
-        <Button type="submit" disabled={mutation.isPending}>
+        <Button type="submit" size="3" className="mt-1 w-fit" disabled={mutation.isPending}>
           {mutation.isPending ? 'Creating...' : 'Create organization'}
         </Button>
       </form>

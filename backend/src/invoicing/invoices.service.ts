@@ -1,0 +1,422 @@
+import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service.js';
+import { CustomersService } from '../crm/customers.service.js';
+import { EMAIL_PROVIDER } from '../common/email/email-provider.interface.js';
+import type { EmailProvider } from '../common/email/email-provider.interface.js';
+import { OrganizationsService } from '../organizations/organizations.service.js';
+import { PdfService } from '../common/pdf/pdf.service.js';
+import { STORAGE_PROVIDER } from '../common/storage/storage-provider.interface.js';
+import type { StorageProvider } from '../common/storage/storage-provider.interface.js';
+import { CatalogItemsService } from '../sales/catalog-items.service.js';
+import { QuotationsService } from '../sales/quotations/quotations.service.js';
+import { QuotationStatus } from '../sales/quotations/quotation-status.enum.js';
+import { TaxCalculationService } from '../sales/tax-calculation.service.js';
+import type { TaxLineInput, TaxRuleInput } from '../sales/tax-calculation.types.js';
+import { TaxRulesService } from '../sales/tax-rules.service.js';
+import { ConvertQuotationDto } from './dto/convert-quotation.dto.js';
+import { CreateInvoiceItemDto } from './dto/create-invoice-item.dto.js';
+import { CreateInvoiceDto } from './dto/create-invoice.dto.js';
+import { UpdateInvoiceDto } from './dto/update-invoice.dto.js';
+import { InvoiceItem } from './entities/invoice-item.entity.js';
+import { Invoice } from './entities/invoice.entity.js';
+import { buildInvoicePdfDocDefinition } from './invoice-pdf.builder.js';
+import { InvoiceStatus } from './invoice-status.enum.js';
+import { assertValidInvoiceTransition } from './invoice-status.state-machine.js';
+import { InvoiceItemsRepository } from './repositories/invoice-items.repository.js';
+import { InvoicesRepository } from './repositories/invoices.repository.js';
+
+export interface InvoiceDetail extends Invoice {
+  items: InvoiceItem[];
+}
+
+const PDF_SIGNED_URL_TTL_SECONDS = 5 * 60;
+const DEFAULT_DUE_DAYS = 30;
+
+type LineItemSnapshot = Omit<
+  InvoiceItem,
+  | 'id'
+  | 'organizationId'
+  | 'invoiceId'
+  | 'lineTaxableAmount'
+  | 'lineTaxAmount'
+  | 'lineTotalAmount'
+  | 'createdAt'
+  | 'updatedAt'
+>;
+
+@Injectable()
+export class InvoicesService {
+  constructor(
+    private readonly invoicesRepository: InvoicesRepository,
+    private readonly invoiceItemsRepository: InvoiceItemsRepository,
+    private readonly catalogItemsService: CatalogItemsService,
+    private readonly taxRulesService: TaxRulesService,
+    private readonly taxCalculationService: TaxCalculationService,
+    private readonly quotationsService: QuotationsService,
+    private readonly customersService: CustomersService,
+    private readonly organizationsService: OrganizationsService,
+    private readonly auditService: AuditService,
+    private readonly pdfService: PdfService,
+    @Inject(STORAGE_PROVIDER) private readonly storageProvider: StorageProvider,
+    @Inject(EMAIL_PROVIDER) private readonly emailProvider: EmailProvider,
+  ) {}
+
+  list(): Promise<Invoice[]> {
+    return this.invoicesRepository.listForCurrentOrganization();
+  }
+
+  async findById(id: string): Promise<Invoice> {
+    const invoice = await this.invoicesRepository.findByIdInCurrentOrganization(id);
+    if (!invoice) {
+      throw new NotFoundException('Invoice not found');
+    }
+    return invoice;
+  }
+
+  async findDetailById(id: string): Promise<InvoiceDetail> {
+    const invoice = await this.findById(id);
+    const items = await this.invoiceItemsRepository.listForInvoice(id);
+    return { ...invoice, items };
+  }
+
+  async create(dto: CreateInvoiceDto): Promise<InvoiceDetail> {
+    await this.customersService.findById(dto.customerId);
+
+    const { lineInputs, snapshots } = await this.resolveLineItems(dto.items, dto.currencyCode);
+    const calculation = this.taxCalculationService.calculate(lineInputs);
+    const { number, prefix } = await this.organizationsService.reserveNextInvoiceNumber();
+
+    const invoice = await this.invoicesRepository.create({
+      number,
+      numberPrefix: prefix,
+      customerId: dto.customerId,
+      quotationId: null,
+      status: InvoiceStatus.DRAFT,
+      currencyCode: dto.currencyCode,
+      subtotalAmount: calculation.subtotal,
+      taxTotalAmount: calculation.taxTotal,
+      totalAmount: calculation.total,
+      dueDate: dto.dueDate,
+      notes: dto.notes ?? null,
+      pdfStorageKey: null,
+      sentAt: null,
+    });
+
+    const items = await this.saveItems(invoice.id, snapshots, calculation.lines);
+    return { ...invoice, items };
+  }
+
+  /**
+   * Idempotent: if this quotation already has an invoice, that same
+   * invoice is returned rather than a new one being created -- see
+   * docs/architecture/invoicing.md. Copies the quotation's own
+   * already-snapshotted line-item fields directly (no catalog/tax
+   * lookups, no `TaxCalculationService` call) per the same doc.
+   */
+  async convertFromQuotation(
+    quotationId: string,
+    dto: ConvertQuotationDto,
+  ): Promise<InvoiceDetail> {
+    const existing = await this.invoicesRepository.findByQuotationId(quotationId);
+    if (existing) {
+      return this.findDetailById(existing.id);
+    }
+
+    const quotation = await this.quotationsService.findDetailById(quotationId);
+    if (quotation.status !== QuotationStatus.ACCEPTED) {
+      throw new BadRequestException('Only an accepted quotation can be converted to an invoice');
+    }
+
+    const { number, prefix } = await this.organizationsService.reserveNextInvoiceNumber();
+    const dueDate = dto.dueDate ?? defaultDueDate();
+
+    const invoice = await this.invoicesRepository.create({
+      number,
+      numberPrefix: prefix,
+      customerId: quotation.customerId,
+      quotationId: quotation.id,
+      status: InvoiceStatus.DRAFT,
+      currencyCode: quotation.currencyCode,
+      subtotalAmount: quotation.subtotalAmount,
+      taxTotalAmount: quotation.taxTotalAmount,
+      totalAmount: quotation.totalAmount,
+      dueDate,
+      notes: quotation.notes,
+      pdfStorageKey: null,
+      sentAt: null,
+    });
+
+    const items: InvoiceItem[] = [];
+    for (const quotationItem of quotation.items) {
+      items.push(
+        await this.invoiceItemsRepository.create({
+          invoiceId: invoice.id,
+          catalogItemId: quotationItem.catalogItemId,
+          position: quotationItem.position,
+          name: quotationItem.name,
+          description: quotationItem.description,
+          quantity: quotationItem.quantity,
+          unitPriceAmount: quotationItem.unitPriceAmount,
+          lineAmount: quotationItem.lineAmount,
+          taxRuleId: quotationItem.taxRuleId,
+          taxRuleName: quotationItem.taxRuleName,
+          taxRateBasisPoints: quotationItem.taxRateBasisPoints,
+          taxIsInclusive: quotationItem.taxIsInclusive,
+          lineTaxableAmount: quotationItem.lineTaxableAmount,
+          lineTaxAmount: quotationItem.lineTaxAmount,
+          lineTotalAmount: quotationItem.lineTotalAmount,
+        }),
+      );
+    }
+
+    return { ...invoice, items };
+  }
+
+  async update(id: string, dto: UpdateInvoiceDto, actorUserId: string): Promise<InvoiceDetail> {
+    const invoice = await this.findById(id);
+    if (invoice.status !== InvoiceStatus.DRAFT) {
+      throw new BadRequestException('Only a draft invoice can be edited');
+    }
+
+    const currencyCode = dto.currencyCode ?? invoice.currencyCode;
+    if (dto.currencyCode && dto.currencyCode !== invoice.currencyCode && !dto.items) {
+      throw new BadRequestException(
+        'Changing currencyCode requires resubmitting items so they can be re-validated against it',
+      );
+    }
+    if (dto.customerId) {
+      await this.customersService.findById(dto.customerId);
+    }
+
+    const before = auditableInvoiceFields(invoice);
+
+    let updated = await this.invoicesRepository.mergeAndSave(invoice, {
+      customerId: dto.customerId,
+      currencyCode,
+      dueDate: dto.dueDate ?? invoice.dueDate,
+      notes: dto.notes !== undefined ? dto.notes : invoice.notes,
+    });
+
+    let items = await this.invoiceItemsRepository.listForInvoice(id);
+
+    if (dto.items) {
+      const { lineInputs, snapshots } = await this.resolveLineItems(dto.items, currencyCode);
+      const calculation = this.taxCalculationService.calculate(lineInputs);
+
+      await this.invoiceItemsRepository.deleteAllForInvoice(id);
+      items = await this.saveItems(id, snapshots, calculation.lines);
+
+      updated = await this.invoicesRepository.mergeAndSave(updated, {
+        subtotalAmount: calculation.subtotal,
+        taxTotalAmount: calculation.taxTotal,
+        totalAmount: calculation.total,
+      });
+    }
+
+    await this.auditService.record({
+      actorUserId,
+      action: 'invoice.updated',
+      entityType: 'invoice',
+      entityId: id,
+      oldValue: before,
+      newValue: auditableInvoiceFields(updated),
+    });
+
+    return { ...updated, items };
+  }
+
+  async send(id: string, actorUserId: string): Promise<InvoiceDetail> {
+    const invoice = await this.findById(id);
+    assertValidInvoiceTransition(invoice.status, InvoiceStatus.SENT);
+    // Captured before mergeAndSave, which mutates `invoice` in place
+    // (TypeORM's `Repository.merge` assigns onto and returns the same
+    // object) -- reading `invoice.status` after that call would silently
+    // read back the *new* status. This is exactly the bug the docker
+    // compose browser walkthrough caught: the audit log's oldValue showed
+    // "sent" instead of "draft" until this was captured up front.
+    const previousStatus = invoice.status;
+
+    const items = await this.invoiceItemsRepository.listForInvoice(id);
+    const customer = await this.customersService.findById(invoice.customerId);
+    if (!customer.email) {
+      throw new BadRequestException('Customer has no email address on file');
+    }
+    const organization = await this.organizationsService.getCurrentOrganization();
+    const invoiceNumber = `${invoice.numberPrefix}${String(invoice.number).padStart(4, '0')}`;
+
+    const pdfBuffer = await this.pdfService.generate(
+      buildInvoicePdfDocDefinition({
+        organizationName: organization.name,
+        customerName: customer.name,
+        customerEmail: customer.email,
+        invoice,
+        items,
+      }),
+    );
+
+    const pdfStorageKey = `org/${invoice.organizationId}/invoices/${invoice.id}/invoice-${invoice.number}.pdf`;
+    await this.storageProvider.upload({
+      key: pdfStorageKey,
+      body: pdfBuffer,
+      contentType: 'application/pdf',
+    });
+
+    await this.emailProvider.send({
+      to: customer.email,
+      subject: `${organization.name}: Invoice ${invoiceNumber}`,
+      text: `Hi ${customer.name},\n\nPlease find attached invoice ${invoiceNumber}, due ${invoice.dueDate}.\n\nThanks,\n${organization.name}`,
+      attachments: [
+        {
+          filename: `invoice-${invoice.number}.pdf`,
+          content: pdfBuffer,
+          contentType: 'application/pdf',
+        },
+      ],
+    });
+
+    const updated = await this.invoicesRepository.mergeAndSave(invoice, {
+      status: InvoiceStatus.SENT,
+      pdfStorageKey,
+      sentAt: new Date(),
+    });
+
+    await this.auditService.record({
+      actorUserId,
+      action: 'invoice.status_changed',
+      entityType: 'invoice',
+      entityId: id,
+      oldValue: { status: previousStatus },
+      newValue: { status: InvoiceStatus.SENT },
+    });
+
+    return { ...updated, items };
+  }
+
+  async void(id: string, actorUserId: string): Promise<Invoice> {
+    const invoice = await this.findById(id);
+    assertValidInvoiceTransition(invoice.status, InvoiceStatus.VOID);
+    const previousStatus = invoice.status; // see the identical note in send() above
+
+    const updated = await this.invoicesRepository.mergeAndSave(invoice, {
+      status: InvoiceStatus.VOID,
+    });
+
+    await this.auditService.record({
+      actorUserId,
+      action: 'invoice.status_changed',
+      entityType: 'invoice',
+      entityId: id,
+      oldValue: { status: previousStatus },
+      newValue: { status: InvoiceStatus.VOID },
+    });
+
+    return updated;
+  }
+
+  async getPdfDownloadUrl(id: string): Promise<{ url: string }> {
+    const invoice = await this.findById(id);
+    if (!invoice.pdfStorageKey) {
+      throw new BadRequestException('This invoice has not been sent yet, so no PDF exists');
+    }
+    const url = await this.storageProvider.getSignedDownloadUrl(
+      invoice.pdfStorageKey,
+      PDF_SIGNED_URL_TTL_SECONDS,
+    );
+    return { url };
+  }
+
+  private async resolveLineItems(
+    itemDtos: CreateInvoiceItemDto[],
+    currencyCode: string,
+  ): Promise<{ lineInputs: TaxLineInput[]; snapshots: LineItemSnapshot[] }> {
+    const lineInputs: TaxLineInput[] = [];
+    const snapshots: LineItemSnapshot[] = [];
+
+    for (const [index, itemDto] of itemDtos.entries()) {
+      const catalogItem = await this.catalogItemsService.findById(itemDto.catalogItemId);
+      if (catalogItem.currencyCode !== currencyCode) {
+        throw new BadRequestException(
+          `Catalog item "${catalogItem.name}" is priced in ${catalogItem.currencyCode}, not the invoice's currency ${currencyCode}`,
+        );
+      }
+
+      let taxRules: TaxRuleInput[] = [];
+      let taxRuleId: string | null = null;
+      let taxRuleName: string | null = null;
+      let taxRateBasisPoints = 0;
+      let taxIsInclusive = false;
+
+      if (catalogItem.taxRuleId) {
+        const taxRule = await this.taxRulesService.findById(catalogItem.taxRuleId);
+        taxRuleId = taxRule.id;
+        taxRuleName = taxRule.name;
+        taxRateBasisPoints = taxRule.rateBasisPoints;
+        taxIsInclusive = taxRule.isInclusive;
+        taxRules = [
+          {
+            id: taxRule.id,
+            name: taxRule.name,
+            rateBasisPoints: taxRule.rateBasisPoints,
+            isInclusive: taxRule.isInclusive,
+          },
+        ];
+      }
+
+      const lineAmount = catalogItem.priceAmount * itemDto.quantity;
+      lineInputs.push({ amount: lineAmount, taxRules });
+      snapshots.push({
+        position: index,
+        catalogItemId: catalogItem.id,
+        name: itemDto.name ?? catalogItem.name,
+        description: itemDto.description ?? catalogItem.description,
+        quantity: itemDto.quantity,
+        unitPriceAmount: catalogItem.priceAmount,
+        lineAmount,
+        taxRuleId,
+        taxRuleName,
+        taxRateBasisPoints,
+        taxIsInclusive,
+      });
+    }
+
+    return { lineInputs, snapshots };
+  }
+
+  private async saveItems(
+    invoiceId: string,
+    snapshots: LineItemSnapshot[],
+    lineResults: ReturnType<TaxCalculationService['calculate']>['lines'],
+  ): Promise<InvoiceItem[]> {
+    const items: InvoiceItem[] = [];
+    for (const [index, snapshot] of snapshots.entries()) {
+      const lineResult = lineResults[index];
+      items.push(
+        await this.invoiceItemsRepository.create({
+          invoiceId,
+          ...snapshot,
+          lineTaxableAmount: lineResult.taxableAmount,
+          lineTaxAmount: lineResult.taxTotal,
+          lineTotalAmount: lineResult.total,
+        }),
+      );
+    }
+    return items;
+  }
+}
+
+function defaultDueDate(): string {
+  const date = new Date();
+  date.setDate(date.getDate() + DEFAULT_DUE_DAYS);
+  return date.toISOString().slice(0, 10);
+}
+
+function auditableInvoiceFields(invoice: Invoice) {
+  return {
+    status: invoice.status,
+    subtotalAmount: invoice.subtotalAmount,
+    taxTotalAmount: invoice.taxTotalAmount,
+    totalAmount: invoice.totalAmount,
+    dueDate: invoice.dueDate,
+    notes: invoice.notes,
+  };
+}

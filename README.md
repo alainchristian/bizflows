@@ -10,20 +10,33 @@ A global, professional business-management SaaS (CRM + Sales + Invoicing + Payme
 
 ## Getting started
 
-```bash
-docker compose up
+This project runs **natively on Windows — no Docker**.
+
+| Docker service (original) | Native replacement |
+| --- | --- |
+| `postgres` | Local PostgreSQL 16 service, port 5432 |
+| `redis` | Memurai (Redis-compatible) service, port 6379 |
+| `migrate` | `npm run migration:run` (run by `scripts/start-dev.ps1`) |
+| `minio` + `minio-init` | `STORAGE_DRIVER=local` — PDFs saved under `backend/.local-storage/`, downloaded via HMAC-signed `/api/v1/files/local` links |
+| `mailhog` | `EMAIL_DRIVER=file` — each email is written as a `.eml` file to `backend/.local-mail/` |
+
+One-time setup (PowerShell, from the repo root):
+
+```powershell
+.\scripts\setup-db.ps1                     # prompts for the postgres superuser password; creates bizflow role + DB
+cd backend;  npm install; cd ..
+cd frontend; npm install; cd ..
 ```
 
-This starts Postgres, Redis, the NestJS API (`http://localhost:3000/api/v1`, health check at `/api/v1/health`), and the React frontend (`http://localhost:5173`).
+Then each time:
 
-To work on one app at a time without Docker:
-
-```bash
-cd backend && npm install && cp .env.example .env && npm run migration:run && npm run start:dev
-cd frontend && npm install && npm run dev
+```powershell
+.\scripts\start-dev.ps1   # runs migrations, opens API + frontend windows
 ```
 
-`backend/.env.example` documents the required environment variables (database, JWT secrets, CORS origins).
+API: `http://localhost:3000/api/v1` (health at `/api/v1/health`), frontend: `http://localhost:5173`.
+
+`backend/.env` holds the native configuration; `backend/.env.example` documents every variable.
 
 ## Status
 

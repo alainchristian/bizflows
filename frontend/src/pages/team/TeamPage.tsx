@@ -1,7 +1,8 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Button, Callout, Select, Table, TextField } from '@radix-ui/themes'
+import { Badge, Button, Callout, Select, Table, TextField } from '@radix-ui/themes'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Controller, useForm } from 'react-hook-form'
+import { PageHeader } from '../../components/PageHeader.tsx'
 import {
   inviteMember,
   listInvitations,
@@ -11,7 +12,12 @@ import {
   updateMemberRole,
   type MembershipRole,
 } from '../../features/team/api.ts'
-import { canManageRoles, canManageTeam, inviteMemberSchema, type InviteMemberValues } from '../../features/team/schemas.ts'
+import {
+  canManageRoles,
+  canManageTeam,
+  inviteMemberSchema,
+  type InviteMemberValues,
+} from '../../features/team/schemas.ts'
 import { listMyOrganizations } from '../../features/organizations/api.ts'
 import { ApiError } from '../../lib/api.ts'
 import { useAuthStore } from '../../stores/auth-store.ts'
@@ -40,8 +46,7 @@ export function TeamPage() {
     enabled: currentOrganizationId !== null && canManageTeam(myRole),
   })
 
-  const invalidateTeam = () =>
-    queryClient.invalidateQueries({ queryKey: ['team'] })
+  const invalidateTeam = () => queryClient.invalidateQueries({ queryKey: ['team'] })
 
   const inviteMutation = useMutation({
     mutationFn: inviteMember,
@@ -73,70 +78,90 @@ export function TeamPage() {
   })
 
   if (currentOrganizationId === null) {
-    return <p className="text-gray-600">Create or select an organization first.</p>
+    return (
+      <div className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6 text-sm text-[var(--color-ink-secondary)]">
+        Create or select an organization first.
+      </div>
+    )
   }
 
   return (
-    <div>
-      <h1 className="text-2xl font-semibold text-gray-900">Team</h1>
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Workspace"
+        title="Team"
+        description="Manage organization members, role permissions, and pending invitations."
+      />
 
-      <h2 className="mt-6 text-lg font-semibold text-gray-900">Members</h2>
-      {membersLoading && <p className="mt-2 text-gray-600">Loading...</p>}
-      {members && (
-        <Table.Root className="mt-2">
-          <Table.Header>
-            <Table.Row>
-              <Table.ColumnHeaderCell>Name</Table.ColumnHeaderCell>
-              <Table.ColumnHeaderCell>Email</Table.ColumnHeaderCell>
-              <Table.ColumnHeaderCell>Role</Table.ColumnHeaderCell>
-              {canManageTeam(myRole) && <Table.ColumnHeaderCell />}
-            </Table.Row>
-          </Table.Header>
-          <Table.Body>
-            {members.map((member) => (
-              <Table.Row key={member.membershipId}>
-                <Table.Cell>{member.fullName}</Table.Cell>
-                <Table.Cell>{member.email}</Table.Cell>
-                <Table.Cell>
-                  {canManageRoles(myRole) ? (
-                    <Select.Root
-                      value={member.role}
-                      onValueChange={(role) =>
-                        roleMutation.mutate({ membershipId: member.membershipId, role: role as MembershipRole })
-                      }
-                    >
-                      <Select.Trigger />
-                      <Select.Content>
-                        <Select.Item value="owner">Owner</Select.Item>
-                        <Select.Item value="admin">Admin</Select.Item>
-                        <Select.Item value="member">Member</Select.Item>
-                      </Select.Content>
-                    </Select.Root>
-                  ) : (
-                    member.role
-                  )}
-                </Table.Cell>
-                {canManageTeam(myRole) && (
+      <section className="overflow-hidden border border-[var(--color-ink)] bg-[var(--color-surface)]">
+        <div className="border-b border-[var(--color-hairline)] px-5 py-3.5">
+          <h2 className="text-sm font-semibold text-[var(--color-ink)]">Members</h2>
+        </div>
+        {membersLoading && (
+          <p className="p-5 text-sm text-[var(--color-ink-muted)]">Loading...</p>
+        )}
+        {members && (
+          <Table.Root>
+            <Table.Header>
+              <Table.Row className="bg-[var(--color-paper)]/70">
+                <Table.ColumnHeaderCell>Name</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell>Email</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell>Role</Table.ColumnHeaderCell>
+                {canManageTeam(myRole) && <Table.ColumnHeaderCell />}
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>
+              {members.map((member) => (
+                <Table.Row key={member.membershipId}>
+                  <Table.Cell className="font-medium">{member.fullName}</Table.Cell>
+                  <Table.Cell className="text-[var(--color-ink-secondary)]">
+                    {member.email}
+                  </Table.Cell>
                   <Table.Cell>
-                    {member.userId !== currentUserId && (
-                      <Button
-                        variant="soft"
-                        color="red"
-                        size="1"
-                        onClick={() => removeMutation.mutate(member.membershipId)}
+                    {canManageRoles(myRole) ? (
+                      <Select.Root
+                        value={member.role}
+                        onValueChange={(role) =>
+                          roleMutation.mutate({
+                            membershipId: member.membershipId,
+                            role: role as MembershipRole,
+                          })
+                        }
                       >
-                        Remove
-                      </Button>
+                        <Select.Trigger />
+                        <Select.Content>
+                          <Select.Item value="owner">Owner</Select.Item>
+                          <Select.Item value="admin">Admin</Select.Item>
+                          <Select.Item value="member">Member</Select.Item>
+                        </Select.Content>
+                      </Select.Root>
+                    ) : (
+                      <Badge color="gray">{member.role}</Badge>
                     )}
                   </Table.Cell>
-                )}
-              </Table.Row>
-            ))}
-          </Table.Body>
-        </Table.Root>
-      )}
+                  {canManageTeam(myRole) && (
+                    <Table.Cell>
+                      {member.userId !== currentUserId && (
+                        <Button
+                          variant="soft"
+                          color="red"
+                          size="1"
+                          onClick={() => removeMutation.mutate(member.membershipId)}
+                        >
+                          Remove
+                        </Button>
+                      )}
+                    </Table.Cell>
+                  )}
+                </Table.Row>
+              ))}
+            </Table.Body>
+          </Table.Root>
+        )}
+      </section>
+
       {(roleMutation.isError || removeMutation.isError) && (
-        <Callout.Root color="red" className="mt-2">
+        <Callout.Root color="red">
           <Callout.Text>
             {[roleMutation.error, removeMutation.error]
               .filter((error): error is ApiError => error instanceof ApiError)
@@ -147,86 +172,96 @@ export function TeamPage() {
       )}
 
       {canManageTeam(myRole) && (
-        <>
-          <h2 className="mt-8 text-lg font-semibold text-gray-900">Pending invitations</h2>
-          {invitations && invitations.length === 0 && (
-            <p className="mt-2 text-gray-600">No pending invitations.</p>
-          )}
-          {invitations && invitations.length > 0 && (
-            <ul className="mt-2 flex flex-col gap-2">
-              {invitations.map((invitation) => (
-                <li key={invitation.id} className="flex items-center gap-3 text-gray-600">
-                  <span>
-                    {invitation.email} ({invitation.role})
-                  </span>
-                  <Button
-                    variant="soft"
-                    color="gray"
-                    size="1"
-                    onClick={() => revokeMutation.mutate(invitation.id)}
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+          <section className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6">
+            <h2 className="text-base font-semibold text-[var(--color-ink)]">
+              Pending invitations
+            </h2>
+            {invitations && invitations.length === 0 && (
+              <p className="mt-2 text-sm text-[var(--color-ink-muted)]">No pending invitations.</p>
+            )}
+            {invitations && invitations.length > 0 && (
+              <ul className="mt-3 divide-y divide-[var(--color-hairline)]">
+                {invitations.map((invitation) => (
+                  <li
+                    key={invitation.id}
+                    className="flex items-center justify-between gap-3 py-2.5 text-sm text-[var(--color-ink)]"
                   >
-                    Revoke
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          <h2 className="mt-8 text-lg font-semibold text-gray-900">Invite a teammate</h2>
-          <form
-            className="mt-2 flex max-w-sm flex-col gap-4"
-            onSubmit={handleSubmit((values) => {
-              inviteMutation.mutate(values, { onSuccess: () => reset() })
-            })}
-          >
-            {inviteMutation.isError && (
-              <Callout.Root color="red">
-                <Callout.Text>
-                  {inviteMutation.error instanceof ApiError
-                    ? inviteMutation.error.message
-                    : 'Something went wrong. Please try again.'}
-                </Callout.Text>
-              </Callout.Root>
+                    <span>
+                      {invitation.email}{' '}
+                      <span className="text-[var(--color-ink-muted)]">({invitation.role})</span>
+                    </span>
+                    <Button
+                      variant="soft"
+                      color="gray"
+                      size="1"
+                      onClick={() => revokeMutation.mutate(invitation.id)}
+                    >
+                      Revoke
+                    </Button>
+                  </li>
+                ))}
+              </ul>
             )}
-            {inviteMutation.isSuccess && (
-              <Callout.Root color="green">
-                <Callout.Text>Invitation sent.</Callout.Text>
-              </Callout.Root>
-            )}
+          </section>
 
-            <label className="flex flex-col gap-1 text-sm text-gray-700">
-              Email
-              <TextField.Root type="email" {...register('email')} />
-              {errors.email && (
-                <span className="text-sm text-red-600">{errors.email.message}</span>
+          <section className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6">
+            <h2 className="text-base font-semibold text-[var(--color-ink)]">Invite a teammate</h2>
+            <form
+              className="mt-4 flex flex-col gap-4"
+              onSubmit={handleSubmit((values) => {
+                inviteMutation.mutate(values, { onSuccess: () => reset() })
+              })}
+            >
+              {inviteMutation.isError && (
+                <Callout.Root color="red">
+                  <Callout.Text>
+                    {inviteMutation.error instanceof ApiError
+                      ? inviteMutation.error.message
+                      : 'Something went wrong. Please try again.'}
+                  </Callout.Text>
+                </Callout.Root>
               )}
-            </label>
+              {inviteMutation.isSuccess && (
+                <Callout.Root color="green">
+                  <Callout.Text>Invitation sent.</Callout.Text>
+                </Callout.Root>
+              )}
 
-            <label className="flex flex-col gap-1 text-sm text-gray-700">
-              Role
-              <Controller
-                control={control}
-                name="role"
-                render={({ field }) => (
-                  <Select.Root value={field.value} onValueChange={field.onChange}>
-                    <Select.Trigger />
-                    <Select.Content>
-                      <Select.Item value="admin">Admin</Select.Item>
-                      <Select.Item value="member">Member</Select.Item>
-                    </Select.Content>
-                  </Select.Root>
+              <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+                Email
+                <TextField.Root type="email" {...register('email')} />
+                {errors.email && (
+                  <span className="text-xs font-normal text-red-600">{errors.email.message}</span>
                 )}
-              />
-              {errors.role && (
-                <span className="text-sm text-red-600">{errors.role.message}</span>
-              )}
-            </label>
+              </label>
 
-            <Button type="submit" disabled={inviteMutation.isPending}>
-              {inviteMutation.isPending ? 'Sending...' : 'Send invitation'}
-            </Button>
-          </form>
-        </>
+              <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+                Role
+                <Controller
+                  control={control}
+                  name="role"
+                  render={({ field }) => (
+                    <Select.Root value={field.value} onValueChange={field.onChange}>
+                      <Select.Trigger />
+                      <Select.Content>
+                        <Select.Item value="admin">Admin</Select.Item>
+                        <Select.Item value="member">Member</Select.Item>
+                      </Select.Content>
+                    </Select.Root>
+                  )}
+                />
+                {errors.role && (
+                  <span className="text-xs font-normal text-red-600">{errors.role.message}</span>
+                )}
+              </label>
+
+              <Button type="submit" className="w-fit" disabled={inviteMutation.isPending}>
+                {inviteMutation.isPending ? 'Sending...' : 'Send invitation'}
+              </Button>
+            </form>
+          </section>
+        </div>
       )}
     </div>
   )

@@ -5,13 +5,6 @@ import { Link } from 'react-router-dom'
 import { listMyOrganizations } from '../features/organizations/api.ts'
 import { useOrganizationStore } from '../stores/organization-store.ts'
 
-/**
- * Shows the user's organizations and lets them pick which one subsequent
- * requests operate in (sent as X-Organization-Id, see lib/api.ts). Works
- * the same whether the user has one organization or several -- today
- * that's almost always "one", but the switching behavior is exercised
- * from day one rather than bolted on later.
- */
 export function OrgSwitcher() {
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
   const setCurrentOrganizationId = useOrganizationStore(
@@ -35,7 +28,10 @@ export function OrgSwitcher() {
 
   if (organizations.length === 0) {
     return (
-      <Link to="/organizations/new" className="text-sm text-blue-600">
+      <Link
+        to="/organizations/new"
+        className="inline-flex items-center text-sm font-medium text-[var(--color-pine)] hover:underline"
+      >
         Create an organization
       </Link>
     )
@@ -43,7 +39,7 @@ export function OrgSwitcher() {
 
   return (
     <Select.Root value={currentOrganizationId ?? undefined} onValueChange={setCurrentOrganizationId}>
-      <Select.Trigger />
+      <Select.Trigger className="w-full" />
       <Select.Content>
         {organizations.map((org) => (
           <Select.Item key={org.id} value={org.id}>

@@ -27,8 +27,16 @@ export function LoginPage() {
   })
 
   return (
-    <div className="mx-auto max-w-sm">
-      <h1 className="text-2xl font-semibold text-gray-900">Log in</h1>
+    <div>
+      <p className="font-numeric text-[11px] uppercase tracking-[0.14em] text-[var(--color-vermilion)]">
+        Sign in
+      </p>
+      <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-[var(--color-ink)]">
+        Log in
+      </h1>
+      <p className="mt-1 text-sm text-[var(--color-ink-secondary)]">
+        Enter your credentials to open your workspace.
+      </p>
 
       <form
         className="mt-6 flex flex-col gap-4"
@@ -44,29 +52,32 @@ export function LoginPage() {
           </Callout.Root>
         )}
 
-        <label className="flex flex-col gap-1 text-sm text-gray-700">
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
           Email
-          <TextField.Root type="email" {...register('email')} />
+          <TextField.Root type="email" placeholder="you@company.com" {...register('email')} />
           {errors.email && (
-            <span className="text-sm text-red-600">{errors.email.message}</span>
+            <span className="text-xs font-normal text-red-600">{errors.email.message}</span>
           )}
         </label>
 
-        <label className="flex flex-col gap-1 text-sm text-gray-700">
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
           Password
-          <TextField.Root type="password" {...register('password')} />
+          <TextField.Root type="password" placeholder="••••••••" {...register('password')} />
           {errors.password && (
-            <span className="text-sm text-red-600">{errors.password.message}</span>
+            <span className="text-xs font-normal text-red-600">{errors.password.message}</span>
           )}
         </label>
 
-        <Button type="submit" disabled={mutation.isPending}>
+        <Button type="submit" size="3" className="mt-1 w-full" disabled={mutation.isPending}>
           {mutation.isPending ? 'Logging in...' : 'Log in'}
         </Button>
       </form>
 
-      <p className="mt-4 text-sm text-gray-600">
-        Don't have an account? <Link to="/register">Sign up</Link>
+      <p className="mt-6 border-t border-[var(--color-hairline)] pt-5 text-center text-sm text-[var(--color-ink-secondary)]">
+        Don't have an account?{' '}
+        <Link to="/register" className="font-medium text-[var(--color-vermilion)] hover:underline">
+          Sign up
+        </Link>
       </p>
     </div>
   )

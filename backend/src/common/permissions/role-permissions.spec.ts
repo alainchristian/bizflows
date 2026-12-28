@@ -45,4 +45,33 @@ describe('roleHasPermission', () => {
   it('grants admins full CRM access, including converting a lead', () => {
     expect(roleHasPermission(MembershipRole.ADMIN, Permission.CRM_LEADS_CONVERT)).toBe(true);
   });
+
+  it('grants members full quotation access, unlike catalog/tax configuration', () => {
+    expect(roleHasPermission(MembershipRole.MEMBER, Permission.SALES_QUOTATIONS_VIEW)).toBe(true);
+    expect(roleHasPermission(MembershipRole.MEMBER, Permission.SALES_QUOTATIONS_CREATE)).toBe(true);
+    expect(roleHasPermission(MembershipRole.MEMBER, Permission.SALES_QUOTATIONS_SEND)).toBe(true);
+    expect(roleHasPermission(MembershipRole.MEMBER, Permission.SALES_QUOTATIONS_MANAGE)).toBe(true);
+    expect(roleHasPermission(MembershipRole.MEMBER, Permission.SALES_CATALOG_ITEMS_CREATE)).toBe(
+      false,
+    );
+    expect(roleHasPermission(MembershipRole.MEMBER, Permission.SALES_TAX_RULES_VIEW)).toBe(false);
+  });
+
+  it('grants members routine invoice actions but not voiding or issuing credit notes', () => {
+    expect(roleHasPermission(MembershipRole.MEMBER, Permission.INVOICING_INVOICES_VIEW)).toBe(true);
+    expect(roleHasPermission(MembershipRole.MEMBER, Permission.INVOICING_INVOICES_CREATE)).toBe(true);
+    expect(roleHasPermission(MembershipRole.MEMBER, Permission.INVOICING_INVOICES_SEND)).toBe(true);
+    expect(roleHasPermission(MembershipRole.MEMBER, Permission.INVOICING_INVOICES_MANAGE)).toBe(false);
+    expect(roleHasPermission(MembershipRole.MEMBER, Permission.INVOICING_CREDIT_NOTES_VIEW)).toBe(true);
+    expect(roleHasPermission(MembershipRole.MEMBER, Permission.INVOICING_CREDIT_NOTES_CREATE)).toBe(
+      false,
+    );
+  });
+
+  it('grants admins voiding invoices and issuing credit notes', () => {
+    expect(roleHasPermission(MembershipRole.ADMIN, Permission.INVOICING_INVOICES_MANAGE)).toBe(true);
+    expect(roleHasPermission(MembershipRole.ADMIN, Permission.INVOICING_CREDIT_NOTES_CREATE)).toBe(
+      true,
+    );
+  });
 });

@@ -6,6 +6,9 @@ import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useNavigate } from 'react-router-dom'
 import { DataTable } from '../../components/DataTable.tsx'
+import { MetricStrip } from '../../components/MetricStrip.tsx'
+import { PageHeader } from '../../components/PageHeader.tsx'
+import { SlideOver } from '../../components/SlideOver.tsx'
 import { convertLead, createLead, listLeads, type Lead } from '../../features/crm/api.ts'
 import { canConvertLead, createLeadSchema, type CreateLeadValues } from '../../features/crm/schemas.ts'
 import { listMyOrganizations } from '../../features/organizations/api.ts'
@@ -107,21 +110,47 @@ export function LeadsPage() {
   ]
 
   if (currentOrganizationId === null) {
-    return <p className="text-gray-600">Create or select an organization first.</p>
+    return (
+      <div className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6 text-sm text-[var(--color-ink-secondary)]">
+        Create or select an organization first.
+      </div>
+    )
   }
 
-  return (
-    <div>
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold text-gray-900">Leads</h1>
-        <Button onClick={() => setShowForm((v) => !v)}>
-          {showForm ? 'Cancel' : 'New lead'}
-        </Button>
-      </div>
+  const allLeads = leads ?? []
+  const openCount = allLeads.filter((l) => l.status === 'new' || l.status === 'contacted').length
+  const qualifiedCount = allLeads.filter((l) => l.status === 'qualified').length
+  const convertedCount = allLeads.filter((l) => l.status === 'converted').length
 
-      {showForm && (
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="CRM · Pipeline"
+        title="Leads"
+        description="Track inbound inquiries and convert qualified prospects into customers."
+        actions={<Button onClick={() => setShowForm(true)}>New lead</Button>}
+      />
+
+      {leads && (
+        <MetricStrip
+          items={[
+            { label: 'Total Leads', value: String(allLeads.length) },
+            { label: 'In Progress', value: String(openCount), detail: 'New & contacted' },
+            { label: 'Qualified', value: String(qualifiedCount), accent: 'pine' },
+            { label: 'Converted', value: String(convertedCount), detail: 'Became customers' },
+          ]}
+        />
+      )}
+
+      <SlideOver
+        open={showForm}
+        onClose={() => setShowForm(false)}
+        eyebrow="CRM · New Entry"
+        title="New lead"
+        description="Record an inquiry before qualifying or converting to a customer."
+      >
         <form
-          className="mt-4 flex max-w-md flex-col gap-4 rounded border border-gray-200 bg-white p-4"
+          className="flex flex-col gap-4"
           onSubmit={handleSubmit((values) => createMutation.mutate(values))}
         >
           {createMutation.isError && (
@@ -134,41 +163,46 @@ export function LeadsPage() {
             </Callout.Root>
           )}
 
-          <label className="flex flex-col gap-1 text-sm text-gray-700">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
             Full name
             <TextField.Root {...register('fullName')} />
             {errors.fullName && (
-              <span className="text-sm text-red-600">{errors.fullName.message}</span>
+              <span className="text-xs font-normal text-red-600">{errors.fullName.message}</span>
             )}
           </label>
-          <label className="flex flex-col gap-1 text-sm text-gray-700">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
             Company
             <TextField.Root {...register('companyName')} />
           </label>
-          <label className="flex flex-col gap-1 text-sm text-gray-700">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
             Email
             <TextField.Root type="email" {...register('email')} />
             {errors.email && (
-              <span className="text-sm text-red-600">{errors.email.message}</span>
+              <span className="text-xs font-normal text-red-600">{errors.email.message}</span>
             )}
           </label>
-          <label className="flex flex-col gap-1 text-sm text-gray-700">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
             Phone
             <TextField.Root {...register('phone')} />
           </label>
-          <label className="flex flex-col gap-1 text-sm text-gray-700">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
             Source
             <TextField.Root placeholder="e.g. referral, website" {...register('source')} />
           </label>
 
-          <Button type="submit" disabled={createMutation.isPending}>
-            {createMutation.isPending ? 'Creating...' : 'Create lead'}
-          </Button>
+          <div className="mt-2 flex items-center gap-3 border-t border-[var(--color-hairline)] pt-4">
+            <Button type="submit" disabled={createMutation.isPending}>
+              {createMutation.isPending ? 'Creating...' : 'Create lead'}
+            </Button>
+            <Button type="button" variant="outline" color="gray" onClick={() => setShowForm(false)}>
+              Cancel
+            </Button>
+          </div>
         </form>
-      )}
+      </SlideOver>
 
-      <div className="mt-6">
-        {isLoading && <p className="text-gray-600">Loading...</p>}
+      <div>
+        {isLoading && <p className="text-sm text-[var(--color-ink-muted)]">Loading...</p>}
         {leads && (
           <DataTable
             columns={columns}

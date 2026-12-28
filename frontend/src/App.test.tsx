@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { App } from './App.tsx'
 
 describe('App', () => {
-  it('renders the home page by default', () => {
+  it('renders the marketing home page by default', () => {
     render(
       <Theme>
         <MemoryRouter>
@@ -14,6 +14,10 @@ describe('App', () => {
       </Theme>,
     )
 
-    expect(screen.getByText('Welcome to BizFlow')).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', {
+        name: /the ledger for studios that bill with discipline/i,
+      }),
+    ).toBeInTheDocument()
   })
 })

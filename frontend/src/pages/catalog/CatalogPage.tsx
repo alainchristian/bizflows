@@ -5,6 +5,8 @@ import type { ColumnDef } from '@tanstack/react-table'
 import { useEffect, useState } from 'react'
 import { Controller, useForm } from 'react-hook-form'
 import { DataTable } from '../../components/DataTable.tsx'
+import { PageHeader } from '../../components/PageHeader.tsx'
+import { SlideOver } from '../../components/SlideOver.tsx'
 import {
   createCatalogItem,
   listCatalogItems,
@@ -56,9 +58,6 @@ export function CatalogPage() {
     enabled: currentOrganizationId !== null,
   })
 
-  // Tax rule management is owner/admin-only (see role-permissions.ts), the
-  // same gate as catalog management, so whoever can see this form is
-  // always allowed to see the tax rules it lists.
   const { data: taxRules } = useQuery({
     queryKey: ['tax', 'rules', currentOrganizationId],
     queryFn: listTaxRules,
@@ -135,14 +134,19 @@ export function CatalogPage() {
       header: 'Type',
       accessorKey: 'type',
       cell: (c) => (
-        <Badge color={c.getValue() === 'product' ? 'blue' : 'purple'}>{c.getValue() as string}</Badge>
+        <Badge color={c.getValue() === 'product' ? 'blue' : 'jade'}>{c.getValue() as string}</Badge>
       ),
     },
     {
       header: 'Price',
       accessorFn: (item) => `${fromPriceAmount(item.priceAmount)} ${item.currencyCode}`,
+      cell: (c) => <span className="font-numeric">{c.getValue() as string}</span>,
     },
-    { header: 'SKU', accessorKey: 'sku', cell: (c) => c.getValue() ?? '—' },
+    {
+      header: 'SKU',
+      accessorKey: 'sku',
+      cell: (c) => <span className="font-numeric">{(c.getValue() as string | null) ?? '—'}</span>,
+    },
     {
       header: 'Status',
       accessorKey: 'isActive',
@@ -189,134 +193,158 @@ export function CatalogPage() {
   ]
 
   if (currentOrganizationId === null) {
-    return <p className="text-gray-600">Create or select an organization first.</p>
+    return (
+      <div className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6 text-sm text-[var(--color-ink-secondary)]">
+        Create or select an organization first.
+      </div>
+    )
   }
 
   return (
-    <div>
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-semibold text-gray-900">Catalog</h1>
-        {canManage && (
-          <Button
-            onClick={() => (showForm ? setShowForm(false) : openCreateForm())}
-          >
-            {showForm ? 'Cancel' : 'New item'}
-          </Button>
-        )}
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Sales & Billing"
+        title="Catalog"
+        description="Standardized services and products with default pricing and tax rules."
+        actions={canManage ? <Button onClick={openCreateForm}>New item</Button> : undefined}
+      />
 
-      {showForm && canManage && (
-        <form
-          className="mt-4 flex max-w-md flex-col gap-4 rounded border border-gray-200 bg-white p-4"
-          onSubmit={handleSubmit((values) => saveMutation.mutate(values))}
+      {canManage && (
+        <SlideOver
+          open={showForm}
+          onClose={() => setShowForm(false)}
+          eyebrow={editingItem ? 'Catalog · Edit' : 'Catalog · New'}
+          title={editingItem ? 'Edit item' : 'New catalog item'}
+          description="Prices are stored in integer minor units and snapshotted onto quotations and invoices."
         >
-          {saveMutation.isError && (
-            <Callout.Root color="red">
-              <Callout.Text>
-                {saveMutation.error instanceof ApiError
-                  ? saveMutation.error.message
-                  : 'Something went wrong. Please try again.'}
-              </Callout.Text>
-            </Callout.Root>
-          )}
-
-          <label className="flex flex-col gap-1 text-sm text-gray-700">
-            Name
-            <TextField.Root {...register('name')} />
-            {errors.name && <span className="text-sm text-red-600">{errors.name.message}</span>}
-          </label>
-
-          <label className="flex flex-col gap-1 text-sm text-gray-700">
-            Description
-            <TextField.Root {...register('description')} />
-          </label>
-
-          <label className="flex flex-col gap-1 text-sm text-gray-700">
-            Type
-            <Controller
-              control={control}
-              name="type"
-              render={({ field }) => (
-                <Select.Root value={field.value} onValueChange={field.onChange}>
-                  <Select.Trigger />
-                  <Select.Content>
-                    <Select.Item value="product">Product</Select.Item>
-                    <Select.Item value="service">Service</Select.Item>
-                  </Select.Content>
-                </Select.Root>
-              )}
-            />
-          </label>
-
-          <label className="flex flex-col gap-1 text-sm text-gray-700">
-            Price
-            <TextField.Root inputMode="decimal" placeholder="0.00" {...register('price')} />
-            {errors.price && <span className="text-sm text-red-600">{errors.price.message}</span>}
-          </label>
-
-          <label className="flex flex-col gap-1 text-sm text-gray-700">
-            Currency
-            <Controller
-              control={control}
-              name="currencyCode"
-              render={({ field }) => (
-                <Select.Root value={field.value} onValueChange={field.onChange}>
-                  <Select.Trigger placeholder="Select a currency" />
-                  <Select.Content>
-                    {CURRENCY_OPTIONS.map((option) => (
-                      <Select.Item key={option.code} value={option.code}>
-                        {option.label}
-                      </Select.Item>
-                    ))}
-                  </Select.Content>
-                </Select.Root>
-              )}
-            />
-            {errors.currencyCode && (
-              <span className="text-sm text-red-600">{errors.currencyCode.message}</span>
+          <form
+            className="flex flex-col gap-4"
+            onSubmit={handleSubmit((values) => saveMutation.mutate(values))}
+          >
+            {saveMutation.isError && (
+              <Callout.Root color="red">
+                <Callout.Text>
+                  {saveMutation.error instanceof ApiError
+                    ? saveMutation.error.message
+                    : 'Something went wrong. Please try again.'}
+                </Callout.Text>
+              </Callout.Root>
             )}
-          </label>
 
-          <label className="flex flex-col gap-1 text-sm text-gray-700">
-            SKU
-            <TextField.Root placeholder="Optional, mainly for products" {...register('sku')} />
-          </label>
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+              Name
+              <TextField.Root {...register('name')} />
+              {errors.name && (
+                <span className="text-xs font-normal text-red-600">{errors.name.message}</span>
+              )}
+            </label>
 
-          <label className="flex flex-col gap-1 text-sm text-gray-700">
-            Tax rule
-            <Controller
-              control={control}
-              name="taxRuleId"
-              render={({ field }) => (
-                <Select.Root value={field.value} onValueChange={field.onChange}>
-                  <Select.Trigger />
-                  <Select.Content>
-                    <Select.Item value={NO_TAX_RULE}>No tax rule</Select.Item>
-                    {(taxRules ?? [])
-                      .filter((rule) => rule.isActive)
-                      .map((rule) => (
-                        <Select.Item key={rule.id} value={rule.id}>
-                          {rule.name} ({fromRateBasisPoints(rule.rateBasisPoints)}%)
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+              Description
+              <TextField.Root {...register('description')} />
+            </label>
+
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+              Type
+              <Controller
+                control={control}
+                name="type"
+                render={({ field }) => (
+                  <Select.Root value={field.value} onValueChange={field.onChange}>
+                    <Select.Trigger />
+                    <Select.Content>
+                      <Select.Item value="product">Product</Select.Item>
+                      <Select.Item value="service">Service</Select.Item>
+                    </Select.Content>
+                  </Select.Root>
+                )}
+              />
+            </label>
+
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+              Price
+              <TextField.Root inputMode="decimal" placeholder="0.00" {...register('price')} />
+              {errors.price && (
+                <span className="text-xs font-normal text-red-600">{errors.price.message}</span>
+              )}
+            </label>
+
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+              Currency
+              <Controller
+                control={control}
+                name="currencyCode"
+                render={({ field }) => (
+                  <Select.Root value={field.value} onValueChange={field.onChange}>
+                    <Select.Trigger placeholder="Select a currency" />
+                    <Select.Content>
+                      {CURRENCY_OPTIONS.map((option) => (
+                        <Select.Item key={option.code} value={option.code}>
+                          {option.label}
                         </Select.Item>
                       ))}
-                  </Select.Content>
-                </Select.Root>
+                    </Select.Content>
+                  </Select.Root>
+                )}
+              />
+              {errors.currencyCode && (
+                <span className="text-xs font-normal text-red-600">
+                  {errors.currencyCode.message}
+                </span>
               )}
-            />
-          </label>
+            </label>
 
-          <Button type="submit" disabled={saveMutation.isPending}>
-            {saveMutation.isPending
-              ? 'Saving...'
-              : editingItem
-                ? 'Save changes'
-                : 'Create item'}
-          </Button>
-        </form>
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+              SKU
+              <TextField.Root placeholder="Optional, mainly for products" {...register('sku')} />
+            </label>
+
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+              Tax rule
+              <Controller
+                control={control}
+                name="taxRuleId"
+                render={({ field }) => (
+                  <Select.Root value={field.value} onValueChange={field.onChange}>
+                    <Select.Trigger />
+                    <Select.Content>
+                      <Select.Item value={NO_TAX_RULE}>No tax rule</Select.Item>
+                      {(taxRules ?? [])
+                        .filter((rule) => rule.isActive)
+                        .map((rule) => (
+                          <Select.Item key={rule.id} value={rule.id}>
+                            {rule.name} ({fromRateBasisPoints(rule.rateBasisPoints)}%)
+                          </Select.Item>
+                        ))}
+                    </Select.Content>
+                  </Select.Root>
+                )}
+              />
+            </label>
+
+            <div className="mt-2 flex items-center gap-3 border-t border-[var(--color-hairline)] pt-4">
+              <Button type="submit" disabled={saveMutation.isPending}>
+                {saveMutation.isPending
+                  ? 'Saving...'
+                  : editingItem
+                    ? 'Save changes'
+                    : 'Create item'}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                color="gray"
+                onClick={() => setShowForm(false)}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </SlideOver>
       )}
 
-      <div className="mt-6">
-        {isLoading && <p className="text-gray-600">Loading...</p>}
+      <div>
+        {isLoading && <p className="text-sm text-[var(--color-ink-muted)]">Loading...</p>}
         {items && (
           <DataTable
             columns={columns}

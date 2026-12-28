@@ -1,15 +1,21 @@
 import { config } from 'dotenv';
 import { DataSource } from 'typeorm';
+import { AuditLog } from '../audit/entities/audit-log.entity.js';
 import { Membership } from '../common/memberships/entities/membership.entity.js';
 import { Contact } from '../crm/entities/contact.entity.js';
 import { CustomerNote } from '../crm/entities/customer-note.entity.js';
 import { Customer } from '../crm/entities/customer.entity.js';
 import { Lead } from '../crm/entities/lead.entity.js';
+import { CreditNote } from '../invoicing/entities/credit-note.entity.js';
+import { InvoiceItem } from '../invoicing/entities/invoice-item.entity.js';
+import { Invoice } from '../invoicing/entities/invoice.entity.js';
 import { OrganizationSettings } from '../organizations/entities/organization-settings.entity.js';
 import { Organization } from '../organizations/entities/organization.entity.js';
 import { Invitation } from '../organizations/invitations/entities/invitation.entity.js';
 import { CatalogItem } from '../sales/entities/catalog-item.entity.js';
 import { TaxRule } from '../sales/entities/tax-rule.entity.js';
+import { QuotationItem } from '../sales/quotations/entities/quotation-item.entity.js';
+import { Quotation } from '../sales/quotations/entities/quotation.entity.js';
 import { User } from '../users/entities/user.entity.js';
 
 config({ path: ['.env.local', '.env'] });
@@ -33,6 +39,12 @@ export const AppDataSource = new DataSource({
     CustomerNote,
     CatalogItem,
     TaxRule,
+    Quotation,
+    QuotationItem,
+    Invoice,
+    InvoiceItem,
+    CreditNote,
+    AuditLog,
   ],
   migrations: ['src/database/migrations/*.ts'],
   synchronize: false,

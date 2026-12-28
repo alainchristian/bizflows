@@ -22,6 +22,27 @@ import { Permission } from './permission.enum.js';
  * tax totals on a quotation/invoice without ever touching this screen --
  * and tax setup is a compliance-sensitive admin function closer to team
  * management than to day-to-day sales data entry.
+ *
+ * Quotations are the opposite of catalog/tax rules again: building and
+ * sending a quote to a customer -- and recording that they accepted,
+ * rejected, or that it lapsed -- is normal day-to-day sales work, the same
+ * category as CRM leads/customers, not a configuration surface. A
+ * quotation only *consumes* catalog prices/tax rules (snapshotted at
+ * creation, see docs/architecture/tax-engine.md); it never changes them.
+ * So `sales.quotations.*` is open to every role, unlike
+ * `sales.catalog_items.*`/`sales.tax_rules.*`.
+ *
+ * Invoicing splits the difference: creating, editing-while-draft, and
+ * sending an invoice is the same routine, day-to-day sales/bookkeeping
+ * work as quotations, so `invoicing.invoices.{view,create,send}` are open
+ * to every role. `invoicing.invoices.manage` (void) and
+ * `invoicing.credit_notes.create` are held back to owner/admin, though --
+ * voiding an already-issued invoice number or issuing a credit
+ * (a refund/correction against an official financial record) is a
+ * financial control point, not routine entry, the same category as
+ * `crm.leads.convert` or `organizations.members.manage_roles`. A member
+ * can still *view* credit notes (needed to answer a customer's question
+ * about their account) without being able to issue one.
  */
 const ROLE_PERMISSIONS: Record<MembershipRole, ReadonlySet<Permission>> = {
   [MembershipRole.OWNER]: new Set(Object.values(Permission)),
@@ -39,6 +60,16 @@ const ROLE_PERMISSIONS: Record<MembershipRole, ReadonlySet<Permission>> = {
     Permission.SALES_TAX_RULES_VIEW,
     Permission.SALES_TAX_RULES_CREATE,
     Permission.SALES_TAX_RULES_MANAGE,
+    Permission.SALES_QUOTATIONS_VIEW,
+    Permission.SALES_QUOTATIONS_CREATE,
+    Permission.SALES_QUOTATIONS_SEND,
+    Permission.SALES_QUOTATIONS_MANAGE,
+    Permission.INVOICING_INVOICES_VIEW,
+    Permission.INVOICING_INVOICES_CREATE,
+    Permission.INVOICING_INVOICES_SEND,
+    Permission.INVOICING_INVOICES_MANAGE,
+    Permission.INVOICING_CREDIT_NOTES_VIEW,
+    Permission.INVOICING_CREDIT_NOTES_CREATE,
   ]),
   [MembershipRole.MEMBER]: new Set([
     Permission.CRM_LEADS_VIEW,
@@ -46,6 +77,14 @@ const ROLE_PERMISSIONS: Record<MembershipRole, ReadonlySet<Permission>> = {
     Permission.CRM_CUSTOMERS_VIEW,
     Permission.CRM_CUSTOMERS_MANAGE,
     Permission.SALES_CATALOG_ITEMS_VIEW,
+    Permission.SALES_QUOTATIONS_VIEW,
+    Permission.SALES_QUOTATIONS_CREATE,
+    Permission.SALES_QUOTATIONS_SEND,
+    Permission.SALES_QUOTATIONS_MANAGE,
+    Permission.INVOICING_INVOICES_VIEW,
+    Permission.INVOICING_INVOICES_CREATE,
+    Permission.INVOICING_INVOICES_SEND,
+    Permission.INVOICING_CREDIT_NOTES_VIEW,
   ]),
 };
 

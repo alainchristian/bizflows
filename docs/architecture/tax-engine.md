@@ -84,6 +84,22 @@ See `tax-calculation.service.spec.ts`'s "reconciles exactly even when
 proportional rounding would otherwise leave a remainder" test for a
 concrete case where naive per-rule rounding would have failed this.
 
+## Rounding is per-line-then-summed, not computed once at the document total
+
+Every `Math.round` in `calculateLine` happens once per rule, per line,
+against that line's own base -- never once at the end against a summed
+document subtotal. `calculate()`'s document-level `subtotal`/`taxTotal`
+(and `taxTotalsByRule`) are plain sums of the already-rounded per-line
+results. This is a deliberate choice, not an incidental consequence of the
+code structure: rounding once at the document level instead would let a
+document's displayed total disagree with "sum of what's printed on each
+line", which is the exact discrepancy real invoices/quotations must never
+show a customer. Per-line rounding trades a theoretical fraction-of-a-cent
+of aggregate precision for every printed number reconciling exactly with
+the numbers around it -- the correct trade for a customer-facing financial
+document. Quotations (Step 8) and invoicing (Step 9) must not "optimize"
+this by summing raw lines and rounding once at the end.
+
 ## Mixed inclusive + exclusive rules on one line
 
 Inclusive rules are resolved first (against the line's original `amount`,
@@ -107,3 +123,13 @@ creation time, not store just a `tax_rule_id` and re-look-it-up when
 rendering -- otherwise editing a tax rate would silently rewrite the tax
 on every past invoice that used it, which is both wrong and likely a
 compliance problem.
+
+**Confirmed in Step 8** (`quotation_items`, `QuotationsService.resolveLineItems`):
+`taxRuleId`/`taxRuleName`/`taxRateBasisPoints`/`taxIsInclusive` and the
+resulting `lineTaxableAmount`/`lineTaxAmount`/`lineTotalAmount` are all
+copied onto the line item at creation and never re-read. Verified by
+`quotations.e2e-spec.ts`'s "Tax-rule edits never change an existing
+quotation" test: create a quotation against a tax rule, `PATCH` that tax
+rule's `rateBasisPoints`, then re-`GET` the quotation and its stored tax
+amounts are byte-for-byte unchanged. Invoicing (Step 9) should follow the
+identical pattern.

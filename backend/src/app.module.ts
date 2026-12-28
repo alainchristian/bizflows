@@ -19,12 +19,19 @@ import { CustomerNote } from './crm/entities/customer-note.entity.js';
 import { Customer } from './crm/entities/customer.entity.js';
 import { Lead } from './crm/entities/lead.entity.js';
 import { HealthModule } from './health/health.module.js';
+import { AuditLog } from './audit/entities/audit-log.entity.js';
+import { CreditNote } from './invoicing/entities/credit-note.entity.js';
+import { InvoiceItem } from './invoicing/entities/invoice-item.entity.js';
+import { Invoice } from './invoicing/entities/invoice.entity.js';
+import { InvoicingModule } from './invoicing/invoicing.module.js';
 import { OrganizationSettings } from './organizations/entities/organization-settings.entity.js';
 import { Organization } from './organizations/entities/organization.entity.js';
 import { Invitation } from './organizations/invitations/entities/invitation.entity.js';
 import { OrganizationsModule } from './organizations/organizations.module.js';
 import { CatalogItem } from './sales/entities/catalog-item.entity.js';
 import { TaxRule } from './sales/entities/tax-rule.entity.js';
+import { QuotationItem } from './sales/quotations/entities/quotation-item.entity.js';
+import { Quotation } from './sales/quotations/entities/quotation.entity.js';
 import { SalesModule } from './sales/sales.module.js';
 import { User } from './users/entities/user.entity.js';
 import { UsersModule } from './users/users.module.js';
@@ -53,6 +60,12 @@ import { UsersModule } from './users/users.module.js';
           CustomerNote,
           CatalogItem,
           TaxRule,
+          Quotation,
+          QuotationItem,
+          Invoice,
+          InvoiceItem,
+          CreditNote,
+          AuditLog,
         ],
         synchronize: false,
       }),
@@ -64,6 +77,7 @@ import { UsersModule } from './users/users.module.js';
     OrganizationsModule,
     CrmModule,
     SalesModule,
+    InvoicingModule,
   ],
   controllers: [AppController],
   providers: [AppService],
@@ -84,6 +98,9 @@ export class AppModule implements NestModule {
         { path: 'api/v1/auth/register', method: RequestMethod.POST },
         { path: 'api/v1/auth/login', method: RequestMethod.POST },
         { path: 'api/v1/auth/refresh', method: RequestMethod.POST },
+        // Signed local-storage download links (STORAGE_DRIVER=local) --
+        // authorized by their HMAC signature, like a presigned S3 URL.
+        { path: 'api/v1/files/local', method: RequestMethod.GET },
       )
       .forRoutes('{*path}');
   }

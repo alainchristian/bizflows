@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
 import { useNavigate } from 'react-router-dom'
 import { DataTable } from '../../components/DataTable.tsx'
+import { PageHeader } from '../../components/PageHeader.tsx'
 import { listCustomers, type Customer } from '../../features/crm/api.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
@@ -22,15 +23,23 @@ export function CustomersPage() {
   })
 
   if (currentOrganizationId === null) {
-    return <p className="text-gray-600">Create or select an organization first.</p>
+    return (
+      <div className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6 text-sm text-[var(--color-ink-secondary)]">
+        Create or select an organization first.
+      </div>
+    )
   }
 
   return (
-    <div>
-      <h1 className="text-2xl font-semibold text-gray-900">Customers</h1>
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="CRM"
+        title="Customers"
+        description="Active client accounts converted from qualified leads."
+      />
 
-      <div className="mt-6">
-        {isLoading && <p className="text-gray-600">Loading...</p>}
+      <div>
+        {isLoading && <p className="text-sm text-[var(--color-ink-muted)]">Loading...</p>}
         {customers && (
           <DataTable
             columns={columns}

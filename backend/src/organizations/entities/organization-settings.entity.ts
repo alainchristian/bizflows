@@ -32,6 +32,14 @@ export class OrganizationSettings {
   @Column({ type: 'int', name: 'invoice_number_next', default: 1 })
   invoiceNumberNext!: number;
 
+  /**
+   * No configurable prefix for credit notes (unlike invoices) -- not
+   * asked for, and avoids expanding the settings API surface for a much
+   * rarer document. Formatted as a hardcoded "CN-" prefix in code instead.
+   */
+  @Column({ type: 'int', name: 'credit_note_number_next', default: 1 })
+  creditNoteNumberNext!: number;
+
   @Column({ type: 'boolean', name: 'tax_inclusive_pricing', default: false })
   taxInclusivePricing!: boolean;
 

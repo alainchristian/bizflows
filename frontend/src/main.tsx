@@ -11,7 +11,7 @@ const queryClient = new QueryClient()
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <Theme>
+      <Theme accentColor="tomato" grayColor="sand" radius="none" scaling="100%">
         <BrowserRouter>
           <App />
         </BrowserRouter>
