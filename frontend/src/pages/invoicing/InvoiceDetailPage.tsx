@@ -3,7 +3,7 @@ import { Button, Callout, Select, Table, TextArea, TextField } from '@radix-ui/t
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { z } from 'zod'
 import { ConfirmDialog } from '../../components/ConfirmDialog.tsx'
 import { MetricStrip } from '../../components/MetricStrip.tsx'
@@ -55,6 +55,7 @@ type CreditNoteFormValues = z.infer<typeof creditNoteFormSchema>
 
 export function InvoiceDetailPage() {
   const { id } = useParams<{ id: string }>()
+  const navigate = useNavigate()
   const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
   const [confirmVoidOpen, setConfirmVoidOpen] = useState(false)
@@ -272,9 +273,18 @@ export function InvoiceDetailPage() {
               </>
             )}
             {invoice.status === 'draft' && (
-              <Button onClick={() => sendMutation.mutate()} disabled={sendMutation.isPending}>
-                {sendMutation.isPending ? 'Sending...' : 'Send to customer'}
-              </Button>
+              <>
+                <Button
+                  variant="outline"
+                  color="gray"
+                  onClick={() => navigate(`/invoices/${invoice.id}/edit`)}
+                >
+                  Edit draft
+                </Button>
+                <Button onClick={() => sendMutation.mutate()} disabled={sendMutation.isPending}>
+                  {sendMutation.isPending ? 'Sending...' : 'Send to customer'}
+                </Button>
+              </>
             )}
             {invoice.status !== 'paid' && invoice.status !== 'void' && canVoidInvoices(myRole) && (
               <Button

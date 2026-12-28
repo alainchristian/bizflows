@@ -19,4 +19,8 @@ export class PaymentsRepository extends TenantScopedRepository<Payment> {
       order: { paidAt: 'ASC', createdAt: 'ASC' },
     });
   }
+
+  findByIdempotencyKey(idempotencyKey: string): Promise<Payment | null> {
+    return this.findOne({ where: { idempotencyKey } });
+  }
 }

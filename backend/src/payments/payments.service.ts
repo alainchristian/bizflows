@@ -62,8 +62,29 @@ export class PaymentsService {
     };
   }
 
-  async record(dto: CreatePaymentDto, actorUserId: string): Promise<Payment> {
-    const invoice = await this.invoicesService.findById(dto.invoiceId);
+  async record(
+    dto: CreatePaymentDto,
+    actorUserId: string,
+    headerIdempotencyKey?: string,
+  ): Promise<Payment> {
+    const idempotencyKey = (headerIdempotencyKey ?? dto.idempotencyKey)?.trim() || null;
+
+    // Acquire a row lock on the invoice first so concurrent payment requests
+    // for the same invoice serialize cleanly (preventing both duplicate
+    // idempotent writes and concurrent overpayment races).
+    const invoice = await this.invoicesService.findByIdForUpdate(dto.invoiceId);
+
+    if (idempotencyKey) {
+      const existingByKey = await this.paymentsRepository.findByIdempotencyKey(idempotencyKey);
+      if (existingByKey) {
+        if (existingByKey.invoiceId !== invoice.id || existingByKey.amount !== dto.amount) {
+          throw new BadRequestException(
+            'Idempotency key was already used with a different invoice or payment amount',
+          );
+        }
+        return existingByKey;
+      }
+    }
 
     if (invoice.status === InvoiceStatus.DRAFT || invoice.status === InvoiceStatus.VOID) {
       throw new BadRequestException(
@@ -95,6 +116,7 @@ export class PaymentsService {
       status: PaymentStatus.COMPLETED,
       provider: 'manual',
       providerReference: dto.providerReference?.trim() || null,
+      idempotencyKey,
       paidAt: dto.paidAt ? new Date(dto.paidAt) : new Date(),
       notes: dto.notes?.trim() || null,
       refundedAt: null,

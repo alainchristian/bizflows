@@ -50,6 +50,15 @@ export class OrganizationSettingsRepository extends TenantScopedRepository<Organ
     return settings.creditNoteNumberNext;
   }
 
+  /** Same concurrency-safe `FOR UPDATE` counter for quotations (Step 10c). */
+  async reserveNextQuotationNumber(): Promise<number> {
+    const settings = await this.lockCurrentOrganizationSettings();
+    await this.tenantContextStore
+      .getRepository(OrganizationSettings)
+      .update({ id: settings.id }, { quotationNumberNext: settings.quotationNumberNext + 1 });
+    return settings.quotationNumberNext;
+  }
+
   private async lockCurrentOrganizationSettings(): Promise<OrganizationSettings> {
     const organizationId = this.tenantContextStore.organizationId;
     if (!organizationId) {

@@ -50,6 +50,9 @@ export class Payment {
   @Column({ type: 'varchar', name: 'provider_reference', nullable: true })
   providerReference!: string | null;
 
+  @Column({ type: 'varchar', name: 'idempotency_key', nullable: true })
+  idempotencyKey!: string | null;
+
   @Column({ type: 'timestamptz', name: 'paid_at' })
   paidAt!: Date;
 

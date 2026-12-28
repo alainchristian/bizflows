@@ -23,4 +23,8 @@ export class CreatePaymentDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @IsOptional()
+  @IsString()
+  idempotencyKey?: string;
 }

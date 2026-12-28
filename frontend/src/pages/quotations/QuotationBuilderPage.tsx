@@ -1,22 +1,31 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Button, Callout, Select, TextArea, TextField } from '@radix-ui/themes'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
 import { Controller, FormProvider, useForm } from 'react-hook-form'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { LineItemTable } from '../../components/LineItemTable.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
 import { listCatalogItems } from '../../features/catalog/api.ts'
 import { listCustomers } from '../../features/crm/api.ts'
 import { CURRENCY_OPTIONS } from '../../features/organizations/schemas.ts'
-import { createQuotation } from '../../features/quotations/api.ts'
+import { createQuotation, getQuotation, updateQuotation } from '../../features/quotations/api.ts'
 import { quotationFormSchema, type QuotationFormValues } from '../../features/quotations/schemas.ts'
 import { ApiError } from '../../lib/api.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 export function QuotationBuilderPage() {
+  const { id } = useParams<{ id: string }>()
+  const isEditing = Boolean(id)
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
 
+  const { data: existingQuotation } = useQuery({
+    queryKey: ['quotations', id],
+    queryFn: () => getQuotation(id!),
+    enabled: isEditing && currentOrganizationId !== null,
+  })
   const { data: customers } = useQuery({
     queryKey: ['crm', 'customers', currentOrganizationId],
     queryFn: listCustomers,
@@ -42,14 +51,32 @@ export function QuotationBuilderPage() {
     control,
     register,
     handleSubmit,
+    reset,
     formState: { errors },
     watch,
   } = form
   const currencyCode = watch('currencyCode')
 
+  useEffect(() => {
+    if (!existingQuotation) return
+    reset({
+      customerId: existingQuotation.customerId,
+      currencyCode: existingQuotation.currencyCode,
+      validUntil: existingQuotation.validUntil ?? undefined,
+      notes: existingQuotation.notes ?? undefined,
+      items:
+        existingQuotation.items.length > 0
+          ? existingQuotation.items.map((item) => ({
+              catalogItemId: item.catalogItemId,
+              quantity: String(item.quantity),
+            }))
+          : [{ catalogItemId: '', quantity: '1' }],
+    })
+  }, [existingQuotation, reset])
+
   const mutation = useMutation({
-    mutationFn: (values: QuotationFormValues) =>
-      createQuotation({
+    mutationFn: (values: QuotationFormValues) => {
+      const payload = {
         customerId: values.customerId,
         currencyCode: values.currencyCode,
         validUntil: values.validUntil,
@@ -58,8 +85,13 @@ export function QuotationBuilderPage() {
           catalogItemId: item.catalogItemId,
           quantity: Number(item.quantity),
         })),
-      }),
-    onSuccess: (quotation) => navigate(`/quotations/${quotation.id}`),
+      }
+      return isEditing ? updateQuotation(id!, payload) : createQuotation(payload)
+    },
+    onSuccess: (quotation) => {
+      queryClient.invalidateQueries({ queryKey: ['quotations'] })
+      navigate(`/quotations/${quotation.id}`)
+    },
   })
 
   if (currentOrganizationId === null) {
@@ -80,8 +112,8 @@ export function QuotationBuilderPage() {
 
       <PageHeader
         eyebrow="Sales & Billing"
-        title="New quotation"
-        description="Line item prices and tax rules are snapshotted when the quotation is created."
+        title={isEditing ? 'Edit draft quotation' : 'New quotation'}
+        description="Line item prices and tax rules are snapshotted when the quotation is saved."
       />
 
       <FormProvider {...form}>
@@ -168,7 +200,13 @@ export function QuotationBuilderPage() {
           </div>
 
           <Button type="submit" size="3" disabled={mutation.isPending} className="w-fit">
-            {mutation.isPending ? 'Creating...' : 'Create quotation'}
+            {mutation.isPending
+              ? isEditing
+                ? 'Saving...'
+                : 'Creating...'
+              : isEditing
+                ? 'Save quotation'
+                : 'Create quotation'}
           </Button>
         </form>
       </FormProvider>

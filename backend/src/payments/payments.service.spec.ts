@@ -11,11 +11,13 @@ describe('PaymentsService', () => {
     findAllOrdered: ReturnType<typeof vi.fn>;
     findOne: ReturnType<typeof vi.fn>;
     findByInvoiceId: ReturnType<typeof vi.fn>;
+    findByIdempotencyKey: ReturnType<typeof vi.fn>;
     create: ReturnType<typeof vi.fn>;
     mergeAndSave: ReturnType<typeof vi.fn>;
   };
   let invoicesService: {
     findById: ReturnType<typeof vi.fn>;
+    findByIdForUpdate: ReturnType<typeof vi.fn>;
     applyPaymentReconciliation: ReturnType<typeof vi.fn>;
   };
   let customersService: { findById: ReturnType<typeof vi.fn> };
@@ -38,6 +40,7 @@ describe('PaymentsService', () => {
       findAllOrdered: vi.fn().mockResolvedValue([]),
       findOne: vi.fn(),
       findByInvoiceId: vi.fn().mockResolvedValue([]),
+      findByIdempotencyKey: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockImplementation(async (data) => ({ id: 'pay-1', ...data })),
       mergeAndSave: vi
         .fn()
@@ -45,6 +48,7 @@ describe('PaymentsService', () => {
     };
     invoicesService = {
       findById: vi.fn().mockResolvedValue(baseInvoice),
+      findByIdForUpdate: vi.fn().mockResolvedValue(baseInvoice),
       applyPaymentReconciliation: vi.fn().mockResolvedValue(baseInvoice),
     };
     customersService = {
@@ -95,11 +99,30 @@ describe('PaymentsService', () => {
   });
 
   it('rejects recording payment on a draft or void invoice', async () => {
-    invoicesService.findById.mockResolvedValue({ ...baseInvoice, status: InvoiceStatus.DRAFT });
+    invoicesService.findByIdForUpdate.mockResolvedValue({ ...baseInvoice, status: InvoiceStatus.DRAFT });
 
     await expect(
       service.record({ invoiceId: 'inv-1', amount: 1000, method: PaymentMethod.CASH }, 'user-1'),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  it('returns existing payment when idempotencyKey matches an earlier request', async () => {
+    const prior = {
+      id: 'pay-existing',
+      invoiceId: 'inv-1',
+      amount: 4000,
+      status: PaymentStatus.COMPLETED,
+    };
+    paymentsRepository.findByIdempotencyKey.mockResolvedValue(prior);
+
+    const result = await service.record(
+      { invoiceId: 'inv-1', amount: 4000, method: PaymentMethod.BANK_TRANSFER },
+      'user-1',
+      'idem-key-1',
+    );
+
+    expect(result).toBe(prior);
+    expect(paymentsRepository.create).not.toHaveBeenCalled();
   });
 
   it('refunds a completed payment and records an audit entry', async () => {

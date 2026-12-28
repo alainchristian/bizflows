@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Post, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { RequirePermission } from '../common/decorators/require-permission.decorator.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
@@ -35,8 +35,12 @@ export class PaymentsController {
 
   @Post()
   @RequirePermission(Permission.PAYMENTS_PAYMENTS_CREATE)
-  record(@Body() dto: CreatePaymentDto, @CurrentUser() user: JwtPayload) {
-    return this.paymentsService.record(dto, user.sub);
+  record(
+    @Body() dto: CreatePaymentDto,
+    @CurrentUser() user: JwtPayload,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    return this.paymentsService.record(dto, user.sub, idempotencyKey);
   }
 
   @Post('invoice/:invoiceId/link')

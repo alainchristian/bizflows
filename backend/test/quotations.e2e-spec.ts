@@ -278,6 +278,29 @@ describe('Sales: Quotations (e2e)', () => {
         .set('Authorization', `Bearer ${member.accessToken}`)
         .expect(201);
     });
+
+    it('assigns distinct, gapless sequential quotation numbers under concurrent creation', async () => {
+      const owner = await createOrganizationWithOwner(app);
+      const catalogItem = await createCatalogItem(app, owner);
+      const customer = await createCustomer(app, owner);
+
+      const responses = await Promise.all(
+        Array.from({ length: 10 }, () =>
+          request(app.getHttpServer())
+            .post('/api/v1/sales/quotations')
+            .set('Authorization', `Bearer ${owner.accessToken}`)
+            .send({
+              customerId: customer.id,
+              currencyCode: 'USD',
+              items: [{ catalogItemId: catalogItem.id, quantity: 1 }],
+            })
+            .expect(201),
+        ),
+      );
+
+      const numbers = responses.map((r) => r.body.number as number).sort((a, b) => a - b);
+      expect(numbers).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    });
   });
 
   describe('Tenant isolation', () => {

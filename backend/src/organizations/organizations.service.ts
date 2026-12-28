@@ -113,6 +113,11 @@ export class OrganizationsService {
     return this.organizationSettings.reserveNextCreditNoteNumber();
   }
 
+  /** See OrganizationSettingsRepository.reserveNextQuotationNumber. */
+  reserveNextQuotationNumber(): Promise<number> {
+    return this.organizationSettings.reserveNextQuotationNumber();
+  }
+
   async updateCurrentOrganizationSettings(dto: UpdateOrganizationSettingsDto) {
     const settings = await this.organizationSettings.findForCurrentOrganization();
     if (!settings) {

@@ -66,7 +66,7 @@ export class QuotationsService {
     const { lineInputs, snapshots } = await this.resolveLineItems(dto.items, dto.currencyCode);
     const calculation = this.taxCalculationService.calculate(lineInputs);
 
-    const number = await this.quotationsRepository.nextNumber();
+    const number = await this.organizationsService.reserveNextQuotationNumber();
     const quotation = await this.quotationsRepository.create({
       number,
       customerId: dto.customerId,

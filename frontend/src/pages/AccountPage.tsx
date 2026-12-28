@@ -1,14 +1,22 @@
-import { Button } from '@radix-ui/themes'
-import { useQuery } from '@tanstack/react-query'
+import { Button, Callout, Checkbox, Select, TextField } from '@radix-ui/themes'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { PageHeader } from '../components/PageHeader.tsx'
 import { meRequest } from '../features/auth/api.ts'
-import { getCurrentOrganization } from '../features/organizations/api.ts'
+import {
+  getCurrentOrganization,
+  updateOrganizationSettings,
+} from '../features/organizations/api.ts'
+import { ApiError } from '../lib/api.ts'
 import { useAuthStore } from '../stores/auth-store.ts'
 import { useOrganizationStore } from '../stores/organization-store.ts'
 
+const DATE_FORMATS = ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD']
+
 export function AccountPage() {
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const clearAuth = useAuthStore((state) => state.clearAuth)
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
   const clearCurrentOrganizationId = useOrganizationStore(
@@ -26,6 +34,31 @@ export function AccountPage() {
     enabled: currentOrganizationId !== null,
   })
 
+  const [invoicePrefix, setInvoicePrefix] = useState('')
+  const [dateFormat, setDateFormat] = useState('DD/MM/YYYY')
+  const [taxInclusive, setTaxInclusive] = useState(false)
+
+  useEffect(() => {
+    if (!organization?.settings) return
+    setInvoicePrefix(organization.settings.invoiceNumberPrefix)
+    setDateFormat(organization.settings.dateFormat)
+    setTaxInclusive(organization.settings.taxInclusivePricing)
+  }, [organization])
+
+  const settingsMutation = useMutation({
+    mutationFn: () =>
+      updateOrganizationSettings({
+        invoiceNumberPrefix: invoicePrefix,
+        dateFormat,
+        taxInclusivePricing: taxInclusive,
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: ['organizations', 'current', currentOrganizationId],
+      })
+    },
+  })
+
   function handleLogout() {
     clearAuth()
     clearCurrentOrganizationId()
@@ -37,7 +70,7 @@ export function AccountPage() {
       <PageHeader
         eyebrow="Workspace"
         title="Your account"
-        description="Manage your profile details and active organization."
+        description="Manage your profile details, active organization, and billing preferences."
         actions={
           <Button variant="soft" color="gray" onClick={handleLogout}>
             Log out
@@ -47,12 +80,14 @@ export function AccountPage() {
 
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         <section className="bf-card p-6">
-          <p className="font-numeric text-[11px] uppercase tracking-[0.14em] text-[var(--bf-text-muted)]">
+          <p className="text-xs font-semibold uppercase tracking-wider text-[var(--bf-text-muted)]">
             Profile
           </p>
           {isLoading && <p className="mt-3 text-sm text-[var(--bf-text-muted)]">Loading...</p>}
           {isError && (
-            <p className="mt-3 text-sm text-red-600">Could not load your account details.</p>
+            <p className="mt-3 text-sm text-[var(--bf-danger)]">
+              Could not load your account details.
+            </p>
           )}
           {user && (
             <div className="mt-3 space-y-1">
@@ -64,7 +99,7 @@ export function AccountPage() {
 
         <section className="bf-card p-6">
           <div className="flex items-center justify-between">
-            <h2 className="font-numeric text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--bf-text-muted)]">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--bf-text-muted)]">
               Organization
             </h2>
             <Link
@@ -78,24 +113,98 @@ export function AccountPage() {
           {currentOrganizationId === null ? (
             <p className="mt-3 text-sm text-[var(--bf-text-secondary)]">
               You don't belong to an organization yet.{' '}
-              <Link className="font-medium text-[var(--bf-brand)] hover:underline" to="/organizations/new">
+              <Link
+                className="font-medium text-[var(--bf-brand)] hover:underline"
+                to="/organizations/new"
+              >
                 Create one
               </Link>
             </p>
           ) : (
             organization && (
               <div className="mt-3 space-y-1">
-                <p className="text-lg font-semibold text-[var(--bf-text)]">
-                  {organization.name}
-                </p>
+                <p className="text-lg font-semibold text-[var(--bf-text)]">{organization.name}</p>
                 <p className="font-numeric text-xs text-[var(--bf-text-secondary)]">
-                  {organization.countryCode} · {organization.baseCurrency}
+                  {organization.countryCode} · {organization.baseCurrency} · Next invoice #
+                  {organization.settings?.invoiceNumberNext ?? 1}
                 </p>
               </div>
             )
           )}
         </section>
       </div>
+
+      {/* Organization Settings Form */}
+      {organization?.settings && (
+        <section className="bf-card max-w-2xl p-6">
+          <h2 className="text-sm font-semibold text-[var(--bf-text)]">Organization settings</h2>
+          <p className="mt-1 text-xs text-[var(--bf-text-muted)]">
+            Configure invoice numbering prefix, date formatting, and default tax display.
+          </p>
+
+          <form
+            className="mt-5 flex flex-col gap-4"
+            onSubmit={(e) => {
+              e.preventDefault()
+              settingsMutation.mutate()
+            }}
+          >
+            {settingsMutation.isError && (
+              <Callout.Root color="red">
+                <Callout.Text>
+                  {settingsMutation.error instanceof ApiError
+                    ? settingsMutation.error.message
+                    : 'Could not update organization settings.'}
+                </Callout.Text>
+              </Callout.Root>
+            )}
+            {settingsMutation.isSuccess && (
+              <Callout.Root color="green">
+                <Callout.Text>Organization settings saved.</Callout.Text>
+              </Callout.Root>
+            )}
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
+                Invoice number prefix
+                <TextField.Root
+                  placeholder="e.g. INV-"
+                  value={invoicePrefix}
+                  onChange={(e) => setInvoicePrefix(e.target.value)}
+                />
+              </label>
+
+              <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
+                Date format
+                <Select.Root value={dateFormat} onValueChange={setDateFormat}>
+                  <Select.Trigger />
+                  <Select.Content>
+                    {DATE_FORMATS.map((fmt) => (
+                      <Select.Item key={fmt} value={fmt}>
+                        {fmt}
+                      </Select.Item>
+                    ))}
+                  </Select.Content>
+                </Select.Root>
+              </label>
+            </div>
+
+            <label className="flex items-center gap-2.5 text-sm text-[var(--bf-text-secondary)]">
+              <Checkbox
+                checked={taxInclusive}
+                onCheckedChange={(checked) => setTaxInclusive(checked === true)}
+              />
+              Default to tax-inclusive pricing
+            </label>
+
+            <div>
+              <Button type="submit" disabled={settingsMutation.isPending}>
+                {settingsMutation.isPending ? 'Saving...' : 'Save settings'}
+              </Button>
+            </div>
+          </form>
+        </section>
+      )}
     </div>
   )
 }

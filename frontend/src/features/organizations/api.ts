@@ -50,3 +50,16 @@ export function getCurrentOrganization() {
     org: true,
   })
 }
+
+export function updateOrganizationSettings(input: {
+  dateFormat?: string
+  invoiceNumberPrefix?: string
+  taxInclusivePricing?: boolean
+}) {
+  return apiRequest<OrganizationSettings>('/organizations/current/settings', {
+    method: 'PATCH',
+    body: input,
+    auth: true,
+    org: true,
+  })
+}

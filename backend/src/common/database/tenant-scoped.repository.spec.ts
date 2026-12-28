@@ -21,7 +21,7 @@ describe('TenantScopedRepository', () => {
     save: ReturnType<typeof vi.fn>;
     merge: ReturnType<typeof vi.fn>;
   };
-  let tenantContext: { organizationId: string | null; getRepository: ReturnType<typeof vi.fn> };
+  let tenantContext: { organizationId: string | null; getRepository: ReturnType<typeof vi.fn<() => unknown>> };
   let repository: TestRepository;
 
   beforeEach(() => {

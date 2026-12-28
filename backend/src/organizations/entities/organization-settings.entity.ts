@@ -40,6 +40,9 @@ export class OrganizationSettings {
   @Column({ type: 'int', name: 'credit_note_number_next', default: 1 })
   creditNoteNumberNext!: number;
 
+  @Column({ type: 'int', name: 'quotation_number_next', default: 1 })
+  quotationNumberNext!: number;
+
   @Column({ type: 'boolean', name: 'tax_inclusive_pricing', default: false })
   taxInclusivePricing!: boolean;
 

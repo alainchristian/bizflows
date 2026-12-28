@@ -43,6 +43,9 @@ END
 $exists = Invoke-Sql 'postgres' "SELECT 1 FROM pg_database WHERE datname = 'bizflow'"
 if (-not $exists) { Invoke-Sql 'postgres' 'CREATE DATABASE bizflow OWNER bizflow' }
 
+$testExists = Invoke-Sql 'postgres' "SELECT 1 FROM pg_database WHERE datname = 'bizflow_test'"
+if (-not $testExists) { Invoke-Sql 'postgres' 'CREATE DATABASE bizflow_test OWNER bizflow' }
+
 Remove-Item Env:PGPASSWORD
-Write-Host "Database 'bizflow' ready on ${PgHost}:$Port (owner: bizflow/bizflow)." -ForegroundColor Green
+Write-Host "Databases 'bizflow' and 'bizflow_test' ready on ${PgHost}:$Port (owner: bizflow/bizflow)." -ForegroundColor Green
 Write-Host "Next: cd backend; npm run migration:run"

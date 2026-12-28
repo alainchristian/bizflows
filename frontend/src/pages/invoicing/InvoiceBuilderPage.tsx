@@ -1,22 +1,31 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Button, Callout, Select, TextArea, TextField } from '@radix-ui/themes'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
 import { Controller, FormProvider, useForm } from 'react-hook-form'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { LineItemTable } from '../../components/LineItemTable.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
 import { listCatalogItems } from '../../features/catalog/api.ts'
 import { listCustomers } from '../../features/crm/api.ts'
 import { CURRENCY_OPTIONS } from '../../features/organizations/schemas.ts'
-import { createInvoice } from '../../features/invoicing/api.ts'
+import { createInvoice, getInvoice, updateInvoice } from '../../features/invoicing/api.ts'
 import { invoiceFormSchema, type InvoiceFormValues } from '../../features/invoicing/schemas.ts'
 import { ApiError } from '../../lib/api.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 export function InvoiceBuilderPage() {
+  const { id } = useParams<{ id: string }>()
+  const isEditing = Boolean(id)
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
 
+  const { data: existingInvoice } = useQuery({
+    queryKey: ['invoices', id],
+    queryFn: () => getInvoice(id!),
+    enabled: isEditing && currentOrganizationId !== null,
+  })
   const { data: customers } = useQuery({
     queryKey: ['crm', 'customers', currentOrganizationId],
     queryFn: listCustomers,
@@ -42,14 +51,32 @@ export function InvoiceBuilderPage() {
     control,
     register,
     handleSubmit,
+    reset,
     formState: { errors },
     watch,
   } = form
   const currencyCode = watch('currencyCode')
 
+  useEffect(() => {
+    if (!existingInvoice) return
+    reset({
+      customerId: existingInvoice.customerId,
+      currencyCode: existingInvoice.currencyCode,
+      dueDate: existingInvoice.dueDate,
+      notes: existingInvoice.notes ?? undefined,
+      items:
+        existingInvoice.items.length > 0
+          ? existingInvoice.items.map((item) => ({
+              catalogItemId: item.catalogItemId,
+              quantity: String(item.quantity),
+            }))
+          : [{ catalogItemId: '', quantity: '1' }],
+    })
+  }, [existingInvoice, reset])
+
   const mutation = useMutation({
-    mutationFn: (values: InvoiceFormValues) =>
-      createInvoice({
+    mutationFn: (values: InvoiceFormValues) => {
+      const payload = {
         customerId: values.customerId,
         currencyCode: values.currencyCode,
         dueDate: values.dueDate,
@@ -58,8 +85,13 @@ export function InvoiceBuilderPage() {
           catalogItemId: item.catalogItemId,
           quantity: Number(item.quantity),
         })),
-      }),
-    onSuccess: (invoice) => navigate(`/invoices/${invoice.id}`),
+      }
+      return isEditing ? updateInvoice(id!, payload) : createInvoice(payload)
+    },
+    onSuccess: (invoice) => {
+      queryClient.invalidateQueries({ queryKey: ['invoices'] })
+      navigate(`/invoices/${invoice.id}`)
+    },
   })
 
   if (currentOrganizationId === null) {
@@ -80,8 +112,8 @@ export function InvoiceBuilderPage() {
 
       <PageHeader
         eyebrow="Sales & Billing"
-        title="New invoice"
-        description="Assigns the next sequential invoice number and snapshots all line item pricing."
+        title={isEditing ? 'Edit draft invoice' : 'New invoice'}
+        description="Assigns sequential invoice numbering and snapshots all line item pricing."
       />
 
       <FormProvider {...form}>
@@ -171,7 +203,13 @@ export function InvoiceBuilderPage() {
           </div>
 
           <Button type="submit" size="3" disabled={mutation.isPending} className="w-fit">
-            {mutation.isPending ? 'Creating...' : 'Create invoice'}
+            {mutation.isPending
+              ? isEditing
+                ? 'Saving...'
+                : 'Creating...'
+              : isEditing
+                ? 'Save invoice'
+                : 'Create invoice'}
           </Button>
         </form>
       </FormProvider>

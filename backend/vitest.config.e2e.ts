@@ -1,6 +1,22 @@
 import { defineConfig } from 'vitest/config';
 import tsconfigPaths from 'vite-tsconfig-paths';
 
+// Isolate local E2E runs onto the dedicated `bizflow_test` database so they
+// never share rows or race the live dev server's overdue-invoice cron on
+// `bizflow`. CI (which spins up a single ephemeral Postgres container) sets
+// `DATABASE_URL` / `SYSTEM_DATABASE_URL` directly and overrides these.
+const e2eDatabaseUrl =
+  process.env.E2E_DATABASE_URL ??
+  (process.env.CI
+    ? process.env.DATABASE_URL
+    : 'postgres://bizflow_app:bizflow_app_dev_password@localhost:5432/bizflow_test');
+
+const e2eSystemDatabaseUrl =
+  process.env.E2E_SYSTEM_DATABASE_URL ??
+  (process.env.CI
+    ? process.env.SYSTEM_DATABASE_URL
+    : 'postgres://bizflow_system:bizflow_system_dev_password@localhost:5432/bizflow_test');
+
 export default defineConfig({
   plugins: [tsconfigPaths()],
   test: {
@@ -13,6 +29,11 @@ export default defineConfig({
     env: {
       STORAGE_DRIVER: 'memory',
       EMAIL_DRIVER: 'memory',
+      ...(e2eDatabaseUrl ? { DATABASE_URL: e2eDatabaseUrl } : {}),
+      ...(e2eSystemDatabaseUrl ? { SYSTEM_DATABASE_URL: e2eSystemDatabaseUrl } : {}),
+      // Disable background cron ticks during E2E runs (the overdue-job E2E
+      // test invokes OverdueInvoicesService directly).
+      OVERDUE_CHECK_CRON: '0 0 1 1 *',
     },
   },
 });

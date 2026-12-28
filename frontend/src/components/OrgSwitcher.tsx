@@ -37,8 +37,10 @@ export function OrgSwitcher() {
     )
   }
 
+  const activeValue = currentOrganizationId ?? organizations[0]?.id ?? ''
+
   return (
-    <Select.Root value={currentOrganizationId ?? undefined} onValueChange={setCurrentOrganizationId}>
+    <Select.Root value={activeValue} onValueChange={setCurrentOrganizationId}>
       <Select.Trigger className="w-full" />
       <Select.Content>
         {organizations.map((org) => (

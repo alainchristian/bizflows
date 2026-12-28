@@ -325,6 +325,14 @@ export class InvoicesService {
     return { url };
   }
 
+  async findByIdForUpdate(id: string): Promise<Invoice> {
+    const invoice = await this.invoicesRepository.findByIdForUpdate(id);
+    if (!invoice) {
+      throw new NotFoundException('Invoice not found');
+    }
+    return invoice;
+  }
+
   /**
    * Called by `PaymentsService` (module boundary: `payments` never imports
    * `InvoicesRepository` directly) whenever a payment is reconciled against

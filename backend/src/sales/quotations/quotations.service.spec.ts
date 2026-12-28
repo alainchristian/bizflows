@@ -48,7 +48,10 @@ describe('QuotationsService', () => {
   let catalogItemsService: { findById: ReturnType<typeof vi.fn> };
   let taxRulesService: { findById: ReturnType<typeof vi.fn> };
   let customersService: { findById: ReturnType<typeof vi.fn> };
-  let organizationsService: { getCurrentOrganization: ReturnType<typeof vi.fn> };
+  let organizationsService: {
+    getCurrentOrganization: ReturnType<typeof vi.fn>;
+    reserveNextQuotationNumber: ReturnType<typeof vi.fn>;
+  };
   let pdfService: { generate: ReturnType<typeof vi.fn> };
   let storageProvider: { upload: ReturnType<typeof vi.fn>; getSignedDownloadUrl: ReturnType<typeof vi.fn> };
   let emailProvider: { send: ReturnType<typeof vi.fn> };
@@ -77,6 +80,7 @@ describe('QuotationsService', () => {
     customersService = { findById: vi.fn().mockResolvedValue(CUSTOMER) };
     organizationsService = {
       getCurrentOrganization: vi.fn().mockResolvedValue({ name: 'Test Org' }),
+      reserveNextQuotationNumber: vi.fn().mockResolvedValue(1),
     };
     pdfService = { generate: vi.fn().mockResolvedValue(Buffer.from('pdf-bytes')) };
     storageProvider = {

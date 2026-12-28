@@ -197,4 +197,47 @@ describe('Payments (e2e)', () => {
       .set('Authorization', `Bearer ${orgB.accessToken}`)
       .expect(404);
   });
+
+  it('enforces Idempotency-Key and prevents concurrent overpayment via invoice row locking', async () => {
+    const owner = await createOrganizationWithOwner(app);
+    const invoice = await createSentInvoice(owner); // totalAmount = 10000
+
+    // Same Idempotency-Key replayed -> returns exact same payment, no double charge
+    const first = await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .set('Idempotency-Key', 'idem-e2e-001')
+      .send({ invoiceId: invoice.id, amount: 3000, method: 'bank_transfer' })
+      .expect(201);
+
+    const replay = await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .set('Idempotency-Key', 'idem-e2e-001')
+      .send({ invoiceId: invoice.id, amount: 3000, method: 'bank_transfer' })
+      .expect(201);
+
+    expect(replay.body.id).toBe(first.body.id);
+
+    // Two concurrent payments of 5000 against remaining 7000 -> exactly one succeeds (201), one fails (400)
+    const [r1, r2] = await Promise.all([
+      request(app.getHttpServer())
+        .post('/api/v1/payments')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ invoiceId: invoice.id, amount: 5000, method: 'card' }),
+      request(app.getHttpServer())
+        .post('/api/v1/payments')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ invoiceId: invoice.id, amount: 5000, method: 'card' }),
+    ]);
+
+    expect([r1.status, r2.status].sort()).toEqual([201, 400]);
+
+    const summary = await request(app.getHttpServer())
+      .get(`/api/v1/payments/invoice/${invoice.id}`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(summary.body.paidAmount).toBe(8000);
+    expect(summary.body.remainingAmount).toBe(2000);
+  });
 });

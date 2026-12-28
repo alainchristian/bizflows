@@ -125,9 +125,18 @@ export function QuotationDetailPage() {
               </Button>
             )}
             {quotation.status === 'draft' && (
-              <Button onClick={() => sendMutation.mutate()} disabled={sendMutation.isPending}>
-                {sendMutation.isPending ? 'Sending...' : 'Send to customer'}
-              </Button>
+              <>
+                <Button
+                  variant="outline"
+                  color="gray"
+                  onClick={() => navigate(`/quotations/${quotation.id}/edit`)}
+                >
+                  Edit draft
+                </Button>
+                <Button onClick={() => sendMutation.mutate()} disabled={sendMutation.isPending}>
+                  {sendMutation.isPending ? 'Sending...' : 'Send to customer'}
+                </Button>
+              </>
             )}
             {quotation.status === 'accepted' && (
               <Button onClick={() => convertMutation.mutate()} disabled={convertMutation.isPending}>
