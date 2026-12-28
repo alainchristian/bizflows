@@ -8,6 +8,7 @@ import { fromPriceAmount } from '../features/catalog/schemas.ts'
 import { listCustomers, listLeads } from '../features/crm/api.ts'
 import { listInvoices, type InvoiceStatus } from '../features/invoicing/api.ts'
 import { getCurrentOrganization } from '../features/organizations/api.ts'
+import { listPayments } from '../features/payments/api.ts'
 import { listQuotations, type QuotationStatus } from '../features/quotations/api.ts'
 import { useOrganizationStore } from '../stores/organization-store.ts'
 
@@ -57,6 +58,11 @@ export function OverviewPage() {
     queryFn: listCustomers,
     enabled: currentOrganizationId !== null,
   })
+  const { data: payments } = useQuery({
+    queryKey: ['payments', currentOrganizationId],
+    queryFn: listPayments,
+    enabled: currentOrganizationId !== null,
+  })
 
   if (currentOrganizationId === null) {
     return (
@@ -73,15 +79,17 @@ export function OverviewPage() {
   const allQuotations = quotations ?? []
   const allLeads = leads ?? []
   const allCustomers = customers ?? []
+  const allPayments = payments ?? []
   const currency = organization?.baseCurrency ?? allInvoices[0]?.currencyCode ?? 'USD'
   const customerNameById = new Map(allCustomers.map((c) => [c.id, c.name]))
 
+  const collectedCents = allPayments
+    .filter((p) => p.status === 'completed')
+    .reduce((sum, p) => sum + p.amount, 0)
   const totalBilledCents = allInvoices
     .filter((i) => i.status !== 'void')
     .reduce((sum, i) => sum + i.totalAmount, 0)
-  const outstandingCents = allInvoices
-    .filter((i) => i.status === 'sent' || i.status === 'overdue' || i.status === 'partially_paid')
-    .reduce((sum, i) => sum + i.totalAmount, 0)
+  const outstandingCents = Math.max(0, totalBilledCents - collectedCents)
   const overdueInvoices = allInvoices.filter((i) => i.status === 'overdue')
   const openQuotesCents = allQuotations
     .filter((q) => q.status === 'draft' || q.status === 'sent')
@@ -146,7 +154,14 @@ export function OverviewPage() {
             detail: `${allInvoices.length} total invoices`,
           },
           {
-            label: 'Outstanding',
+            label: 'Payments Collected',
+            value: fromPriceAmount(collectedCents),
+            unit: currency,
+            detail: `${allPayments.filter((p) => p.status === 'completed').length} completed payments`,
+            accent: 'success',
+          },
+          {
+            label: 'Outstanding Balance',
             value: fromPriceAmount(outstandingCents),
             unit: currency,
             detail: `${overdueInvoices.length} overdue`,
@@ -156,13 +171,7 @@ export function OverviewPage() {
             label: 'Open Quotations',
             value: fromPriceAmount(openQuotesCents),
             unit: currency,
-            detail: `${acceptedQuotes.length} accepted & ready to bill`,
-          },
-          {
-            label: 'Active Pipeline',
-            value: String(activeLeads.length),
-            unit: 'leads',
-            detail: `${allCustomers.length} active customers`,
+            detail: `${acceptedQuotes.length} accepted · ${activeLeads.length} leads`,
           },
         ]}
       />

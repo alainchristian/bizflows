@@ -70,6 +70,9 @@ const ROLE_PERMISSIONS: Record<MembershipRole, ReadonlySet<Permission>> = {
     Permission.INVOICING_INVOICES_MANAGE,
     Permission.INVOICING_CREDIT_NOTES_VIEW,
     Permission.INVOICING_CREDIT_NOTES_CREATE,
+    Permission.PAYMENTS_PAYMENTS_VIEW,
+    Permission.PAYMENTS_PAYMENTS_CREATE,
+    Permission.PAYMENTS_PAYMENTS_REFUND,
   ]),
   [MembershipRole.MEMBER]: new Set([
     Permission.CRM_LEADS_VIEW,
@@ -85,6 +88,8 @@ const ROLE_PERMISSIONS: Record<MembershipRole, ReadonlySet<Permission>> = {
     Permission.INVOICING_INVOICES_CREATE,
     Permission.INVOICING_INVOICES_SEND,
     Permission.INVOICING_CREDIT_NOTES_VIEW,
+    Permission.PAYMENTS_PAYMENTS_VIEW,
+    Permission.PAYMENTS_PAYMENTS_CREATE,
   ]),
 };
 

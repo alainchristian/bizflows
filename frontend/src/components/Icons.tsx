@@ -82,6 +82,15 @@ export function IconInvoices(props: IconProps) {
   )
 }
 
+export function IconPayments(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <rect x="2.75" y="4.5" width="14.5" height="11" rx="2" />
+      <path d="M2.75 8.5h14.5M6 12.25h3" />
+    </svg>
+  )
+}
+
 export function IconTeam(props: IconProps) {
   return (
     <svg {...baseProps} {...props}>

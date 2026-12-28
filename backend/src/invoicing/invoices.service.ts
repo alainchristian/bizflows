@@ -325,6 +325,43 @@ export class InvoicesService {
     return { url };
   }
 
+  /**
+   * Called by `PaymentsService` (module boundary: `payments` never imports
+   * `InvoicesRepository` directly) whenever a payment is reconciled against
+   * an invoice. Validates the transition via the invoice state machine and
+   * writes an audit entry whenever the status actually changes.
+   */
+  async applyPaymentReconciliation(
+    id: string,
+    totalPaidAmount: number,
+    actorUserId: string,
+  ): Promise<Invoice> {
+    const invoice = await this.findById(id);
+    const targetStatus =
+      totalPaidAmount >= invoice.totalAmount ? InvoiceStatus.PAID : InvoiceStatus.PARTIALLY_PAID;
+
+    if (invoice.status === targetStatus) {
+      return invoice;
+    }
+
+    assertValidInvoiceTransition(invoice.status, targetStatus);
+    const previousStatus = invoice.status;
+    const updated = await this.invoicesRepository.mergeAndSave(invoice, {
+      status: targetStatus,
+    });
+
+    await this.auditService.record({
+      actorUserId,
+      action: 'invoice.status_changed',
+      entityType: 'invoice',
+      entityId: id,
+      oldValue: { status: previousStatus },
+      newValue: { status: targetStatus },
+    });
+
+    return updated;
+  }
+
   private async resolveLineItems(
     itemDtos: CreateInvoiceItemDto[],
     currencyCode: string,

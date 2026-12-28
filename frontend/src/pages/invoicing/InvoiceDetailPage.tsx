@@ -1,11 +1,13 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Button, Callout, Table, TextArea, TextField } from '@radix-ui/themes'
+import { Button, Callout, Select, Table, TextArea, TextField } from '@radix-ui/themes'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useParams } from 'react-router-dom'
 import { z } from 'zod'
 import { ConfirmDialog } from '../../components/ConfirmDialog.tsx'
+import { MetricStrip } from '../../components/MetricStrip.tsx'
+import { SlideOver } from '../../components/SlideOver.tsx'
 import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
 import { fromPriceAmount } from '../../features/catalog/schemas.ts'
 import { getCustomer } from '../../features/crm/api.ts'
@@ -20,6 +22,13 @@ import {
 } from '../../features/invoicing/api.ts'
 import { canCreateCreditNotes, canVoidInvoices } from '../../features/invoicing/schemas.ts'
 import { listMyOrganizations } from '../../features/organizations/api.ts'
+import {
+  createPaymentLink,
+  listInvoicePayments,
+  PAYMENT_METHOD_LABELS,
+  recordPayment,
+  type PaymentMethod,
+} from '../../features/payments/api.ts'
 import { fromRateBasisPoints } from '../../features/tax/schemas.ts'
 import { ApiError } from '../../lib/api.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
@@ -49,10 +58,21 @@ export function InvoiceDetailPage() {
   const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
   const [confirmVoidOpen, setConfirmVoidOpen] = useState(false)
+  const [paymentDrawerOpen, setPaymentDrawerOpen] = useState(false)
+  const [paymentAmount, setPaymentAmount] = useState('')
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('bank_transfer')
+  const [paymentReference, setPaymentReference] = useState('')
+  const [paymentNotes, setPaymentNotes] = useState('')
+  const [generatedLink, setGeneratedLink] = useState<string | null>(null)
 
   const { data: invoice, isLoading } = useQuery({
     queryKey: ['invoices', id],
     queryFn: () => getInvoice(id!),
+    enabled: !!id,
+  })
+  const { data: paymentSummary } = useQuery({
+    queryKey: ['payments', 'invoice', id],
+    queryFn: () => listInvoicePayments(id!),
     enabled: !!id,
   })
   const { data: customer } = useQuery({
@@ -71,7 +91,11 @@ export function InvoiceDetailPage() {
     enabled: !!id,
   })
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['invoices', id] })
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: ['invoices', id] })
+    queryClient.invalidateQueries({ queryKey: ['invoices'] })
+    queryClient.invalidateQueries({ queryKey: ['payments'] })
+  }
 
   const sendMutation = useMutation({ mutationFn: () => sendInvoice(id!), onSuccess: invalidate })
   const voidMutation = useMutation({
@@ -84,6 +108,27 @@ export function InvoiceDetailPage() {
   const pdfMutation = useMutation({
     mutationFn: () => getInvoicePdfUrl(id!),
     onSuccess: ({ url }) => window.open(url, '_blank', 'noopener,noreferrer'),
+  })
+  const linkMutation = useMutation({
+    mutationFn: () => createPaymentLink(id!),
+    onSuccess: ({ url }) => setGeneratedLink(url),
+  })
+  const recordPaymentMutation = useMutation({
+    mutationFn: () =>
+      recordPayment({
+        invoiceId: id!,
+        amount: Math.round(Number(paymentAmount) * 100),
+        method: paymentMethod,
+        providerReference: paymentReference || undefined,
+        notes: paymentNotes || undefined,
+      }),
+    onSuccess: () => {
+      setPaymentDrawerOpen(false)
+      setPaymentAmount('')
+      setPaymentReference('')
+      setPaymentNotes('')
+      invalidate()
+    },
   })
 
   const {
@@ -107,13 +152,26 @@ export function InvoiceDetailPage() {
     },
   })
 
-  const activeMutation = [sendMutation, voidMutation, creditNoteMutation].find((m) => m.isError)
+  const activeMutation = [sendMutation, voidMutation, creditNoteMutation, linkMutation].find(
+    (m) => m.isError,
+  )
 
   if (isLoading || !invoice) {
     return <p className="text-sm text-[var(--bf-text-muted)]">Loading...</p>
   }
 
   const invoiceNumber = `${invoice.numberPrefix}${String(invoice.number).padStart(4, '0')}`
+  const paidAmount = paymentSummary?.paidAmount ?? 0
+  const remainingAmount = paymentSummary?.remainingAmount ?? invoice.totalAmount
+  const canAcceptPayment =
+    invoice.status === 'sent' ||
+    invoice.status === 'partially_paid' ||
+    invoice.status === 'overdue'
+
+  const openPaymentDrawer = () => {
+    setPaymentAmount(fromPriceAmount(remainingAmount))
+    setPaymentDrawerOpen(true)
+  }
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -132,6 +190,35 @@ export function InvoiceDetailPage() {
           </Callout.Text>
         </Callout.Root>
       )}
+
+      {generatedLink && (
+        <Callout.Root color="blue">
+          <Callout.Text>
+            Payment link ready:{' '}
+            <span className="font-numeric break-all underline">{generatedLink}</span>
+          </Callout.Text>
+        </Callout.Root>
+      )}
+
+      {/* Balance Summary Strip */}
+      <MetricStrip
+        items={[
+          { label: 'Invoice Total', value: fromPriceAmount(invoice.totalAmount), unit: invoice.currencyCode },
+          {
+            label: 'Paid to Date',
+            value: fromPriceAmount(paidAmount),
+            unit: invoice.currencyCode,
+            accent: paidAmount > 0 ? 'success' : 'default',
+          },
+          {
+            label: 'Remaining Balance',
+            value: fromPriceAmount(remainingAmount),
+            unit: invoice.currencyCode,
+            accent: remainingAmount > 0 && invoice.status === 'overdue' ? 'danger' : 'brand',
+          },
+          { label: 'Due Date', value: invoice.dueDate },
+        ]}
+      />
 
       {/* Document Sheet */}
       <div className="bf-card overflow-hidden">
@@ -157,8 +244,7 @@ export function InvoiceDetailPage() {
                 </Link>
               ) : (
                 '…'
-              )}{' '}
-              · Due date: <span className="font-numeric">{invoice.dueDate}</span>
+              )}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -171,6 +257,19 @@ export function InvoiceDetailPage() {
               >
                 {pdfMutation.isPending ? 'Preparing PDF...' : 'Download PDF'}
               </Button>
+            )}
+            {canAcceptPayment && (
+              <>
+                <Button
+                  variant="outline"
+                  color="gray"
+                  onClick={() => linkMutation.mutate()}
+                  disabled={linkMutation.isPending}
+                >
+                  {linkMutation.isPending ? 'Generating...' : 'Payment link'}
+                </Button>
+                <Button onClick={openPaymentDrawer}>Record payment</Button>
+              </>
             )}
             {invoice.status === 'draft' && (
               <Button onClick={() => sendMutation.mutate()} disabled={sendMutation.isPending}>
@@ -253,6 +352,54 @@ export function InvoiceDetailPage() {
         </div>
       </div>
 
+      {/* Recorded Payments History */}
+      <section className="bf-card p-6">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-[var(--bf-text)]">Payments</h2>
+          <Link to="/payments" className="text-xs font-medium text-[var(--bf-brand)] hover:underline">
+            All payments →
+          </Link>
+        </div>
+        {paymentSummary && paymentSummary.payments.length > 0 ? (
+          <div className="mt-4 overflow-x-auto rounded-lg border border-[var(--bf-border)]">
+            <Table.Root>
+              <Table.Header>
+                <Table.Row className="bg-[var(--bf-bg)]/80">
+                  <Table.ColumnHeaderCell>Date</Table.ColumnHeaderCell>
+                  <Table.ColumnHeaderCell>Method</Table.ColumnHeaderCell>
+                  <Table.ColumnHeaderCell>Reference</Table.ColumnHeaderCell>
+                  <Table.ColumnHeaderCell>Amount</Table.ColumnHeaderCell>
+                  <Table.ColumnHeaderCell>Status</Table.ColumnHeaderCell>
+                </Table.Row>
+              </Table.Header>
+              <Table.Body>
+                {paymentSummary.payments.map((p) => (
+                  <Table.Row key={p.id}>
+                    <Table.Cell className="font-numeric text-xs">
+                      {new Date(p.paidAt).toISOString().slice(0, 10)}
+                    </Table.Cell>
+                    <Table.Cell>{PAYMENT_METHOD_LABELS[p.method]}</Table.Cell>
+                    <Table.Cell className="font-numeric text-xs text-[var(--bf-text-muted)]">
+                      {p.providerReference ?? '—'}
+                    </Table.Cell>
+                    <Table.Cell className="font-numeric font-medium">
+                      {fromPriceAmount(p.amount)} {p.currencyCode}
+                    </Table.Cell>
+                    <Table.Cell>
+                      <StatusBadge tone={p.status === 'completed' ? 'success' : 'danger'}>
+                        {p.status}
+                      </StatusBadge>
+                    </Table.Cell>
+                  </Table.Row>
+                ))}
+              </Table.Body>
+            </Table.Root>
+          </div>
+        ) : (
+          <p className="mt-2 text-sm text-[var(--bf-text-muted)]">No payments recorded yet.</p>
+        )}
+      </section>
+
       {/* Credit notes */}
       <div className="grid grid-cols-1 gap-6 md:grid-cols-12">
         <section className="bf-card p-6 md:col-span-7">
@@ -317,6 +464,87 @@ export function InvoiceDetailPage() {
           </form>
         )}
       </div>
+
+      {/* Record Payment Slide-Over */}
+      <SlideOver
+        open={paymentDrawerOpen}
+        onClose={() => setPaymentDrawerOpen(false)}
+        eyebrow={`Invoice ${invoiceNumber}`}
+        title="Record payment"
+        description={`Remaining balance: ${fromPriceAmount(remainingAmount)} ${invoice.currencyCode}. Partial payments are supported.`}
+      >
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(e) => {
+            e.preventDefault()
+            recordPaymentMutation.mutate()
+          }}
+        >
+          {recordPaymentMutation.isError && (
+            <Callout.Root color="red">
+              <Callout.Text>
+                {recordPaymentMutation.error instanceof ApiError
+                  ? recordPaymentMutation.error.message
+                  : 'Could not record payment.'}
+              </Callout.Text>
+            </Callout.Root>
+          )}
+          <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
+            Amount ({invoice.currencyCode})
+            <TextField.Root
+              inputMode="decimal"
+              required
+              value={paymentAmount}
+              onChange={(e) => setPaymentAmount(e.target.value)}
+            />
+          </label>
+          <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
+            Payment method
+            <Select.Root
+              value={paymentMethod}
+              onValueChange={(v) => setPaymentMethod(v as PaymentMethod)}
+            >
+              <Select.Trigger />
+              <Select.Content>
+                {Object.entries(PAYMENT_METHOD_LABELS).map(([val, label]) => (
+                  <Select.Item key={val} value={val}>
+                    {label}
+                  </Select.Item>
+                ))}
+              </Select.Content>
+            </Select.Root>
+          </label>
+          <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
+            Reference (optional)
+            <TextField.Root
+              placeholder="e.g. WIRE-2026-019"
+              value={paymentReference}
+              onChange={(e) => setPaymentReference(e.target.value)}
+            />
+          </label>
+          <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
+            Notes (optional)
+            <TextArea
+              placeholder="Optional reconciliation notes..."
+              value={paymentNotes}
+              onChange={(e) => setPaymentNotes(e.target.value)}
+            />
+          </label>
+          <div className="flex gap-2.5 pt-2">
+            <Button type="submit" disabled={recordPaymentMutation.isPending}>
+              {recordPaymentMutation.isPending ? 'Recording...' : 'Save payment'}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              color="gray"
+              onClick={() => setPaymentDrawerOpen(false)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </form>
+      </SlideOver>
 
       <ConfirmDialog
         open={confirmVoidOpen}

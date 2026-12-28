@@ -11,6 +11,7 @@ import {
   IconLeads,
   IconMoon,
   IconOverview,
+  IconPayments,
   IconPlus,
   IconQuotations,
   IconSearch,
@@ -46,6 +47,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
     items: [
       { to: '/quotations', label: 'Quotations', icon: IconQuotations },
       { to: '/invoices', label: 'Invoices', icon: IconInvoices },
+      { to: '/payments', label: 'Payments', icon: IconPayments },
       { to: '/catalog', label: 'Catalog', icon: IconCatalog },
     ],
   },
@@ -67,6 +69,7 @@ function buildBreadcrumb(pathname: string): { section: string; page: string } {
   if (pathname.startsWith('/quotations')) return { section: 'Sales', page: 'Quotations' }
   if (pathname.startsWith('/invoices/new')) return { section: 'Billing', page: 'New Invoice' }
   if (pathname.startsWith('/invoices')) return { section: 'Billing', page: 'Invoices' }
+  if (pathname.startsWith('/payments')) return { section: 'Billing', page: 'Payments' }
   if (pathname.startsWith('/catalog')) return { section: 'Sales', page: 'Catalog' }
   if (pathname.startsWith('/tax-rules')) return { section: 'Settings', page: 'Tax Rules' }
   if (pathname.startsWith('/team')) return { section: 'Settings', page: 'Team' }

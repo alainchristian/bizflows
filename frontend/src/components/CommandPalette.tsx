@@ -46,6 +46,7 @@ export function CommandPalette({
     { id: 'customers', label: 'CRM — Customers', section: 'Navigate', action: () => go('/crm/customers') },
     { id: 'quotations', label: 'Sales — Quotations', section: 'Navigate', action: () => go('/quotations') },
     { id: 'invoices', label: 'Billing — Invoices', section: 'Navigate', action: () => go('/invoices') },
+    { id: 'payments', label: 'Billing — Payments', section: 'Navigate', action: () => go('/payments') },
     { id: 'catalog', label: 'Products & Services Catalog', section: 'Navigate', action: () => go('/catalog') },
     { id: 'tax', label: 'Tax Rules & Settings', section: 'Workspace', action: () => go('/tax-rules') },
     { id: 'team', label: 'Team & Permissions', section: 'Workspace', action: () => go('/team') },

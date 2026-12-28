@@ -24,6 +24,8 @@ import { CreditNote } from './invoicing/entities/credit-note.entity.js';
 import { InvoiceItem } from './invoicing/entities/invoice-item.entity.js';
 import { Invoice } from './invoicing/entities/invoice.entity.js';
 import { InvoicingModule } from './invoicing/invoicing.module.js';
+import { Payment } from './payments/entities/payment.entity.js';
+import { PaymentsModule } from './payments/payments.module.js';
 import { OrganizationSettings } from './organizations/entities/organization-settings.entity.js';
 import { Organization } from './organizations/entities/organization.entity.js';
 import { Invitation } from './organizations/invitations/entities/invitation.entity.js';
@@ -65,6 +67,7 @@ import { UsersModule } from './users/users.module.js';
           Invoice,
           InvoiceItem,
           CreditNote,
+          Payment,
           AuditLog,
         ],
         synchronize: false,
@@ -78,6 +81,7 @@ import { UsersModule } from './users/users.module.js';
     CrmModule,
     SalesModule,
     InvoicingModule,
+    PaymentsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

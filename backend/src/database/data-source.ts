@@ -9,6 +9,7 @@ import { Lead } from '../crm/entities/lead.entity.js';
 import { CreditNote } from '../invoicing/entities/credit-note.entity.js';
 import { InvoiceItem } from '../invoicing/entities/invoice-item.entity.js';
 import { Invoice } from '../invoicing/entities/invoice.entity.js';
+import { Payment } from '../payments/entities/payment.entity.js';
 import { OrganizationSettings } from '../organizations/entities/organization-settings.entity.js';
 import { Organization } from '../organizations/entities/organization.entity.js';
 import { Invitation } from '../organizations/invitations/entities/invitation.entity.js';
@@ -44,6 +45,7 @@ export const AppDataSource = new DataSource({
     Invoice,
     InvoiceItem,
     CreditNote,
+    Payment,
     AuditLog,
   ],
   migrations: ['src/database/migrations/*.ts'],

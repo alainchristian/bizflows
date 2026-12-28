@@ -26,6 +26,7 @@ import { InvoicesPage } from './pages/invoicing/InvoicesPage.tsx'
 import { NotFoundPage } from './pages/NotFoundPage.tsx'
 import { CreateOrganizationPage } from './pages/organizations/CreateOrganizationPage.tsx'
 import { OverviewPage } from './pages/OverviewPage.tsx'
+import { PaymentsPage } from './pages/payments/PaymentsPage.tsx'
 import { QuotationBuilderPage } from './pages/quotations/QuotationBuilderPage.tsx'
 import { QuotationDetailPage } from './pages/quotations/QuotationDetailPage.tsx'
 import { QuotationsPage } from './pages/quotations/QuotationsPage.tsx'
@@ -72,6 +73,7 @@ export function App() {
           <Route path="invoices" element={<InvoicesPage />} />
           <Route path="invoices/new" element={<InvoiceBuilderPage />} />
           <Route path="invoices/:id" element={<InvoiceDetailPage />} />
+          <Route path="payments" element={<PaymentsPage />} />
         </Route>
       </Route>
 

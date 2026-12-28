@@ -56,4 +56,9 @@ export enum Permission {
 
   INVOICING_CREDIT_NOTES_VIEW = 'invoicing.credit_notes.view',
   INVOICING_CREDIT_NOTES_CREATE = 'invoicing.credit_notes.create',
+
+  PAYMENTS_PAYMENTS_VIEW = 'payments.payments.view',
+  PAYMENTS_PAYMENTS_CREATE = 'payments.payments.create',
+  /** Refunding a recorded customer payment is an owner/admin financial control point. */
+  PAYMENTS_PAYMENTS_REFUND = 'payments.payments.refund',
 }

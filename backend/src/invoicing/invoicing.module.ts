@@ -53,5 +53,6 @@ import { InvoicesRepository } from './repositories/invoices.repository.js';
     OverdueInvoicesProcessor,
     OverdueInvoicesScheduler,
   ],
+  exports: [InvoicesService],
 })
 export class InvoicingModule {}
