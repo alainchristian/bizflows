@@ -240,4 +240,219 @@ describe('Payments (e2e)', () => {
     expect(summary.body.paidAmount).toBe(8000);
     expect(summary.body.remainingAmount).toBe(2000);
   });
+
+  it('handles simultaneous same-key requests (same invoice and different invoices) and rejects conflicting payloads', async () => {
+    const orgA = await createOrganizationWithOwner(app);
+    const orgB = await createOrganizationWithOwner(app);
+    const invoice1 = await createSentInvoice(orgA);
+    const invoice2 = await createSentInvoice(orgA);
+    const invoiceB = await createSentInvoice(orgB);
+
+    // 1. Two simultaneous requests with same key and SAME invoice -> both 201, same payment ID
+    const [same1, same2] = await Promise.all([
+      request(app.getHttpServer())
+        .post('/api/v1/payments')
+        .set('Authorization', `Bearer ${orgA.accessToken}`)
+        .set('Idempotency-Key', 'idem-concurrent-same')
+        .send({ invoiceId: invoice1.id, amount: 2500, method: 'bank_transfer' }),
+      request(app.getHttpServer())
+        .post('/api/v1/payments')
+        .set('Authorization', `Bearer ${orgA.accessToken}`)
+        .set('Idempotency-Key', 'idem-concurrent-same')
+        .send({ invoiceId: invoice1.id, amount: 2500, method: 'bank_transfer' }),
+    ]);
+    expect([same1.status, same2.status]).toEqual([201, 201]);
+    expect(same1.body.id).toBe(same2.body.id);
+
+    // 2. Reusing same key with different method or amount -> 400
+    await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${orgA.accessToken}`)
+      .set('Idempotency-Key', 'idem-concurrent-same')
+      .send({ invoiceId: invoice1.id, amount: 2500, method: 'card' })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${orgA.accessToken}`)
+      .set('Idempotency-Key', 'idem-concurrent-same')
+      .send({ invoiceId: invoice1.id, amount: 3000, method: 'bank_transfer' })
+      .expect(400);
+
+    // 3. Two simultaneous requests with same key across DIFFERENT invoices -> [201, 400], never 500
+    const [diff1, diff2] = await Promise.all([
+      request(app.getHttpServer())
+        .post('/api/v1/payments')
+        .set('Authorization', `Bearer ${orgA.accessToken}`)
+        .set('Idempotency-Key', 'idem-concurrent-diff')
+        .send({ invoiceId: invoice1.id, amount: 1500, method: 'cash' }),
+      request(app.getHttpServer())
+        .post('/api/v1/payments')
+        .set('Authorization', `Bearer ${orgA.accessToken}`)
+        .set('Idempotency-Key', 'idem-concurrent-diff')
+        .send({ invoiceId: invoice2.id, amount: 1500, method: 'cash' }),
+    ]);
+    expect([diff1.status, diff2.status].sort()).toEqual([201, 400]);
+
+    // 4. Organization-scoped: Org B can reuse the exact same key string independently
+    await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${orgB.accessToken}`)
+      .set('Idempotency-Key', 'idem-concurrent-same')
+      .send({ invoiceId: invoiceB.id, amount: 2500, method: 'bank_transfer' })
+      .expect(201);
+  });
+
+  it('prevents concurrent double-refunds via FOR UPDATE lock and writes exactly one refund audit log', async () => {
+    const owner = await createOrganizationWithOwner(app);
+    const invoice = await createSentInvoice(owner);
+
+    const payment = await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ invoiceId: invoice.id, amount: 10000, method: 'bank_transfer' })
+      .expect(201);
+
+    // Simultaneous refund attempts against the same payment
+    const [r1, r2] = await Promise.all([
+      request(app.getHttpServer())
+        .post(`/api/v1/payments/${payment.body.id}/refund`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ reason: 'Concurrent refund A' }),
+      request(app.getHttpServer())
+        .post(`/api/v1/payments/${payment.body.id}/refund`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ reason: 'Concurrent refund B' }),
+    ]);
+    expect([r1.status, r2.status].sort()).toEqual([201, 400]);
+
+    // Subsequent sequential refund is also rejected
+    await request(app.getHttpServer())
+      .post(`/api/v1/payments/${payment.body.id}/refund`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ reason: 'Third attempt' })
+      .expect(400);
+
+    // Exactly one payment.refunded audit log entry exists
+    const logs = await queryAuditLogs(app, {
+      entityId: payment.body.id,
+      organizationId: owner.organizationId,
+      userId: owner.userId,
+    });
+    expect(logs.filter((l) => l.action === 'payment.refunded')).toHaveLength(1);
+  });
+
+  it('reconciles invoice status and balances across full/partial refunds and multiple payments', async () => {
+    const owner = await createOrganizationWithOwner(app);
+    const invoice = await createSentInvoice(owner); // totalAmount = 10000
+
+    // Two payments settle the invoice completely: 4000 + 6000 = 10000 -> paid
+    const p1 = await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ invoiceId: invoice.id, amount: 4000, method: 'bank_transfer' })
+      .expect(201);
+
+    const p2 = await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ invoiceId: invoice.id, amount: 6000, method: 'card' })
+      .expect(201);
+
+    // Payment against already PAID invoice is rejected
+    await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ invoiceId: invoice.id, amount: 100, method: 'cash' })
+      .expect(400);
+
+    // Refund p2 (6000) -> invoice reopens from paid -> partially_paid (4000 paid, 6000 remaining)
+    await request(app.getHttpServer())
+      .post(`/api/v1/payments/${p2.body.id}/refund`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ reason: 'Card chargeback' })
+      .expect(201);
+
+    const afterFirstRefund = await request(app.getHttpServer())
+      .get(`/api/v1/invoicing/invoices/${invoice.id}`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(afterFirstRefund.body.status).toBe('partially_paid');
+
+    const summaryAfterFirstRefund = await request(app.getHttpServer())
+      .get(`/api/v1/payments/invoice/${invoice.id}`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(summaryAfterFirstRefund.body.paidAmount).toBe(4000);
+    expect(summaryAfterFirstRefund.body.remainingAmount).toBe(6000);
+
+    // Refund p1 (4000) -> invoice reopens from partially_paid -> sent (0 paid, 10000 remaining)
+    await request(app.getHttpServer())
+      .post(`/api/v1/payments/${p1.body.id}/refund`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ reason: 'Wire returned' })
+      .expect(201);
+
+    const afterSecondRefund = await request(app.getHttpServer())
+      .get(`/api/v1/invoicing/invoices/${invoice.id}`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(afterSecondRefund.body.status).toBe('sent');
+
+    const summaryAfterSecondRefund = await request(app.getHttpServer())
+      .get(`/api/v1/payments/invoice/${invoice.id}`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(summaryAfterSecondRefund.body.paidAmount).toBe(0);
+    expect(summaryAfterSecondRefund.body.remainingAmount).toBe(10000);
+
+    // Replacement payment can now settle the reopened invoice
+    await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ invoiceId: invoice.id, amount: 10000, method: 'bank_transfer' })
+      .expect(201);
+
+    const afterReplacement = await request(app.getHttpServer())
+      .get(`/api/v1/invoicing/invoices/${invoice.id}`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(afterReplacement.body.status).toBe('paid');
+  });
+
+  it('rejects payments against VOID invoices and preserves VOID status when prior payment is refunded', async () => {
+    const owner = await createOrganizationWithOwner(app);
+    const invoice = await createSentInvoice(owner);
+
+    const partial = await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ invoiceId: invoice.id, amount: 3000, method: 'bank_transfer' })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/invoicing/invoices/${invoice.id}/void`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(201);
+
+    // New payment against VOID invoice rejected
+    await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ invoiceId: invoice.id, amount: 1000, method: 'cash' })
+      .expect(400);
+
+    // Refunding the prior partial payment succeeds and keeps the invoice VOID
+    await request(app.getHttpServer())
+      .post(`/api/v1/payments/${partial.body.id}/refund`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ reason: 'Voided invoice refund' })
+      .expect(201);
+
+    const voidedInvoice = await request(app.getHttpServer())
+      .get(`/api/v1/invoicing/invoices/${invoice.id}`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(voidedInvoice.body.status).toBe('void');
+  });
 });

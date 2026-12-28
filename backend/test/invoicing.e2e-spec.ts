@@ -308,6 +308,96 @@ describe('Invoicing (e2e)', () => {
   });
 
   describe('Draft editing', () => {
+    it('persists edits to a draft invoice, updates totals, and writes an invoice.updated audit log', async () => {
+      const owner = await createOrganizationWithOwner(app);
+      const catalogItem = await createCatalogItem(app, owner, { priceAmount: 4000 });
+      const customer = await createCustomer(app, owner);
+
+      const created = await request(app.getHttpServer())
+        .post('/api/v1/invoicing/invoices')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({
+          customerId: customer.id,
+          currencyCode: 'USD',
+          dueDate: '2026-12-01',
+          notes: 'Original invoice note',
+          items: [{ catalogItemId: catalogItem.id, quantity: 1 }],
+        })
+        .expect(201);
+      expect(created.body.totalAmount).toBe(4000);
+
+      const updated = await request(app.getHttpServer())
+        .patch(`/api/v1/invoicing/invoices/${created.body.id}`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({
+          dueDate: '2027-02-15',
+          notes: 'Revised invoice note',
+          items: [{ catalogItemId: catalogItem.id, quantity: 2 }],
+        })
+        .expect(200);
+      expect(updated.body.totalAmount).toBe(8000);
+      expect(updated.body.dueDate).toBe('2027-02-15');
+      expect(updated.body.notes).toBe('Revised invoice note');
+
+      const fetched = await request(app.getHttpServer())
+        .get(`/api/v1/invoicing/invoices/${created.body.id}`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(200);
+      expect(fetched.body.totalAmount).toBe(8000);
+      expect(fetched.body.notes).toBe('Revised invoice note');
+
+      const auditLogs = await queryAuditLogs(app, {
+        entityId: created.body.id,
+        organizationId: owner.organizationId,
+        userId: owner.userId,
+      });
+      expect(auditLogs.some((entry) => entry.action === 'invoice.updated')).toBe(true);
+    });
+
+    it('applies updated organization invoiceNumberPrefix to subsequent invoices without altering prior ones', async () => {
+      const owner = await createOrganizationWithOwner(app);
+      const catalogItem = await createCatalogItem(app, owner);
+      const customer = await createCustomer(app, owner);
+
+      const beforePrefix = await request(app.getHttpServer())
+        .post('/api/v1/invoicing/invoices')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({
+          customerId: customer.id,
+          currencyCode: 'USD',
+          dueDate: '2026-12-01',
+          items: [{ catalogItemId: catalogItem.id, quantity: 1 }],
+        })
+        .expect(201);
+      expect(beforePrefix.body.numberPrefix).toBe('');
+
+      await request(app.getHttpServer())
+        .patch('/api/v1/organizations/current/settings')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ invoiceNumberPrefix: 'ACME-2026-' })
+        .expect(200);
+
+      const afterPrefix = await request(app.getHttpServer())
+        .post('/api/v1/invoicing/invoices')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({
+          customerId: customer.id,
+          currencyCode: 'USD',
+          dueDate: '2026-12-01',
+          items: [{ catalogItemId: catalogItem.id, quantity: 1 }],
+        })
+        .expect(201);
+      expect(afterPrefix.body.numberPrefix).toBe('ACME-2026-');
+      expect(afterPrefix.body.number).toBe(2);
+
+      // Historical invoice keeps its original prefix snapshot
+      const refetchedFirst = await request(app.getHttpServer())
+        .get(`/api/v1/invoicing/invoices/${beforePrefix.body.id}`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(200);
+      expect(refetchedFirst.body.numberPrefix).toBe('');
+    });
+
     it('rejects editing a non-draft invoice', async () => {
       const owner = await createOrganizationWithOwner(app);
       const catalogItem = await createCatalogItem(app, owner);

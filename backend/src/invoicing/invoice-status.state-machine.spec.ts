@@ -16,12 +16,16 @@ describe('InvoiceStatus state machine', () => {
     [InvoiceStatus.SENT, InvoiceStatus.PAID],
     [InvoiceStatus.SENT, InvoiceStatus.OVERDUE],
     [InvoiceStatus.SENT, InvoiceStatus.VOID],
+    [InvoiceStatus.PARTIALLY_PAID, InvoiceStatus.SENT],
     [InvoiceStatus.PARTIALLY_PAID, InvoiceStatus.PAID],
     [InvoiceStatus.PARTIALLY_PAID, InvoiceStatus.OVERDUE],
     [InvoiceStatus.PARTIALLY_PAID, InvoiceStatus.VOID],
     [InvoiceStatus.OVERDUE, InvoiceStatus.PARTIALLY_PAID],
     [InvoiceStatus.OVERDUE, InvoiceStatus.PAID],
     [InvoiceStatus.OVERDUE, InvoiceStatus.VOID],
+    [InvoiceStatus.PAID, InvoiceStatus.PARTIALLY_PAID],
+    [InvoiceStatus.PAID, InvoiceStatus.SENT],
+    [InvoiceStatus.PAID, InvoiceStatus.OVERDUE],
   ])('allows %s -> %s', (from, to) => {
     expect(isValidInvoiceTransition(from, to)).toBe(true);
     expect(() => assertValidInvoiceTransition(from, to)).not.toThrow();
@@ -32,10 +36,11 @@ describe('InvoiceStatus state machine', () => {
     [InvoiceStatus.DRAFT, InvoiceStatus.PAID],
     [InvoiceStatus.DRAFT, InvoiceStatus.OVERDUE],
     [InvoiceStatus.SENT, InvoiceStatus.DRAFT],
-    [InvoiceStatus.PARTIALLY_PAID, InvoiceStatus.SENT],
     [InvoiceStatus.PARTIALLY_PAID, InvoiceStatus.DRAFT],
     [InvoiceStatus.OVERDUE, InvoiceStatus.SENT],
     [InvoiceStatus.OVERDUE, InvoiceStatus.DRAFT],
+    [InvoiceStatus.PAID, InvoiceStatus.DRAFT],
+    [InvoiceStatus.PAID, InvoiceStatus.VOID],
   ])('rejects %s -> %s', (from, to) => {
     expect(isValidInvoiceTransition(from, to)).toBe(false);
     expect(() => assertValidInvoiceTransition(from, to)).toThrow(BadRequestException);
@@ -59,9 +64,12 @@ describe('InvoiceStatus state machine', () => {
     }
   });
 
-  it('paid is terminal: nothing transitions out of it', () => {
-    for (const to of ALL_STATUSES) {
-      expect(isValidInvoiceTransition(InvoiceStatus.PAID, to)).toBe(false);
-    }
+  it('paid can only reopen via refund reconciliation, never to draft or void', () => {
+    expect(isValidInvoiceTransition(InvoiceStatus.PAID, InvoiceStatus.PARTIALLY_PAID)).toBe(true);
+    expect(isValidInvoiceTransition(InvoiceStatus.PAID, InvoiceStatus.SENT)).toBe(true);
+    expect(isValidInvoiceTransition(InvoiceStatus.PAID, InvoiceStatus.OVERDUE)).toBe(true);
+    expect(isValidInvoiceTransition(InvoiceStatus.PAID, InvoiceStatus.DRAFT)).toBe(false);
+    expect(isValidInvoiceTransition(InvoiceStatus.PAID, InvoiceStatus.VOID)).toBe(false);
+    expect(isValidInvoiceTransition(InvoiceStatus.PAID, InvoiceStatus.PAID)).toBe(false);
   });
 });

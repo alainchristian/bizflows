@@ -16,17 +16,4 @@ export class QuotationsRepository extends TenantScopedRepository<Quotation> {
   findByIdInCurrentOrganization(id: string): Promise<Quotation | null> {
     return this.findOne({ where: { id } });
   }
-
-  /**
-   * `TenantScopedRepository` has no `createQueryBuilder()` (CLAUDE.md rule
-   * 3) -- a plain `find()` + `Math.max` in JS avoids needing one just to
-   * compute a per-organization sequential number. Fine at MVP scale/write
-   * concurrency; the table's unique `(organization_id, number)` index
-   * (added in the migration) is the actual safety net against a race
-   * producing a duplicate, not this method.
-   */
-  async nextNumber(): Promise<number> {
-    const existing = await this.find({ select: { number: true } });
-    return existing.reduce((max, q) => Math.max(max, q.number), 0) + 1;
-  }
 }

@@ -10,6 +10,7 @@ describe('PaymentsService', () => {
   let paymentsRepository: {
     findAllOrdered: ReturnType<typeof vi.fn>;
     findOne: ReturnType<typeof vi.fn>;
+    findByIdForUpdate: ReturnType<typeof vi.fn>;
     findByInvoiceId: ReturnType<typeof vi.fn>;
     findByIdempotencyKey: ReturnType<typeof vi.fn>;
     create: ReturnType<typeof vi.fn>;
@@ -39,6 +40,7 @@ describe('PaymentsService', () => {
     paymentsRepository = {
       findAllOrdered: vi.fn().mockResolvedValue([]),
       findOne: vi.fn(),
+      findByIdForUpdate: vi.fn(),
       findByInvoiceId: vi.fn().mockResolvedValue([]),
       findByIdempotencyKey: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockImplementation(async (data) => ({ id: 'pay-1', ...data })),
@@ -98,12 +100,14 @@ describe('PaymentsService', () => {
     expect(paymentsRepository.create).not.toHaveBeenCalled();
   });
 
-  it('rejects recording payment on a draft or void invoice', async () => {
-    invoicesService.findByIdForUpdate.mockResolvedValue({ ...baseInvoice, status: InvoiceStatus.DRAFT });
+  it('rejects recording payment on a draft, void, or already-paid invoice', async () => {
+    for (const status of [InvoiceStatus.DRAFT, InvoiceStatus.VOID, InvoiceStatus.PAID]) {
+      invoicesService.findByIdForUpdate.mockResolvedValue({ ...baseInvoice, status });
 
-    await expect(
-      service.record({ invoiceId: 'inv-1', amount: 1000, method: PaymentMethod.CASH }, 'user-1'),
-    ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.record({ invoiceId: 'inv-1', amount: 1000, method: PaymentMethod.CASH }, 'user-1'),
+      ).rejects.toThrow(BadRequestException);
+    }
   });
 
   it('returns existing payment when idempotencyKey matches an earlier request', async () => {
@@ -111,6 +115,7 @@ describe('PaymentsService', () => {
       id: 'pay-existing',
       invoiceId: 'inv-1',
       amount: 4000,
+      method: PaymentMethod.BANK_TRANSFER,
       status: PaymentStatus.COMPLETED,
     };
     paymentsRepository.findByIdempotencyKey.mockResolvedValue(prior);
@@ -125,15 +130,61 @@ describe('PaymentsService', () => {
     expect(paymentsRepository.create).not.toHaveBeenCalled();
   });
 
-  it('refunds a completed payment and records an audit entry', async () => {
-    paymentsRepository.findOne.mockResolvedValue({
+  it('rejects idempotencyKey reuse when method, amount, or invoiceId differs', async () => {
+    const prior = {
+      id: 'pay-existing',
+      invoiceId: 'inv-1',
+      amount: 4000,
+      method: PaymentMethod.BANK_TRANSFER,
+      status: PaymentStatus.COMPLETED,
+    };
+    paymentsRepository.findByIdempotencyKey.mockResolvedValue(prior);
+
+    await expect(
+      service.record(
+        { invoiceId: 'inv-1', amount: 4000, method: PaymentMethod.CARD },
+        'user-1',
+        'idem-key-1',
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      service.record(
+        { invoiceId: 'inv-1', amount: 5000, method: PaymentMethod.BANK_TRANSFER },
+        'user-1',
+        'idem-key-1',
+      ),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('translates PostgreSQL unique violation (23505) on idempotencyKey into BadRequestException', async () => {
+    paymentsRepository.create.mockRejectedValueOnce({ driverError: { code: '23505' } });
+
+    await expect(
+      service.record(
+        { invoiceId: 'inv-1', amount: 4000, method: PaymentMethod.BANK_TRANSFER },
+        'user-1',
+        'idem-collision',
+      ),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('refunds a completed payment under FOR UPDATE lock, records audit, and reconciles invoice', async () => {
+    const payment = {
       id: 'pay-1',
+      invoiceId: 'inv-1',
       status: PaymentStatus.COMPLETED,
       amount: 4000,
-    });
+    };
+    paymentsRepository.findByIdForUpdate.mockResolvedValue(payment);
+    paymentsRepository.findByInvoiceId.mockResolvedValue([
+      { ...payment, status: PaymentStatus.REFUNDED },
+    ]);
 
     const refunded = await service.refund('pay-1', { reason: 'Duplicate wire' }, 'user-1');
 
+    expect(paymentsRepository.findByIdForUpdate).toHaveBeenCalledWith('pay-1');
+    expect(invoicesService.findByIdForUpdate).toHaveBeenCalledWith('inv-1');
     expect(refunded.status).toBe(PaymentStatus.REFUNDED);
     expect(refunded.refundReason).toBe('Duplicate wire');
     expect(auditService.record).toHaveBeenCalledWith(
@@ -143,6 +194,37 @@ describe('PaymentsService', () => {
         newValue: { status: PaymentStatus.REFUNDED, reason: 'Duplicate wire' },
       }),
     );
+    expect(invoicesService.applyPaymentReconciliation).toHaveBeenCalledWith('inv-1', 0, 'user-1');
+  });
+
+  it('rejects refunding an already-refunded payment', async () => {
+    paymentsRepository.findByIdForUpdate.mockResolvedValue({
+      id: 'pay-1',
+      invoiceId: 'inv-1',
+      status: PaymentStatus.REFUNDED,
+      amount: 4000,
+    });
+
+    await expect(
+      service.refund('pay-1', { reason: 'Second attempt' }, 'user-1'),
+    ).rejects.toThrow(BadRequestException);
+    expect(paymentsRepository.mergeAndSave).not.toHaveBeenCalled();
+    expect(auditService.record).not.toHaveBeenCalled();
+  });
+
+  it('propagates failure during refund so the enclosing transaction rolls back atomically', async () => {
+    paymentsRepository.findByIdForUpdate.mockResolvedValue({
+      id: 'pay-1',
+      invoiceId: 'inv-1',
+      status: PaymentStatus.COMPLETED,
+      amount: 4000,
+    });
+    auditService.record.mockRejectedValueOnce(new Error('audit write failed'));
+
+    await expect(
+      service.refund('pay-1', { reason: 'Rollback check' }, 'user-1'),
+    ).rejects.toThrow('audit write failed');
+    expect(invoicesService.applyPaymentReconciliation).not.toHaveBeenCalled();
   });
 
   it('throws NotFoundException when payment does not exist', async () => {

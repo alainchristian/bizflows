@@ -4,7 +4,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module.js';
-import { createOrganizationWithOwner } from './utils/tenant-fixtures.js';
+import { expectTenantIsolation } from './utils/expect-tenant-isolation.js';
+import { createOrganizationWithOwner, inviteAndAcceptMember } from './utils/tenant-fixtures.js';
 
 function uniqueEmail(): string {
   return `${randomUUID()}@example.com`;
@@ -231,6 +232,37 @@ describe('Organizations (e2e)', () => {
         .set('Authorization', `Bearer ${fixtureA.accessToken}`)
         .expect(200);
       expect(response.body.settings.invoiceNumberPrefix).toBe('');
+    });
+
+    it('allows Owner and Admin to update settings, denies Member (403), and enforces tenant isolation', async () => {
+      const owner = await createOrganizationWithOwner(app);
+      const otherOrg = await createOrganizationWithOwner(app);
+      const admin = await inviteAndAcceptMember(app, owner, 'admin');
+      const member = await inviteAndAcceptMember(app, owner, 'member');
+
+      // Member is denied
+      await request(app.getHttpServer())
+        .patch('/api/v1/organizations/current/settings')
+        .set('Authorization', `Bearer ${member.accessToken}`)
+        .send({ invoiceNumberPrefix: 'HACK-' })
+        .expect(403);
+
+      // Admin succeeds
+      const adminRes = await request(app.getHttpServer())
+        .patch('/api/v1/organizations/current/settings')
+        .set('Authorization', `Bearer ${admin.accessToken}`)
+        .send({ invoiceNumberPrefix: 'ADM-' })
+        .expect(200);
+      expect(adminRes.body.invoiceNumberPrefix).toBe('ADM-');
+
+      // Cross-tenant header spoofing is denied
+      await expectTenantIsolation(app, {
+        method: 'patch',
+        path: '/api/v1/organizations/current/settings',
+        actingUser: owner,
+        foreignOrganizationId: otherOrg.organizationId,
+        body: { invoiceNumberPrefix: 'CROSS-' },
+      });
     });
   });
 });

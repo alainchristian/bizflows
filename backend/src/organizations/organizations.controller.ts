@@ -1,7 +1,10 @@
 import { Body, Controller, Get, Patch, Post, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
+import { RequirePermission } from '../common/decorators/require-permission.decorator.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { OrganizationContextGuard } from '../common/guards/organization-context.guard.js';
+import { PermissionGuard } from '../common/guards/permission.guard.js';
+import { Permission } from '../common/permissions/permission.enum.js';
 import type { JwtPayload } from '../common/types/jwt-payload.type.js';
 import { CreateOrganizationDto } from './dto/create-organization.dto.js';
 import { UpdateOrganizationSettingsDto } from './dto/update-organization-settings.dto.js';
@@ -32,7 +35,8 @@ export class OrganizationsController {
     return this.organizationsService.getCurrentOrganization();
   }
 
-  @UseGuards(JwtAuthGuard, OrganizationContextGuard)
+  @UseGuards(JwtAuthGuard, OrganizationContextGuard, PermissionGuard)
+  @RequirePermission(Permission.ORGANIZATIONS_SETTINGS_MANAGE)
   @Patch('current/settings')
   updateCurrentOrganizationSettings(@Body() dto: UpdateOrganizationSettingsDto) {
     return this.organizationsService.updateCurrentOrganizationSettings(dto);

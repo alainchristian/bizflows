@@ -77,9 +77,13 @@ export class PaymentsService {
     if (idempotencyKey) {
       const existingByKey = await this.paymentsRepository.findByIdempotencyKey(idempotencyKey);
       if (existingByKey) {
-        if (existingByKey.invoiceId !== invoice.id || existingByKey.amount !== dto.amount) {
+        if (
+          existingByKey.invoiceId !== invoice.id ||
+          existingByKey.amount !== dto.amount ||
+          existingByKey.method !== dto.method
+        ) {
           throw new BadRequestException(
-            'Idempotency key was already used with a different invoice or payment amount',
+            'Idempotency key was already used with different payment parameters',
           );
         }
         return existingByKey;
@@ -107,21 +111,31 @@ export class PaymentsService {
       );
     }
 
-    const payment = await this.paymentsRepository.create({
-      invoiceId: invoice.id,
-      customerId: invoice.customerId,
-      amount: dto.amount,
-      currencyCode: invoice.currencyCode,
-      method: dto.method,
-      status: PaymentStatus.COMPLETED,
-      provider: 'manual',
-      providerReference: dto.providerReference?.trim() || null,
-      idempotencyKey,
-      paidAt: dto.paidAt ? new Date(dto.paidAt) : new Date(),
-      notes: dto.notes?.trim() || null,
-      refundedAt: null,
-      refundReason: null,
-    });
+    let payment: Payment;
+    try {
+      payment = await this.paymentsRepository.create({
+        invoiceId: invoice.id,
+        customerId: invoice.customerId,
+        amount: dto.amount,
+        currencyCode: invoice.currencyCode,
+        method: dto.method,
+        status: PaymentStatus.COMPLETED,
+        provider: 'manual',
+        providerReference: dto.providerReference?.trim() || null,
+        idempotencyKey,
+        paidAt: dto.paidAt ? new Date(dto.paidAt) : new Date(),
+        notes: dto.notes?.trim() || null,
+        refundedAt: null,
+        refundReason: null,
+      });
+    } catch (error) {
+      if (idempotencyKey && isUniqueViolationError(error)) {
+        throw new BadRequestException(
+          'Idempotency key was already used with a different payment request',
+        );
+      }
+      throw error;
+    }
 
     await this.auditService.record({
       actorUserId,
@@ -144,10 +158,22 @@ export class PaymentsService {
   }
 
   async refund(id: string, dto: RefundPaymentDto, actorUserId: string): Promise<Payment> {
-    const payment = await this.findById(id);
+    // Acquire a row-level FOR UPDATE lock on the payment first so concurrent
+    // refund attempts against the same payment serialize cleanly.
+    const payment = await this.paymentsRepository.findByIdForUpdate(id);
+    if (!payment) {
+      throw new NotFoundException('Payment not found');
+    }
     if (payment.status === PaymentStatus.REFUNDED) {
       throw new BadRequestException('Payment has already been refunded');
     }
+    if (payment.status !== PaymentStatus.COMPLETED) {
+      throw new BadRequestException(`Cannot refund a payment in "${payment.status}" status`);
+    }
+
+    // Also lock the parent invoice so net-paid calculation and status
+    // reconciliation serialize with concurrent payments/refunds on that invoice.
+    await this.invoicesService.findByIdForUpdate(payment.invoiceId);
 
     const previousStatus = payment.status;
     const updated = await this.paymentsRepository.mergeAndSave(payment, {
@@ -164,6 +190,12 @@ export class PaymentsService {
       oldValue: { status: previousStatus },
       newValue: { status: PaymentStatus.REFUNDED, reason: updated.refundReason },
     });
+
+    const invoicePayments = await this.paymentsRepository.findByInvoiceId(payment.invoiceId);
+    const netPaid = invoicePayments
+      .filter((p) => p.status === PaymentStatus.COMPLETED)
+      .reduce((sum, p) => sum + p.amount, 0);
+    await this.invoicesService.applyPaymentReconciliation(payment.invoiceId, netPaid, actorUserId);
 
     return updated;
   }
@@ -191,4 +223,12 @@ export class PaymentsService {
       customerEmail: customer.email,
     });
   }
+}
+
+function isUniqueViolationError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  const record = error as { code?: unknown; driverError?: { code?: unknown } };
+  return record.code === '23505' || record.driverError?.code === '23505';
 }

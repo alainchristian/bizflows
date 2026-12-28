@@ -335,9 +335,10 @@ export class InvoicesService {
 
   /**
    * Called by `PaymentsService` (module boundary: `payments` never imports
-   * `InvoicesRepository` directly) whenever a payment is reconciled against
-   * an invoice. Validates the transition via the invoice state machine and
-   * writes an audit entry whenever the status actually changes.
+   * `InvoicesRepository` directly) whenever a payment is recorded or refunded
+   * against an invoice. Derives the target status from net completed payments
+   * (preserving `VOID`), validates the transition via the invoice state
+   * machine, and writes an audit entry whenever the status actually changes.
    */
   async applyPaymentReconciliation(
     id: string,
@@ -345,8 +346,19 @@ export class InvoicesService {
     actorUserId: string,
   ): Promise<Invoice> {
     const invoice = await this.findById(id);
-    const targetStatus =
-      totalPaidAmount >= invoice.totalAmount ? InvoiceStatus.PAID : InvoiceStatus.PARTIALLY_PAID;
+    if (invoice.status === InvoiceStatus.VOID) {
+      return invoice;
+    }
+
+    let targetStatus: InvoiceStatus;
+    if (totalPaidAmount >= invoice.totalAmount) {
+      targetStatus = InvoiceStatus.PAID;
+    } else if (totalPaidAmount > 0) {
+      targetStatus = InvoiceStatus.PARTIALLY_PAID;
+    } else {
+      const todayIso = new Date().toISOString().slice(0, 10);
+      targetStatus = invoice.dueDate < todayIso ? InvoiceStatus.OVERDUE : InvoiceStatus.SENT;
+    }
 
     if (invoice.status === targetStatus) {
       return invoice;

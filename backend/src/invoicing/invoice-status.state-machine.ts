@@ -8,16 +8,17 @@ import { InvoiceStatus } from './invoice-status.enum.js';
  *
  * `VOID` is reachable from every non-terminal, non-paid state (draft,
  * sent, partially_paid, overdue) -- a paid invoice is never voided (a
- * credit note is the correct instrument for correcting a paid invoice,
- * see docs/architecture/invoicing.md). Both `PAID` and `VOID` are
- * terminal: nothing transitions out of either.
+ * credit note or payment refund is the correct instrument). `VOID` is
+ * strictly terminal: nothing transitions out of it.
  *
- * `PARTIALLY_PAID`/`PAID` have no real trigger yet (Step 10's payments
- * module owns recording amounts and deriving these), but the transitions
- * are modeled now so Step 10 has a correct, already-validated state
- * machine to call into rather than needing to touch this file.
- * `OVERDUE` is reachable from `SENT`/`PARTIALLY_PAID` only -- driven by
- * the scheduled job (jobs/overdue-invoices.service.ts), and itself can
+ * Payment reconciliation (Step 10 / 10c.1) drives transitions into
+ * `PARTIALLY_PAID` and `PAID`, and payment refunds can reopen a `PAID` or
+ * `PARTIALLY_PAID` invoice back to `PARTIALLY_PAID`, `SENT`, or `OVERDUE`
+ * depending on the remaining net-paid amount and due date. `PAID` still
+ * never transitions to `DRAFT` or `VOID`.
+ *
+ * `OVERDUE` is reachable from `SENT`/`PARTIALLY_PAID` (scheduled job) or
+ * from `PAID` when a refund reopens an already-past-due invoice, and can
  * still receive a payment (-> PARTIALLY_PAID/PAID) or be voided.
  */
 const ALLOWED_TRANSITIONS: Record<InvoiceStatus, ReadonlySet<InvoiceStatus>> = {
@@ -29,6 +30,7 @@ const ALLOWED_TRANSITIONS: Record<InvoiceStatus, ReadonlySet<InvoiceStatus>> = {
     InvoiceStatus.VOID,
   ]),
   [InvoiceStatus.PARTIALLY_PAID]: new Set([
+    InvoiceStatus.SENT,
     InvoiceStatus.PAID,
     InvoiceStatus.OVERDUE,
     InvoiceStatus.VOID,
@@ -38,7 +40,11 @@ const ALLOWED_TRANSITIONS: Record<InvoiceStatus, ReadonlySet<InvoiceStatus>> = {
     InvoiceStatus.PAID,
     InvoiceStatus.VOID,
   ]),
-  [InvoiceStatus.PAID]: new Set(),
+  [InvoiceStatus.PAID]: new Set([
+    InvoiceStatus.PARTIALLY_PAID,
+    InvoiceStatus.SENT,
+    InvoiceStatus.OVERDUE,
+  ]),
   [InvoiceStatus.VOID]: new Set(),
 };
 

@@ -20,6 +20,9 @@ describe('roleHasPermission', () => {
     expect(
       roleHasPermission(MembershipRole.MEMBER, Permission.ORGANIZATIONS_MEMBERS_MANAGE_ROLES),
     ).toBe(false);
+    expect(
+      roleHasPermission(MembershipRole.MEMBER, Permission.ORGANIZATIONS_SETTINGS_MANAGE),
+    ).toBe(false);
   });
 
   it('grants members everyday CRM permissions but not converting a lead', () => {
@@ -30,12 +33,15 @@ describe('roleHasPermission', () => {
     expect(roleHasPermission(MembershipRole.MEMBER, Permission.CRM_LEADS_CONVERT)).toBe(false);
   });
 
-  it('grants admins invite/remove but not role management', () => {
+  it('grants admins invite/remove and settings management, but not role management', () => {
     expect(
       roleHasPermission(MembershipRole.ADMIN, Permission.ORGANIZATIONS_MEMBERS_INVITE),
     ).toBe(true);
     expect(
       roleHasPermission(MembershipRole.ADMIN, Permission.ORGANIZATIONS_MEMBERS_REMOVE),
+    ).toBe(true);
+    expect(
+      roleHasPermission(MembershipRole.ADMIN, Permission.ORGANIZATIONS_SETTINGS_MANAGE),
     ).toBe(true);
     expect(
       roleHasPermission(MembershipRole.ADMIN, Permission.ORGANIZATIONS_MEMBERS_MANAGE_ROLES),

@@ -26,6 +26,8 @@ export enum Permission {
   ORGANIZATIONS_MEMBERS_INVITE = 'organizations.members.invite',
   ORGANIZATIONS_MEMBERS_REMOVE = 'organizations.members.remove',
   ORGANIZATIONS_MEMBERS_MANAGE_ROLES = 'organizations.members.manage_roles',
+  /** Updating organization-level settings (invoice prefix, date format, default pricing) is owner/admin-only. */
+  ORGANIZATIONS_SETTINGS_MANAGE = 'organizations.settings.manage',
 
   CRM_LEADS_VIEW = 'crm.leads.view',
   CRM_LEADS_CREATE = 'crm.leads.create',

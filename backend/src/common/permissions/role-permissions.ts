@@ -49,6 +49,7 @@ const ROLE_PERMISSIONS: Record<MembershipRole, ReadonlySet<Permission>> = {
   [MembershipRole.ADMIN]: new Set([
     Permission.ORGANIZATIONS_MEMBERS_INVITE,
     Permission.ORGANIZATIONS_MEMBERS_REMOVE,
+    Permission.ORGANIZATIONS_SETTINGS_MANAGE,
     Permission.CRM_LEADS_VIEW,
     Permission.CRM_LEADS_CREATE,
     Permission.CRM_LEADS_CONVERT,

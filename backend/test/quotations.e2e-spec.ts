@@ -230,6 +230,44 @@ describe('Sales: Quotations (e2e)', () => {
   });
 
   describe('Draft editing', () => {
+    it('persists edits to a draft quotation (notes and line items)', async () => {
+      const owner = await createOrganizationWithOwner(app);
+      const catalogItem = await createCatalogItem(app, owner, { priceAmount: 5000 });
+      const customer = await createCustomer(app, owner);
+
+      const created = await request(app.getHttpServer())
+        .post('/api/v1/sales/quotations')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({
+          customerId: customer.id,
+          currencyCode: 'USD',
+          notes: 'Initial notes',
+          items: [{ catalogItemId: catalogItem.id, quantity: 1 }],
+        })
+        .expect(201);
+      expect(created.body.totalAmount).toBe(5000);
+
+      const updated = await request(app.getHttpServer())
+        .patch(`/api/v1/sales/quotations/${created.body.id}`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({
+          notes: 'Updated draft notes',
+          items: [{ catalogItemId: catalogItem.id, quantity: 3 }],
+        })
+        .expect(200);
+      expect(updated.body.notes).toBe('Updated draft notes');
+      expect(updated.body.totalAmount).toBe(15000);
+
+      const fetched = await request(app.getHttpServer())
+        .get(`/api/v1/sales/quotations/${created.body.id}`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(200);
+      expect(fetched.body.notes).toBe('Updated draft notes');
+      expect(fetched.body.totalAmount).toBe(15000);
+      expect(fetched.body.items).toHaveLength(1);
+      expect(fetched.body.items[0].quantity).toBe(3);
+    });
+
     it('rejects editing a quotation that has already been sent', async () => {
       const owner = await createOrganizationWithOwner(app);
       const catalogItem = await createCatalogItem(app, owner);
@@ -300,6 +338,35 @@ describe('Sales: Quotations (e2e)', () => {
 
       const numbers = responses.map((r) => r.body.number as number).sort((a, b) => a - b);
       expect(numbers).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    });
+
+    it('does not advance or corrupt quotation sequence when quotation creation fails', async () => {
+      const owner = await createOrganizationWithOwner(app);
+      const catalogItem = await createCatalogItem(app, owner, { currencyCode: 'USD' });
+      const customer = await createCustomer(app, owner);
+
+      // Failed creation: currency mismatch (EUR vs USD catalog item)
+      await request(app.getHttpServer())
+        .post('/api/v1/sales/quotations')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({
+          customerId: customer.id,
+          currencyCode: 'EUR',
+          items: [{ catalogItemId: catalogItem.id, quantity: 1 }],
+        })
+        .expect(400);
+
+      // Subsequent valid creation still receives number 1 (no skipped or corrupted sequence)
+      const created = await request(app.getHttpServer())
+        .post('/api/v1/sales/quotations')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({
+          customerId: customer.id,
+          currencyCode: 'USD',
+          items: [{ catalogItemId: catalogItem.id, quantity: 1 }],
+        })
+        .expect(201);
+      expect(created.body.number).toBe(1);
     });
   });
 
