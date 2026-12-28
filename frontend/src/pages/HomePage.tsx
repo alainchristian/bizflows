@@ -1,10 +1,12 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { BrandMark } from '../components/BrandMark.tsx'
-import { IconArrowRight, IconCheck } from '../components/Icons.tsx'
+import { IconArrowRight, IconCheck, IconMoon, IconSun } from '../components/Icons.tsx'
+import { StatusBadge } from '../components/StatusBadge.tsx'
 import { useAuthStore } from '../stores/auth-store.ts'
+import { useThemeStore } from '../stores/theme-store.ts'
 
-interface DemoLine {
+interface SpecimenLine {
   id: string
   name: string
   unitCents: number
@@ -12,117 +14,108 @@ interface DemoLine {
   taxable: boolean
 }
 
-const INITIAL_LINES: DemoLine[] = [
-  { id: 'audit', name: 'Design System & Brand Audit', unitCents: 420000, qty: 1, taxable: true },
-  { id: 'eng', name: 'Frontend Engineering (Hours)', unitCents: 18500, qty: 24, taxable: true },
-  { id: 'retainer', name: 'Advisory Retainer (Exempt)', unitCents: 120000, qty: 1, taxable: false },
+const INITIAL_LINES: SpecimenLine[] = [
+  { id: 'audit', name: 'Architecture & UX Audit', unitCents: 420000, qty: 1, taxable: true },
+  { id: 'eng', name: 'Engineering Retainer (Hours)', unitCents: 18500, qty: 24, taxable: true },
+  { id: 'advisory', name: 'Quarterly Advisory (Exempt)', unitCents: 120000, qty: 1, taxable: false },
 ]
 
-const TAX_BPS = 825 // 8.25%
+const TAX_BPS = 825
 
 function formatMoney(cents: number): string {
-  const dollars = (cents / 100).toLocaleString('en-US', {
+  return `$${(cents / 100).toLocaleString('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  })
-  return `$${dollars}`
+  })}`
 }
 
-const PRINCIPLES = [
+const CAPABILITIES = [
   {
-    numeral: 'I.',
-    label: 'CRM · PIPELINE',
-    title: 'Leads graduate into customers without re-entering a single field.',
-    body: 'Track every inquiry by source and status. One conversion establishes the client record with contacts, timestamped notes, and full document history.',
-    spec: 'new → contacted → qualified → converted',
+    tag: 'CRM & Pipeline',
+    title: 'Lead qualification to customer profiles',
+    description:
+      'Capture inbound leads, track status transitions, and convert qualified prospects into customer records with contacts, notes, and linked billing history.',
+    status: 'Available now',
   },
   {
-    numeral: 'II.',
-    label: 'TAX · SNAPSHOTTING',
-    title: 'Rates and unit prices freeze the moment a document is issued.',
-    body: 'Change a service fee or VAT rule next quarter without corrupting last quarter’s quotes. Every line stores its exact unit amount, basis-point rate, and inclusive/exclusive breakdown.',
-    spec: 'integer minor units · 0 floating-point drift',
+    tag: 'Catalog & Tax Engine',
+    title: 'Integer-cent pricing with basis-point tax',
+    description:
+      'Define services, products, and inclusive or exclusive tax rules once. Every quotation and invoice snapshots prices and rates at creation so past documents never drift.',
+    status: 'Available now',
   },
   {
-    numeral: 'III.',
-    label: 'INVOICING · AUDIT',
-    title: 'Gap-free numbering and non-destructive credit notes.',
-    body: 'Sequential invoice numbers hold under concurrent team activity. Overdue invoices transition automatically on schedule, and adjustments happen via linked credit notes—never silent edits.',
-    spec: 'SELECT ... FOR UPDATE · append-only audit_logs',
+    tag: 'Quotations & Invoicing',
+    title: 'One-click conversion, PDFs & credit notes',
+    description:
+      'Deliver PDF quotations by email, convert accepted quotes into sequentially numbered invoices, track overdue dates automatically, and issue linked credit notes.',
+    status: 'Available now',
   },
   {
-    numeral: 'IV.',
-    label: 'ISOLATION · RBAC',
-    title: 'Multi-organization workspaces enforced at the database layer.',
-    body: 'Switch between legal entities from one login. Owners and Admins govern tax rules and voiding; Members run daily sales—backed by PostgreSQL Row-Level Security.',
-    spec: 'Owner / Admin / Member · FORCE ROW LEVEL SECURITY',
+    tag: 'Multi-Org & Security',
+    title: 'Role-based access & PostgreSQL RLS',
+    description:
+      'Manage multiple organizations from a single account with Owner, Admin, and Member roles enforced at both the API guard and database row-level security layers.',
+    status: 'Available now',
   },
-]
-
-const LIFECYCLE_STAGES = [
-  { code: '01', name: 'Lead', states: 'new · contacted · qualified' },
-  { code: '02', name: 'Customer', states: 'contacts · notes · history' },
-  { code: '03', name: 'Quotation', states: 'draft → sent → accepted' },
-  { code: '04', name: 'Invoice', states: 'draft → sent → overdue → paid' },
-  { code: '05', name: 'Credit Note', states: 'linked adjustment · immutable' },
 ]
 
 const PLANS = [
   {
     name: 'Solo',
-    audience: 'Independent consultants & freelancers',
+    description: 'For independent consultants and solo operators.',
     monthly: 19,
     annual: 15,
-    seats: '1 seat · 1 organization',
-    featured: false,
-    items: [
-      'Unlimited leads & customer records',
-      'Catalog items & basis-point tax rules',
-      'Quotations & invoices with signed PDF delivery',
+    highlighted: false,
+    features: [
+      '1 organization, 1 seat',
+      'Unlimited leads & customers',
+      'Catalog & basis-point tax rules',
+      'Quotations & invoices with PDF delivery',
     ],
   },
   {
     name: 'Studio',
-    audience: 'Small service teams & agencies',
+    description: 'For growing service teams and agencies.',
     monthly: 49,
     annual: 39,
-    seats: 'Up to 10 seats · RBAC roles',
-    featured: true,
-    items: [
-      'Everything in Solo',
+    highlighted: true,
+    features: [
+      'Up to 10 team members with RBAC',
       'One-click quotation-to-invoice conversion',
-      'Credit notes, overdue scheduler & audit trail',
+      'Credit notes & automated overdue tracking',
+      'Append-only financial audit log',
     ],
   },
   {
     name: 'Business',
-    audience: 'Multi-entity consultancies',
+    description: 'For multi-entity consultancies and operations teams.',
     monthly: 119,
     annual: 95,
-    seats: 'Unlimited seats · multi-org',
-    featured: false,
-    items: [
-      'Everything in Studio',
-      'Multiple isolated organizations per account',
-      'Custom invoice prefixes & priority onboarding',
+    highlighted: false,
+    features: [
+      'Unlimited seats across organizations',
+      'PostgreSQL row-level tenant isolation',
+      'Custom invoice numbering prefixes',
+      'Priority onboarding & support',
     ],
   },
 ]
 
 export function HomePage() {
   const isAuthenticated = useAuthStore((state) => state.accessToken !== null)
-  const [lines, setLines] = useState<DemoLine[]>(INITIAL_LINES)
+  const mode = useThemeStore((s) => s.mode)
+  const toggleMode = useThemeStore((s) => s.toggleMode)
+  const [lines, setLines] = useState<SpecimenLine[]>(INITIAL_LINES)
   const [taxInclusive, setTaxInclusive] = useState(false)
-  const [converted, setConverted] = useState(false)
+  const [issued, setIssued] = useState(false)
   const [billing, setBilling] = useState<'annual' | 'monthly'>('annual')
 
-  function adjustQty(id: string, delta: number) {
+  const adjustQty = (id: string, delta: number) =>
     setLines((prev) =>
-      prev.map((line) => (line.id === id ? { ...line, qty: Math.max(1, line.qty + delta) } : line)),
+      prev.map((l) => (l.id === id ? { ...l, qty: Math.max(1, l.qty + delta) } : l)),
     )
-  }
 
-  // Exact integer-cent tax calculation matching backend TaxCalculationService
   let subtotalCents = 0
   let taxCents = 0
   let totalCents = 0
@@ -145,62 +138,63 @@ export function HomePage() {
   }
 
   return (
-    <div className="min-h-screen bg-[var(--color-paper)] text-[var(--color-ink)]">
-      {/* Press metadata strip */}
-      <div className="border-b border-[var(--color-hairline)] bg-[var(--color-paper-subtle)]">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-6 py-2 font-numeric text-[10px] uppercase tracking-[0.18em] text-[var(--color-ink-secondary)]">
-          <span>VOL. I · EDITION 09 · BIZFLOW LEDGER</span>
-          <span className="hidden sm:inline">
-            CRM · QUOTATIONS · INVOICING · INTEGER MINOR UNITS · POSTGRESQL RLS
-          </span>
-        </div>
-      </div>
-
-      {/* Masthead navigation */}
-      <header className="sticky top-0 z-30 border-b border-[var(--color-ink)] bg-[var(--color-paper)]/95 backdrop-blur-xs">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-6">
-          <Link to="/" className="flex items-center gap-3 text-[var(--color-ink)] no-underline">
+    <div className="min-h-screen bg-[var(--bf-bg)] text-[var(--bf-text)]">
+      {/* Top Navigation */}
+      <header className="sticky top-0 z-30 border-b border-[var(--bf-border)] bg-[var(--bf-surface)]/90 backdrop-blur-md">
+        <div className="mx-auto flex h-15 max-w-6xl items-center justify-between px-6">
+          <Link to="/" className="flex items-center gap-2.5 text-[var(--bf-text)] no-underline">
             <BrandMark className="h-7 w-7" />
-            <span className="text-base font-bold tracking-tight">BizFlow</span>
+            <span className="text-[15px] font-bold tracking-tight">BizFlow</span>
           </Link>
 
-          <nav className="hidden items-center gap-8 font-numeric text-xs uppercase tracking-[0.14em] text-[var(--color-ink-secondary)] md:flex">
-            <a href="#ledger" className="transition-colors hover:text-[var(--color-ink)]">
-              01 Ledger
+          <nav className="hidden items-center gap-7 text-sm font-medium text-[var(--bf-text-secondary)] md:flex">
+            <a href="#platform" className="transition-colors hover:text-[var(--bf-text)]">
+              Platform
             </a>
-            <a href="#principles" className="transition-colors hover:text-[var(--color-ink)]">
-              02 Principles
+            <a href="#workflow" className="transition-colors hover:text-[var(--bf-text)]">
+              Workflow
             </a>
-            <a href="#lifecycle" className="transition-colors hover:text-[var(--color-ink)]">
-              03 Lifecycle
+            <a href="#pricing" className="transition-colors hover:text-[var(--bf-text)]">
+              Pricing
             </a>
-            <a href="#pricing" className="transition-colors hover:text-[var(--color-ink)]">
-              04 Rate Card
-            </a>
+            <Link
+              to="/design-guidelines"
+              className="transition-colors hover:text-[var(--bf-brand)]"
+            >
+              Design System
+            </Link>
           </nav>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={toggleMode}
+              aria-label="Toggle theme"
+              className="rounded-md border border-[var(--bf-border)] bg-[var(--bf-bg)] p-2 text-[var(--bf-text-secondary)] transition-colors hover:text-[var(--bf-text)]"
+            >
+              {mode === 'light' ? <IconMoon className="h-4 w-4" /> : <IconSun className="h-4 w-4" />}
+            </button>
             {isAuthenticated ? (
               <Link
                 to="/overview"
-                className="inline-flex items-center gap-2 bg-[var(--color-ink)] px-4 py-2 text-xs font-medium uppercase tracking-[0.12em] text-[var(--color-paper)] transition-colors hover:bg-[var(--color-vermilion)]"
+                className="inline-flex items-center gap-1.5 rounded-md bg-[var(--bf-brand)] px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--bf-brand-hover)]"
               >
                 Open workspace
-                <IconArrowRight className="h-3.5 w-3.5" />
+                <IconArrowRight className="h-4 w-4" />
               </Link>
             ) : (
               <>
                 <Link
                   to="/login"
-                  className="px-3 py-2 font-numeric text-xs uppercase tracking-[0.12em] text-[var(--color-ink)] transition-colors hover:text-[var(--color-vermilion)]"
+                  className="rounded-md px-3 py-2 text-sm font-medium text-[var(--bf-text-secondary)] hover:text-[var(--bf-text)]"
                 >
                   Log in
                 </Link>
                 <Link
                   to="/register"
-                  className="inline-flex items-center gap-2 bg-[var(--color-ink)] px-4 py-2 font-numeric text-xs uppercase tracking-[0.12em] text-[var(--color-paper)] transition-colors hover:bg-[var(--color-vermilion)]"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[var(--bf-brand)] px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--bf-brand-hover)]"
                 >
-                  Start ledger
+                  Start free
                   <IconArrowRight className="h-3.5 w-3.5" />
                 </Link>
               </>
@@ -209,351 +203,221 @@ export function HomePage() {
         </div>
       </header>
 
-      {/* Broadsheet Hero */}
-      <section className="swiss-hairline-grid border-b-2 border-[var(--color-ink)]">
-        <div className="mx-auto max-w-7xl px-6 pt-12 pb-16 lg:pt-16 lg:pb-20">
-          {/* Full-width oversized editorial headline */}
-          <div className="grid grid-cols-1 items-end gap-6 pb-8 lg:grid-cols-12">
-            <div className="lg:col-span-9">
-              <p className="font-numeric text-[11px] uppercase tracking-[0.2em] text-[var(--color-vermilion)]">
-                Business Management for Service Studios & Consultancies
-              </p>
-              <h1 className="font-editorial mt-4 text-6xl leading-[0.94] text-[var(--color-ink)] sm:text-7xl lg:text-[86px]">
-                The ledger for studios that{' '}
-                <em className="italic text-[var(--color-vermilion)]">bill</em> with discipline.
-              </h1>
+      {/* Hero */}
+      <section className="border-b border-[var(--bf-border)] bg-[var(--bf-surface)]">
+        <div className="mx-auto max-w-6xl px-6 py-16 lg:py-22">
+          <div className="max-w-3xl">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[var(--bf-brand-border)] bg-[var(--bf-brand-soft)] px-3 py-1 text-xs font-medium text-[var(--bf-brand)]">
+              Business Operating Platform · CRM, Quotations & Invoicing
             </div>
-            <div className="lg:col-span-3 lg:text-right">
-              <p className="font-numeric text-[11px] uppercase leading-relaxed tracking-[0.14em] text-[var(--color-ink-muted)]">
-                One workspace for
-                <br />
-                Leads · Customers · Tax
-                <br />
-                Quotations · Invoices
-              </p>
-            </div>
-          </div>
-
-          <div className="press-double-rule" />
-
-          {/* Asymmetric 12-column broadsheet body */}
-          <div id="ledger" className="grid grid-cols-1 lg:grid-cols-12">
-            {/* Left standfirst column */}
-            <div className="flex flex-col justify-between border-b border-[var(--color-ink)] py-8 lg:col-span-4 lg:border-r lg:border-b-0 lg:pr-8">
-              <div>
-                <p className="text-base leading-relaxed text-[var(--color-ink)]">
-                  Replace fragile spreadsheets and disconnected proposal tools with a single
-                  multi-tenant platform engineered like an accounting system.
-                </p>
-                <p className="mt-4 text-sm leading-relaxed text-[var(--color-ink-secondary)]">
-                  Adjust quantities or toggle inclusive vs. exclusive tax in the live specimen on
-                  the right—every figure is computed in integer cents, the exact way BizFlow stores
-                  your books.
-                </p>
-
-                <div className="mt-7 flex flex-col gap-2.5 sm:flex-row lg:flex-col">
-                  <Link
-                    to={isAuthenticated ? '/overview' : '/register'}
-                    className="inline-flex items-center justify-between bg-[var(--color-vermilion)] px-5 py-3.5 text-sm font-medium text-white transition-colors hover:bg-[var(--color-vermilion-hover)]"
-                  >
-                    <span>{isAuthenticated ? 'Open your workspace' : 'Create your workspace'}</span>
-                    <IconArrowRight className="h-4 w-4" />
-                  </Link>
-                  <a
-                    href="#principles"
-                    className="inline-flex items-center justify-between border border-[var(--color-ink)] bg-[var(--color-surface)] px-5 py-3 text-sm font-medium text-[var(--color-ink)] transition-colors hover:bg-[var(--color-paper-subtle)]"
-                  >
-                    <span>Read the architecture</span>
-                    <span className="font-numeric text-xs">↓</span>
-                  </a>
-                </div>
-              </div>
-
-              <dl className="mt-10 grid grid-cols-2 gap-x-4 gap-y-4 border-t border-[var(--color-hairline)] pt-6">
-                <div>
-                  <dt className="font-numeric text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink-muted)]">
-                    Money math
-                  </dt>
-                  <dd className="font-numeric mt-0.5 text-sm font-medium">Integer cents</dd>
-                </div>
-                <div>
-                  <dt className="font-numeric text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink-muted)]">
-                    Tenant wall
-                  </dt>
-                  <dd className="font-numeric mt-0.5 text-sm font-medium">PostgreSQL RLS</dd>
-                </div>
-                <div>
-                  <dt className="font-numeric text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink-muted)]">
-                    History
-                  </dt>
-                  <dd className="font-numeric mt-0.5 text-sm font-medium">Append-only log</dd>
-                </div>
-                <div>
-                  <dt className="font-numeric text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink-muted)]">
-                    Documents
-                  </dt>
-                  <dd className="font-numeric mt-0.5 text-sm font-medium">Signed PDFs</dd>
-                </div>
-              </dl>
-            </div>
-
-            {/* Right interactive Financial Press Specimen */}
-            <div className="py-8 lg:col-span-8 lg:pl-8">
-              <div className="border border-[var(--color-ink)] bg-[var(--color-surface)]">
-                {/* Specimen toolbar */}
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-ink)] bg-[var(--color-paper-subtle)] px-5 py-3">
-                  <div className="flex items-center gap-3">
-                    <span className="inline-block h-2 w-2 bg-[var(--color-vermilion)]" />
-                    <span className="font-numeric text-[11px] font-medium uppercase tracking-[0.16em]">
-                      LIVE SPECIMEN · {converted ? 'INVOICE INV-0042' : 'QUOTATION Q-0018'}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2 font-numeric text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => setTaxInclusive((v) => !v)}
-                      className="border border-[var(--color-ink)] bg-[var(--color-surface)] px-2.5 py-1 uppercase tracking-wider transition-colors hover:bg-[var(--color-ink)] hover:text-[var(--color-paper)]"
-                    >
-                      Tax: {taxInclusive ? 'Inclusive' : 'Exclusive'} (8.25%)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConverted((v) => !v)}
-                      className={`border px-2.5 py-1 uppercase tracking-wider transition-colors ${
-                        converted
-                          ? 'border-[var(--color-ink)] bg-[var(--color-ink)] text-[var(--color-paper)]'
-                          : 'border-[var(--color-vermilion)] bg-[var(--color-vermilion)] text-white hover:bg-[var(--color-vermilion-hover)]'
-                      }`}
-                    >
-                      {converted ? '← Back to quote' : 'Issue as INV-0042 →'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Document meta header */}
-                <div className="grid grid-cols-1 gap-4 border-b border-[var(--color-hairline)] px-5 py-4 sm:grid-cols-3">
-                  <div>
-                    <p className="font-numeric text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink-muted)]">
-                      Client
-                    </p>
-                    <p className="mt-0.5 text-sm font-semibold">Northwind Architecture Studio</p>
-                  </div>
-                  <div>
-                    <p className="font-numeric text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink-muted)]">
-                      Status
-                    </p>
-                    <p className="font-numeric mt-0.5 text-xs font-medium uppercase tracking-wider text-[var(--color-pine)]">
-                      {converted ? 'SENT · DUE IN 14 DAYS' : 'ACCEPTED · READY TO BILL'}
-                    </p>
-                  </div>
-                  <div className="sm:text-right">
-                    <p className="font-numeric text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink-muted)]">
-                      Document No.
-                    </p>
-                    <p className="font-numeric mt-0.5 text-sm font-semibold">
-                      {converted ? 'INV-0042' : 'Q-0018'}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Interactive line items */}
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-[var(--color-ink)] bg-[var(--color-paper)] font-numeric text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink-muted)]">
-                        <th className="px-5 py-2.5 font-medium">Description</th>
-                        <th className="px-3 py-2.5 text-right font-medium">Unit</th>
-                        <th className="px-3 py-2.5 text-center font-medium">Qty</th>
-                        <th className="px-3 py-2.5 text-right font-medium">Tax Rule</th>
-                        <th className="px-5 py-2.5 text-right font-medium">Line Total</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[var(--color-hairline)]">
-                      {lines.map((line) => (
-                        <tr key={line.id}>
-                          <td className="px-5 py-3 font-medium text-[var(--color-ink)]">
-                            {line.name}
-                          </td>
-                          <td className="font-numeric px-3 py-3 text-right text-[var(--color-ink-secondary)]">
-                            {formatMoney(line.unitCents)}
-                          </td>
-                          <td className="px-3 py-3">
-                            <div className="mx-auto flex w-fit items-center border border-[var(--color-hairline-strong)]">
-                              <button
-                                type="button"
-                                aria-label={`Decrease quantity for ${line.name}`}
-                                onClick={() => adjustQty(line.id, -1)}
-                                className="px-2 py-0.5 font-numeric hover:bg-[var(--color-paper-subtle)]"
-                              >
-                                −
-                              </button>
-                              <span className="font-numeric min-w-7 px-2 text-center">
-                                {line.qty}
-                              </span>
-                              <button
-                                type="button"
-                                aria-label={`Increase quantity for ${line.name}`}
-                                onClick={() => adjustQty(line.id, 1)}
-                                className="px-2 py-0.5 font-numeric hover:bg-[var(--color-paper-subtle)]"
-                              >
-                                +
-                              </button>
-                            </div>
-                          </td>
-                          <td className="font-numeric px-3 py-3 text-right text-[var(--color-ink-muted)]">
-                            {line.taxable
-                              ? `8.25% ${taxInclusive ? 'incl.' : 'excl.'}`
-                              : 'Exempt'}
-                          </td>
-                          <td className="font-numeric px-5 py-3 text-right font-medium">
-                            {formatMoney(line.unitCents * line.qty)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* Ledger totals & audit footer */}
-                <div className="grid grid-cols-1 border-t border-[var(--color-ink)] bg-[var(--color-paper)] sm:grid-cols-12">
-                  <div className="border-b border-[var(--color-hairline)] px-5 py-4 sm:col-span-6 sm:border-r sm:border-b-0">
-                    <p className="font-numeric text-[10px] uppercase tracking-[0.16em] text-[var(--color-ink-muted)]">
-                      Audit Trail Entry
-                    </p>
-                    <p className="font-numeric mt-1.5 text-[11px] leading-relaxed text-[var(--color-ink-secondary)]">
-                      {converted
-                        ? 'event=invoice.created_from_quotation · ref=Q-0018 → INV-0042 · snapshot=locked'
-                        : 'event=quotation.accepted · ref=Q-0018 · pdf=signed_url_ready'}
-                    </p>
-                  </div>
-                  <div className="px-5 py-4 sm:col-span-6">
-                    <div className="flex justify-between text-xs text-[var(--color-ink-secondary)]">
-                      <span>Taxable subtotal</span>
-                      <span className="font-numeric">{formatMoney(subtotalCents)}</span>
-                    </div>
-                    <div className="mt-1 flex justify-between text-xs text-[var(--color-ink-secondary)]">
-                      <span>Tax ({taxInclusive ? 'backed out' : 'added'} · 825 bps)</span>
-                      <span className="font-numeric">{formatMoney(taxCents)}</span>
-                    </div>
-                    <div className="mt-2.5 flex justify-between border-t border-[var(--color-ink)] pt-2 text-sm font-semibold">
-                      <span>Grand Total</span>
-                      <span className="font-numeric text-[var(--color-vermilion)]">
-                        {formatMoney(totalCents)} USD
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Ruled Editorial Manifesto (Not a 2x2 card grid) */}
-      <section id="principles" className="mx-auto max-w-7xl px-6 py-20 lg:py-24">
-        <div className="grid grid-cols-1 gap-12 lg:grid-cols-12">
-          <div className="lg:col-span-4">
-            <div className="lg:sticky lg:top-24">
-              <p className="font-numeric text-[11px] uppercase tracking-[0.2em] text-[var(--color-vermilion)]">
-                02 · Principles
-              </p>
-              <h2 className="font-editorial mt-3 text-4xl leading-[1.02] text-[var(--color-ink)] sm:text-5xl">
-                Four disciplines, zero enterprise bloat.
-              </h2>
-              <p className="mt-4 text-sm leading-relaxed text-[var(--color-ink-secondary)]">
-                Every table, calculation, and permission boundary is built for small service
-                businesses that want software as dependable as their own craft.
-              </p>
-            </div>
-          </div>
-
-          <div className="border-t-2 border-[var(--color-ink)] lg:col-span-8">
-            {PRINCIPLES.map((item) => (
-              <article
-                key={item.numeral}
-                className="grid grid-cols-1 gap-4 border-b border-[var(--color-ink)] py-8 sm:grid-cols-12"
+            <h1 className="mt-5 text-4xl font-bold tracking-tight text-[var(--bf-text)] sm:text-5xl lg:text-[56px] lg:leading-[1.06]">
+              Financial precision for every client engagement.
+            </h1>
+            <p className="mt-5 max-w-2xl text-base leading-relaxed text-[var(--bf-text-secondary)] sm:text-lg">
+              Manage leads, standardize service catalogs, calculate exact inclusive or exclusive
+              taxes, and convert accepted quotations into auditable invoices—all in one unified
+              workspace.
+            </p>
+            <div className="mt-8 flex flex-wrap items-center gap-3">
+              <Link
+                to={isAuthenticated ? '/overview' : '/register'}
+                className="inline-flex items-center gap-2 rounded-md bg-[var(--bf-brand)] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[var(--bf-brand-hover)]"
               >
-                <div className="sm:col-span-2">
-                  <span className="font-editorial text-4xl leading-none text-[var(--color-vermilion)]">
-                    {item.numeral}
+                {isAuthenticated ? 'Go to dashboard' : 'Create your workspace'}
+                <IconArrowRight className="h-4 w-4" />
+              </Link>
+              <Link
+                to="/design-guidelines"
+                className="inline-flex items-center gap-2 rounded-md border border-[var(--bf-border-strong)] bg-[var(--bf-surface)] px-5 py-2.5 text-sm font-medium text-[var(--bf-text)] transition-colors hover:bg-[var(--bf-bg-subtle)]"
+              >
+                Inspect design system
+              </Link>
+            </div>
+          </div>
+
+          {/* Interactive Product Specimen */}
+          <div className="mt-12 overflow-hidden rounded-xl border border-[var(--bf-border)] bg-[var(--bf-surface)] shadow-[var(--bf-shadow-md)]">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--bf-border)] bg-[var(--bf-bg)] px-5 py-3">
+              <div className="flex items-center gap-3">
+                <span className="font-numeric text-xs font-semibold text-[var(--bf-text)]">
+                  {issued ? 'INV-0042' : 'Q-0018'}
+                </span>
+                <StatusBadge tone={issued ? 'brand' : 'success'}>
+                  {issued ? 'Sent · Due in 14d' : 'Accepted'}
+                </StatusBadge>
+                <span className="hidden text-xs text-[var(--bf-text-muted)] sm:inline">
+                  Northwind Architecture Studio
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTaxInclusive((v) => !v)}
+                  className="font-numeric rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-2.5 py-1 text-xs font-medium text-[var(--bf-text-secondary)] hover:text-[var(--bf-text)]"
+                >
+                  Tax: {taxInclusive ? 'Inclusive' : 'Exclusive'} (8.25%)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIssued((v) => !v)}
+                  className="rounded-md bg-[var(--bf-brand)] px-3 py-1 text-xs font-medium text-white hover:bg-[var(--bf-brand-hover)]"
+                >
+                  {issued ? '← View Quotation' : 'Convert to Invoice →'}
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-[var(--bf-border)] bg-[var(--bf-bg)]/50 text-[11px] font-semibold uppercase tracking-wider text-[var(--bf-text-muted)]">
+                    <th className="px-5 py-2.5">Line Item</th>
+                    <th className="px-4 py-2.5 text-right">Unit Price</th>
+                    <th className="px-4 py-2.5 text-center">Qty</th>
+                    <th className="px-4 py-2.5 text-right">Tax</th>
+                    <th className="px-5 py-2.5 text-right">Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--bf-border)]">
+                  {lines.map((line) => (
+                    <tr key={line.id}>
+                      <td className="px-5 py-3 font-medium">{line.name}</td>
+                      <td className="font-numeric px-4 py-3 text-right text-[var(--bf-text-secondary)]">
+                        {formatMoney(line.unitCents)}
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="mx-auto flex w-fit items-center rounded-md border border-[var(--bf-border)]">
+                          <button
+                            type="button"
+                            aria-label={`Decrease quantity for ${line.name}`}
+                            onClick={() => adjustQty(line.id, -1)}
+                            className="px-2 py-0.5 text-xs hover:bg-[var(--bf-bg-subtle)]"
+                          >
+                            −
+                          </button>
+                          <span className="font-numeric min-w-7 px-2 text-center text-xs">
+                            {line.qty}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Increase quantity for ${line.name}`}
+                            onClick={() => adjustQty(line.id, 1)}
+                            className="px-2 py-0.5 text-xs hover:bg-[var(--bf-bg-subtle)]"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </td>
+                      <td className="font-numeric px-4 py-3 text-right text-xs text-[var(--bf-text-muted)]">
+                        {line.taxable ? `8.25% ${taxInclusive ? 'incl.' : 'excl.'}` : 'Exempt'}
+                      </td>
+                      <td className="font-numeric px-5 py-3 text-right font-medium">
+                        {formatMoney(line.unitCents * line.qty)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="flex flex-col justify-between gap-4 border-t border-[var(--bf-border)] bg-[var(--bf-bg)]/60 px-5 py-4 sm:flex-row sm:items-end">
+              <p className="font-numeric text-xs text-[var(--bf-text-muted)]">
+                {issued
+                  ? 'audit_log: invoice.created_from_quotation (Q-0018 → INV-0042)'
+                  : 'snapshot: prices & tax rules locked at creation · integer minor units'}
+              </p>
+              <div className="w-full space-y-1 text-xs sm:w-64">
+                <div className="flex justify-between text-[var(--bf-text-secondary)]">
+                  <span>Subtotal</span>
+                  <span className="font-numeric">{formatMoney(subtotalCents)}</span>
+                </div>
+                <div className="flex justify-between text-[var(--bf-text-secondary)]">
+                  <span>Tax (825 bps)</span>
+                  <span className="font-numeric">{formatMoney(taxCents)}</span>
+                </div>
+                <div className="flex justify-between border-t border-[var(--bf-border)] pt-1.5 text-sm font-semibold">
+                  <span>Total</span>
+                  <span className="font-numeric text-[var(--bf-brand)]">
+                    {formatMoney(totalCents)} USD
                   </span>
                 </div>
-                <div className="sm:col-span-10">
-                  <p className="font-numeric text-[10px] uppercase tracking-[0.18em] text-[var(--color-ink-muted)]">
-                    {item.label}
-                  </p>
-                  <h3 className="mt-1.5 text-xl font-semibold tracking-tight text-[var(--color-ink)]">
-                    {item.title}
-                  </h3>
-                  <p className="mt-2.5 text-sm leading-relaxed text-[var(--color-ink-secondary)]">
-                    {item.body}
-                  </p>
-                  <p className="font-numeric mt-4 inline-block border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] px-2.5 py-1 text-[11px] text-[var(--color-ink-secondary)]">
-                    {item.spec}
-                  </p>
-                </div>
-              </article>
-            ))}
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Press-Ink Architectural Lifecycle Spread */}
-      <section
-        id="lifecycle"
-        className="border-y-2 border-[var(--color-ink)] bg-[var(--color-ink)] py-20 text-[var(--color-paper)]"
-      >
-        <div className="mx-auto max-w-7xl px-6">
-          <div className="flex flex-col justify-between gap-4 border-b border-white/15 pb-8 md:flex-row md:items-end">
-            <div>
-              <p className="font-numeric text-[11px] uppercase tracking-[0.2em] text-[#e87c67]">
-                03 · Document Lifecycle
-              </p>
-              <h2 className="font-editorial mt-2 text-4xl leading-none text-white sm:text-5xl">
-                One unbroken chain of custody.
-              </h2>
-            </div>
-            <p className="max-w-sm text-xs leading-relaxed text-[#b9b4aa]">
-              State machines are enforced in the service layer—not just hidden behind disabled
-              buttons—so financial documents never enter impossible states.
-            </p>
-          </div>
+      {/* Capabilities */}
+      <section id="platform" className="mx-auto max-w-6xl px-6 py-20">
+        <div className="max-w-2xl">
+          <p className="text-xs font-semibold uppercase tracking-wider text-[var(--bf-brand)]">
+            Unified Platform
+          </p>
+          <h2 className="mt-2 text-3xl font-bold tracking-tight text-[var(--bf-text)]">
+            Built as one operating system, not stitched-together CRUD screens.
+          </h2>
+        </div>
 
-          <div className="grid grid-cols-1 divide-y divide-white/15 border-b border-white/15 md:grid-cols-5 md:divide-x md:divide-y-0">
-            {LIFECYCLE_STAGES.map((stage) => (
-              <div key={stage.code} className="py-6 md:px-5 md:first:pl-0 md:last:pr-0">
-                <span className="font-numeric text-xs text-[#e87c67]">{stage.code}</span>
-                <h3 className="font-editorial mt-2 text-3xl text-white">{stage.name}</h3>
-                <p className="font-numeric mt-3 text-[11px] leading-relaxed text-[#b9b4aa]">
-                  {stage.states}
+        <div className="mt-10 grid grid-cols-1 gap-5 md:grid-cols-2">
+          {CAPABILITIES.map((cap) => (
+            <article key={cap.title} className="bf-card flex flex-col justify-between p-6">
+              <div>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-[var(--bf-text-muted)]">
+                    {cap.tag}
+                  </span>
+                  <StatusBadge tone="success">{cap.status}</StatusBadge>
+                </div>
+                <h3 className="mt-3 text-lg font-semibold text-[var(--bf-text)]">{cap.title}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-[var(--bf-text-secondary)]">
+                  {cap.description}
                 </p>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      {/* Workflow + Integrity Band */}
+      <section id="workflow" className="border-y border-[var(--bf-border)] bg-[var(--bf-surface)] py-16">
+        <div className="mx-auto max-w-6xl px-6">
+          <div className="grid grid-cols-2 gap-6 sm:grid-cols-4">
+            {[
+              { k: '0 floats', v: 'Integer minor-unit accounting' },
+              { k: '2 layers', v: 'App scoping + PostgreSQL RLS' },
+              { k: 'Append-only', v: 'Trigger-protected audit logs' },
+              { k: 'Signed URLs', v: 'Private PDF document storage' },
+            ].map((item) => (
+              <div key={item.k}>
+                <p className="font-numeric text-2xl font-bold text-[var(--bf-text)]">{item.k}</p>
+                <p className="mt-1 text-xs text-[var(--bf-text-secondary)]">{item.v}</p>
               </div>
             ))}
           </div>
         </div>
       </section>
 
-      {/* Ruled Financial Rate Card (Pricing) */}
-      <section id="pricing" className="mx-auto max-w-7xl px-6 py-20 lg:py-24">
-        <div className="flex flex-col justify-between gap-6 pb-8 md:flex-row md:items-end">
+      {/* Pricing */}
+      <section id="pricing" className="mx-auto max-w-6xl px-6 py-20">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
-            <p className="font-numeric text-[11px] uppercase tracking-[0.2em] text-[var(--color-vermilion)]">
-              04 · Rate Card
+            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--bf-brand)]">
+              Pricing
             </p>
-            <h2 className="font-editorial mt-2 text-4xl leading-none text-[var(--color-ink)] sm:text-5xl">
-              Clear pricing, printed in black and white.
+            <h2 className="mt-2 text-3xl font-bold tracking-tight text-[var(--bf-text)]">
+              Transparent plans for service businesses.
             </h2>
           </div>
 
-          <div className="inline-flex w-fit border border-[var(--color-ink)] bg-[var(--color-surface)] font-numeric text-xs uppercase tracking-wider">
+          <div className="inline-flex w-fit rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] p-0.5 text-xs font-medium">
             <button
               type="button"
               onClick={() => setBilling('monthly')}
-              className={`px-4 py-2 transition-colors ${
+              className={`rounded px-3 py-1.5 ${
                 billing === 'monthly'
-                  ? 'bg-[var(--color-ink)] text-[var(--color-paper)]'
-                  : 'text-[var(--color-ink-secondary)] hover:text-[var(--color-ink)]'
+                  ? 'bg-[var(--bf-brand)] text-white'
+                  : 'text-[var(--bf-text-secondary)]'
               }`}
             >
               Monthly
@@ -561,10 +425,10 @@ export function HomePage() {
             <button
               type="button"
               onClick={() => setBilling('annual')}
-              className={`border-l border-[var(--color-ink)] px-4 py-2 transition-colors ${
+              className={`rounded px-3 py-1.5 ${
                 billing === 'annual'
-                  ? 'bg-[var(--color-ink)] text-[var(--color-paper)]'
-                  : 'text-[var(--color-ink-secondary)] hover:text-[var(--color-ink)]'
+                  ? 'bg-[var(--bf-brand)] text-white'
+                  : 'text-[var(--bf-text-secondary)]'
               }`}
             >
               Annual (−20%)
@@ -572,59 +436,44 @@ export function HomePage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 divide-y divide-[var(--color-ink)] border-2 border-[var(--color-ink)] bg-[var(--color-surface)] lg:grid-cols-3 lg:divide-x lg:divide-y-0">
+        <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-3">
           {PLANS.map((plan) => {
             const price = billing === 'annual' ? plan.annual : plan.monthly
             return (
               <div
                 key={plan.name}
-                className={`flex flex-col justify-between p-7 ${
-                  plan.featured ? 'bg-[var(--color-paper)]' : ''
+                className={`bf-card flex flex-col justify-between p-6 ${
+                  plan.highlighted ? 'border-[var(--bf-brand)] ring-1 ring-[var(--bf-brand)]/20' : ''
                 }`}
               >
                 <div>
-                  <div className="flex items-baseline justify-between border-b border-[var(--color-hairline)] pb-4">
-                    <h3 className="font-editorial text-3xl text-[var(--color-ink)]">{plan.name}</h3>
-                    {plan.featured && (
-                      <span className="font-numeric text-[10px] font-medium uppercase tracking-[0.18em] text-[var(--color-vermilion)]">
-                        Standard Choice
-                      </span>
-                    )}
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-base font-semibold">{plan.name}</h3>
+                    {plan.highlighted && <StatusBadge tone="brand">Recommended</StatusBadge>}
                   </div>
-                  <p className="mt-3 text-sm text-[var(--color-ink-secondary)]">{plan.audience}</p>
-
-                  <div className="mt-6 flex items-baseline gap-1.5">
-                    <span className="font-numeric text-4xl font-semibold tracking-tight">
-                      ${price}
-                    </span>
-                    <span className="font-numeric text-xs uppercase tracking-wider text-[var(--color-ink-muted)]">
-                      / mo
-                    </span>
+                  <p className="mt-1 text-xs text-[var(--bf-text-secondary)]">{plan.description}</p>
+                  <div className="mt-5 flex items-baseline gap-1">
+                    <span className="font-numeric text-3xl font-bold">${price}</span>
+                    <span className="text-xs text-[var(--bf-text-muted)]">/ month</span>
                   </div>
-                  <p className="font-numeric mt-1 text-[11px] text-[var(--color-ink-muted)]">
-                    {plan.seats}
-                  </p>
-
-                  <ul className="mt-6 space-y-2.5 border-t border-[var(--color-hairline)] pt-5 text-sm text-[var(--color-ink-secondary)]">
-                    {plan.items.map((item) => (
-                      <li key={item} className="flex items-start gap-2.5">
-                        <IconCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-vermilion)]" />
-                        <span>{item}</span>
+                  <ul className="mt-6 space-y-2.5 border-t border-[var(--bf-border)] pt-5 text-sm text-[var(--bf-text-secondary)]">
+                    {plan.features.map((f) => (
+                      <li key={f} className="flex items-start gap-2">
+                        <IconCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--bf-brand)]" />
+                        <span>{f}</span>
                       </li>
                     ))}
                   </ul>
                 </div>
-
                 <Link
                   to={isAuthenticated ? '/overview' : '/register'}
-                  className={`mt-8 inline-flex w-full items-center justify-between px-4 py-3 font-numeric text-xs uppercase tracking-[0.14em] transition-colors ${
-                    plan.featured
-                      ? 'bg-[var(--color-vermilion)] text-white hover:bg-[var(--color-vermilion-hover)]'
-                      : 'border border-[var(--color-ink)] bg-[var(--color-surface)] text-[var(--color-ink)] hover:bg-[var(--color-ink)] hover:text-[var(--color-paper)]'
+                  className={`mt-7 inline-flex w-full items-center justify-center rounded-md px-4 py-2 text-sm font-medium transition-colors ${
+                    plan.highlighted
+                      ? 'bg-[var(--bf-brand)] text-white hover:bg-[var(--bf-brand-hover)]'
+                      : 'border border-[var(--bf-border-strong)] bg-[var(--bf-bg)] text-[var(--bf-text)] hover:bg-[var(--bf-bg-subtle)]'
                   }`}
                 >
-                  <span>Start {plan.name}</span>
-                  <IconArrowRight className="h-3.5 w-3.5" />
+                  Start {plan.name}
                 </Link>
               </div>
             )
@@ -632,28 +481,24 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* Broadsheet Footer */}
-      <footer className="mx-auto max-w-7xl px-6 pb-12">
-        <div className="press-double-rule" />
-        <div className="flex flex-col items-start justify-between gap-4 pt-6 sm:flex-row sm:items-center">
-          <div className="flex items-center gap-3">
+      {/* Footer */}
+      <footer className="border-t border-[var(--bf-border)] bg-[var(--bf-surface)] py-10">
+        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-4 px-6 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-2.5">
             <BrandMark className="h-6 w-6" />
             <span className="text-sm font-bold">BizFlow</span>
-            <span className="font-numeric text-[11px] uppercase tracking-wider text-[var(--color-ink-muted)]">
-              · Calm Financial Operations
+            <span className="text-xs text-[var(--bf-text-muted)]">
+              · Business Operating Platform
             </span>
           </div>
-          <div className="flex items-center gap-6 font-numeric text-[11px] uppercase tracking-wider text-[var(--color-ink-secondary)]">
-            <a href="#ledger" className="hover:text-[var(--color-ink)]">
-              Ledger
+          <div className="flex items-center gap-5 text-xs text-[var(--bf-text-secondary)]">
+            <Link to="/design-guidelines" className="hover:text-[var(--bf-text)]">
+              Design Guidelines
+            </Link>
+            <a href="#pricing" className="hover:text-[var(--bf-text)]">
+              Pricing
             </a>
-            <a href="#principles" className="hover:text-[var(--color-ink)]">
-              Principles
-            </a>
-            <a href="#pricing" className="hover:text-[var(--color-ink)]">
-              Rate Card
-            </a>
-            <Link to="/login" className="hover:text-[var(--color-ink)]">
+            <Link to="/login" className="hover:text-[var(--bf-text)]">
               Sign in
             </Link>
           </div>

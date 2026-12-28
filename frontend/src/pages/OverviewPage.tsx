@@ -1,8 +1,9 @@
-import { Badge, Button } from '@radix-ui/themes'
+import { Button } from '@radix-ui/themes'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { MetricStrip } from '../components/MetricStrip.tsx'
 import { PageHeader } from '../components/PageHeader.tsx'
+import { StatusBadge, type StatusTone } from '../components/StatusBadge.tsx'
 import { fromPriceAmount } from '../features/catalog/schemas.ts'
 import { listCustomers, listLeads } from '../features/crm/api.ts'
 import { listInvoices, type InvoiceStatus } from '../features/invoicing/api.ts'
@@ -10,21 +11,21 @@ import { getCurrentOrganization } from '../features/organizations/api.ts'
 import { listQuotations, type QuotationStatus } from '../features/quotations/api.ts'
 import { useOrganizationStore } from '../stores/organization-store.ts'
 
-const INVOICE_COLOR: Record<InvoiceStatus, 'gray' | 'blue' | 'amber' | 'green' | 'red'> = {
-  draft: 'gray',
-  sent: 'blue',
-  partially_paid: 'amber',
-  paid: 'green',
-  overdue: 'red',
-  void: 'gray',
+const INVOICE_TONE: Record<InvoiceStatus, StatusTone> = {
+  draft: 'neutral',
+  sent: 'brand',
+  partially_paid: 'warning',
+  paid: 'success',
+  overdue: 'danger',
+  void: 'neutral',
 }
 
-const QUOTATION_COLOR: Record<QuotationStatus, 'gray' | 'blue' | 'green' | 'red' | 'amber'> = {
-  draft: 'gray',
-  sent: 'blue',
-  accepted: 'green',
-  rejected: 'red',
-  expired: 'amber',
+const QUOTATION_TONE: Record<QuotationStatus, StatusTone> = {
+  draft: 'neutral',
+  sent: 'brand',
+  accepted: 'success',
+  rejected: 'danger',
+  expired: 'warning',
 }
 
 export function OverviewPage() {
@@ -59,38 +60,73 @@ export function OverviewPage() {
 
   if (currentOrganizationId === null) {
     return (
-      <div className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6 text-sm text-[var(--color-ink-secondary)]">
+      <div className="bf-card p-6 text-sm text-[var(--bf-text-secondary)]">
         Create or select an organization first.{' '}
-        <Link to="/organizations/new" className="font-medium text-[var(--color-vermilion)] underline">
+        <Link to="/organizations/new" className="font-medium text-[var(--bf-brand)] hover:underline">
           Create organization
         </Link>
       </div>
     )
   }
 
-  const currency = organization?.baseCurrency ?? invoices?.[0]?.currencyCode ?? 'USD'
-  const customerNameById = new Map((customers ?? []).map((c) => [c.id, c.name]))
+  const allInvoices = invoices ?? []
+  const allQuotations = quotations ?? []
+  const allLeads = leads ?? []
+  const allCustomers = customers ?? []
+  const currency = organization?.baseCurrency ?? allInvoices[0]?.currencyCode ?? 'USD'
+  const customerNameById = new Map(allCustomers.map((c) => [c.id, c.name]))
 
-  const outstandingCents = (invoices ?? [])
+  const totalBilledCents = allInvoices
+    .filter((i) => i.status !== 'void')
+    .reduce((sum, i) => sum + i.totalAmount, 0)
+  const outstandingCents = allInvoices
     .filter((i) => i.status === 'sent' || i.status === 'overdue' || i.status === 'partially_paid')
     .reduce((sum, i) => sum + i.totalAmount, 0)
-  const overdueCount = (invoices ?? []).filter((i) => i.status === 'overdue').length
-  const openQuotesCents = (quotations ?? [])
+  const overdueInvoices = allInvoices.filter((i) => i.status === 'overdue')
+  const openQuotesCents = allQuotations
     .filter((q) => q.status === 'draft' || q.status === 'sent')
     .reduce((sum, q) => sum + q.totalAmount, 0)
-  const activeLeadsCount = (leads ?? []).filter(
-    (l) => l.status !== 'converted' && l.status !== 'lost',
-  ).length
+  const activeLeads = allLeads.filter((l) => l.status !== 'converted' && l.status !== 'lost')
 
-  const recentInvoices = (invoices ?? []).slice(0, 5)
-  const recentQuotations = (quotations ?? []).slice(0, 5)
+  // Real billing status breakdown computed from live invoices
+  const statusBuckets: { label: string; count: number; amount: number; barColor: string }[] = [
+    {
+      label: 'Paid',
+      count: allInvoices.filter((i) => i.status === 'paid').length,
+      amount: allInvoices.filter((i) => i.status === 'paid').reduce((s, i) => s + i.totalAmount, 0),
+      barColor: 'bg-[var(--bf-success)]',
+    },
+    {
+      label: 'Sent / Open',
+      count: allInvoices.filter((i) => i.status === 'sent' || i.status === 'partially_paid').length,
+      amount: allInvoices
+        .filter((i) => i.status === 'sent' || i.status === 'partially_paid')
+        .reduce((s, i) => s + i.totalAmount, 0),
+      barColor: 'bg-[var(--bf-brand)]',
+    },
+    {
+      label: 'Overdue',
+      count: overdueInvoices.length,
+      amount: overdueInvoices.reduce((s, i) => s + i.totalAmount, 0),
+      barColor: 'bg-[var(--bf-danger)]',
+    },
+    {
+      label: 'Draft',
+      count: allInvoices.filter((i) => i.status === 'draft').length,
+      amount: allInvoices.filter((i) => i.status === 'draft').reduce((s, i) => s + i.totalAmount, 0),
+      barColor: 'bg-[var(--bf-border-strong)]',
+    },
+  ]
+
+  const acceptedQuotes = allQuotations.filter((q) => q.status === 'accepted')
+  const draftInvoices = allInvoices.filter((i) => i.status === 'draft')
 
   return (
-    <div className="space-y-7">
+    <div className="space-y-6">
       <PageHeader
-        eyebrow={organization ? `${organization.name} · ${organization.baseCurrency}` : 'Overview'}
-        title="Financial Brief"
-        description="Live ledger summary across your active pipeline, quotations, and issued invoices."
+        eyebrow={organization ? `${organization.name} · ${organization.baseCurrency}` : 'Dashboard'}
+        title="Operational Dashboard"
+        description="Real-time financial position across billing, quotations, and active pipeline."
         actions={
           <>
             <Button variant="outline" color="gray" onClick={() => navigate('/quotations/new')}>
@@ -104,66 +140,165 @@ export function OverviewPage() {
       <MetricStrip
         items={[
           {
-            label: 'Outstanding Invoices',
-            value: fromPriceAmount(outstandingCents),
+            label: 'Total Billed',
+            value: fromPriceAmount(totalBilledCents),
             unit: currency,
-            detail: `${(invoices ?? []).length} total invoices`,
+            detail: `${allInvoices.length} total invoices`,
           },
           {
-            label: 'Overdue',
-            value: String(overdueCount),
-            detail: overdueCount > 0 ? 'Requires follow-up' : 'All accounts current',
-            accent: overdueCount > 0 ? 'vermilion' : 'pine',
+            label: 'Outstanding',
+            value: fromPriceAmount(outstandingCents),
+            unit: currency,
+            detail: `${overdueInvoices.length} overdue`,
+            accent: overdueInvoices.length > 0 ? 'danger' : 'brand',
           },
           {
             label: 'Open Quotations',
             value: fromPriceAmount(openQuotesCents),
             unit: currency,
-            detail: `${(quotations ?? []).length} total quotations`,
+            detail: `${acceptedQuotes.length} accepted & ready to bill`,
           },
           {
             label: 'Active Pipeline',
-            value: `${activeLeadsCount} leads`,
-            detail: `${(customers ?? []).length} active customers`,
+            value: String(activeLeads.length),
+            unit: 'leads',
+            detail: `${allCustomers.length} active customers`,
           },
         ]}
       />
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* Recent Invoices */}
-        <section className="border border-[var(--color-ink)] bg-[var(--color-surface)]">
-          <div className="flex items-center justify-between border-b border-[var(--color-ink)] bg-[var(--color-paper)] px-5 py-3">
-            <h2 className="font-numeric text-[11px] font-medium uppercase tracking-[0.16em] text-[var(--color-ink)]">
-              Recent Invoices
-            </h2>
+      {/* Billing Distribution + Pending Actions */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <section className="bf-card p-5 lg:col-span-7">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--bf-text)]">
+                Invoice Status Distribution
+              </h2>
+              <p className="text-xs text-[var(--bf-text-muted)]">
+                Breakdown by actual invoice totals ({currency})
+              </p>
+            </div>
             <Link
               to="/invoices"
-              className="font-numeric text-[11px] uppercase tracking-wider text-[var(--color-vermilion)] hover:underline"
+              className="text-xs font-medium text-[var(--bf-brand)] hover:underline"
+            >
+              Manage invoices →
+            </Link>
+          </div>
+
+          <div className="mt-5 space-y-3.5">
+            {statusBuckets.map((bucket) => {
+              const pct =
+                totalBilledCents > 0 ? Math.round((bucket.amount / totalBilledCents) * 100) : 0
+              return (
+                <div key={bucket.label} className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-[var(--bf-text)]">
+                      {bucket.label}{' '}
+                      <span className="text-[var(--bf-text-muted)]">({bucket.count})</span>
+                    </span>
+                    <span className="font-numeric text-[var(--bf-text-secondary)]">
+                      {fromPriceAmount(bucket.amount)} {currency} · {pct}%
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bf-bg-subtle)]">
+                    <div
+                      className={`h-full rounded-full transition-all ${bucket.barColor}`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+
+        <section className="bf-card flex flex-col justify-between p-5 lg:col-span-5">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--bf-text)]">Pending Actions</h2>
+            <p className="text-xs text-[var(--bf-text-muted)]">
+              Items needing attention across your workspace
+            </p>
+            <ul className="mt-4 divide-y divide-[var(--bf-border)] text-sm">
+              <li className="flex items-center justify-between py-2.5">
+                <div>
+                  <p className="font-medium">Overdue invoices</p>
+                  <p className="text-xs text-[var(--bf-text-muted)]">Past scheduled due date</p>
+                </div>
+                <Link to="/invoices">
+                  <StatusBadge tone={overdueInvoices.length > 0 ? 'danger' : 'success'}>
+                    {overdueInvoices.length}
+                  </StatusBadge>
+                </Link>
+              </li>
+              <li className="flex items-center justify-between py-2.5">
+                <div>
+                  <p className="font-medium">Accepted quotations</p>
+                  <p className="text-xs text-[var(--bf-text-muted)]">Ready to convert to invoice</p>
+                </div>
+                <Link to="/quotations">
+                  <StatusBadge tone={acceptedQuotes.length > 0 ? 'success' : 'neutral'}>
+                    {acceptedQuotes.length}
+                  </StatusBadge>
+                </Link>
+              </li>
+              <li className="flex items-center justify-between py-2.5">
+                <div>
+                  <p className="font-medium">Draft invoices</p>
+                  <p className="text-xs text-[var(--bf-text-muted)]">Unsent to customers</p>
+                </div>
+                <Link to="/invoices">
+                  <StatusBadge tone="neutral">{draftInvoices.length}</StatusBadge>
+                </Link>
+              </li>
+              <li className="flex items-center justify-between py-2.5">
+                <div>
+                  <p className="font-medium">Open leads</p>
+                  <p className="text-xs text-[var(--bf-text-muted)]">Awaiting qualification</p>
+                </div>
+                <Link to="/crm/leads">
+                  <StatusBadge tone="brand">{activeLeads.length}</StatusBadge>
+                </Link>
+              </li>
+            </ul>
+          </div>
+        </section>
+      </div>
+
+      {/* Recent Invoices & Quotations */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <section className="bf-card overflow-hidden">
+          <div className="flex items-center justify-between border-b border-[var(--bf-border)] px-5 py-3.5">
+            <h2 className="text-sm font-semibold text-[var(--bf-text)]">Recent Invoices</h2>
+            <Link
+              to="/invoices"
+              className="text-xs font-medium text-[var(--bf-brand)] hover:underline"
             >
               View all →
             </Link>
           </div>
-          {recentInvoices.length === 0 ? (
-            <p className="p-6 text-sm text-[var(--color-ink-muted)]">No invoices issued yet.</p>
+          {allInvoices.length === 0 ? (
+            <p className="p-6 text-sm text-[var(--bf-text-muted)]">No invoices issued yet.</p>
           ) : (
-            <ul className="divide-y divide-[var(--color-hairline)]">
-              {recentInvoices.map((inv) => (
+            <ul className="divide-y divide-[var(--bf-border)]">
+              {allInvoices.slice(0, 5).map((inv) => (
                 <li key={inv.id}>
                   <Link
                     to={`/invoices/${inv.id}`}
-                    className="flex items-center justify-between gap-4 px-5 py-3.5 transition-colors hover:bg-[var(--color-paper)]"
+                    className="flex items-center justify-between gap-3 px-5 py-3 transition-colors hover:bg-[var(--bf-surface-hover)]"
                   >
                     <div className="min-w-0">
-                      <p className="font-numeric text-sm font-medium text-[var(--color-ink)]">
+                      <p className="font-numeric text-sm font-medium text-[var(--bf-text)]">
                         {inv.numberPrefix}
                         {String(inv.number).padStart(4, '0')}
                       </p>
-                      <p className="truncate text-xs text-[var(--color-ink-secondary)]">
+                      <p className="truncate text-xs text-[var(--bf-text-muted)]">
                         {customerNameById.get(inv.customerId) ?? 'Customer'} · Due {inv.dueDate}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-3">
-                      <Badge color={INVOICE_COLOR[inv.status]}>{inv.status}</Badge>
+                      <StatusBadge tone={INVOICE_TONE[inv.status]}>{inv.status}</StatusBadge>
                       <span className="font-numeric text-sm font-medium">
                         {fromPriceAmount(inv.totalAmount)} {inv.currencyCode}
                       </span>
@@ -175,39 +310,36 @@ export function OverviewPage() {
           )}
         </section>
 
-        {/* Recent Quotations */}
-        <section className="border border-[var(--color-ink)] bg-[var(--color-surface)]">
-          <div className="flex items-center justify-between border-b border-[var(--color-ink)] bg-[var(--color-paper)] px-5 py-3">
-            <h2 className="font-numeric text-[11px] font-medium uppercase tracking-[0.16em] text-[var(--color-ink)]">
-              Recent Quotations
-            </h2>
+        <section className="bf-card overflow-hidden">
+          <div className="flex items-center justify-between border-b border-[var(--bf-border)] px-5 py-3.5">
+            <h2 className="text-sm font-semibold text-[var(--bf-text)]">Recent Quotations</h2>
             <Link
               to="/quotations"
-              className="font-numeric text-[11px] uppercase tracking-wider text-[var(--color-vermilion)] hover:underline"
+              className="text-xs font-medium text-[var(--bf-brand)] hover:underline"
             >
               View all →
             </Link>
           </div>
-          {recentQuotations.length === 0 ? (
-            <p className="p-6 text-sm text-[var(--color-ink-muted)]">No quotations created yet.</p>
+          {allQuotations.length === 0 ? (
+            <p className="p-6 text-sm text-[var(--bf-text-muted)]">No quotations created yet.</p>
           ) : (
-            <ul className="divide-y divide-[var(--color-hairline)]">
-              {recentQuotations.map((q) => (
+            <ul className="divide-y divide-[var(--bf-border)]">
+              {allQuotations.slice(0, 5).map((q) => (
                 <li key={q.id}>
                   <Link
                     to={`/quotations/${q.id}`}
-                    className="flex items-center justify-between gap-4 px-5 py-3.5 transition-colors hover:bg-[var(--color-paper)]"
+                    className="flex items-center justify-between gap-3 px-5 py-3 transition-colors hover:bg-[var(--bf-surface-hover)]"
                   >
                     <div className="min-w-0">
-                      <p className="font-numeric text-sm font-medium text-[var(--color-ink)]">
+                      <p className="font-numeric text-sm font-medium text-[var(--bf-text)]">
                         Q-{String(q.number).padStart(4, '0')}
                       </p>
-                      <p className="truncate text-xs text-[var(--color-ink-secondary)]">
+                      <p className="truncate text-xs text-[var(--bf-text-muted)]">
                         {customerNameById.get(q.customerId) ?? 'Customer'}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-3">
-                      <Badge color={QUOTATION_COLOR[q.status]}>{q.status}</Badge>
+                      <StatusBadge tone={QUOTATION_TONE[q.status]}>{q.status}</StatusBadge>
                       <span className="font-numeric text-sm font-medium">
                         {fromPriceAmount(q.totalAmount)} {q.currencyCode}
                       </span>

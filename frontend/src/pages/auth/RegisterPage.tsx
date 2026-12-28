@@ -28,13 +28,13 @@ export function RegisterPage() {
 
   return (
     <div>
-      <p className="font-numeric text-[11px] uppercase tracking-[0.14em] text-[var(--color-vermilion)]">
+      <p className="font-numeric text-[11px] uppercase tracking-[0.14em] text-[var(--bf-brand)]">
         Get started
       </p>
-      <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-[var(--color-ink)]">
+      <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-[var(--bf-text)]">
         Create your account
       </h1>
-      <p className="mt-1 text-sm text-[var(--color-ink-secondary)]">
+      <p className="mt-1 text-sm text-[var(--bf-text-secondary)]">
         Start managing leads, quotations, and invoices in minutes.
       </p>
 
@@ -52,7 +52,7 @@ export function RegisterPage() {
           </Callout.Root>
         )}
 
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
           Full name
           <TextField.Root type="text" placeholder="Alex Rivera" {...register('fullName')} />
           {errors.fullName && (
@@ -60,7 +60,7 @@ export function RegisterPage() {
           )}
         </label>
 
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
           Email
           <TextField.Root type="email" placeholder="alex@studio.com" {...register('email')} />
           {errors.email && (
@@ -68,7 +68,7 @@ export function RegisterPage() {
           )}
         </label>
 
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
           Password
           <TextField.Root type="password" placeholder="At least 8 characters" {...register('password')} />
           {errors.password && (
@@ -81,9 +81,9 @@ export function RegisterPage() {
         </Button>
       </form>
 
-      <p className="mt-6 border-t border-[var(--color-hairline)] pt-5 text-center text-sm text-[var(--color-ink-secondary)]">
+      <p className="mt-6 border-t border-[var(--bf-border)] pt-5 text-center text-sm text-[var(--bf-text-secondary)]">
         Already have an account?{' '}
-        <Link to="/login" className="font-medium text-[var(--color-vermilion)] hover:underline">
+        <Link to="/login" className="font-medium text-[var(--bf-brand)] hover:underline">
           Log in
         </Link>
       </p>

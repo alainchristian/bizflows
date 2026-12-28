@@ -194,7 +194,7 @@ export function CatalogPage() {
 
   if (currentOrganizationId === null) {
     return (
-      <div className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6 text-sm text-[var(--color-ink-secondary)]">
+      <div className="bf-card p-6 text-sm text-[var(--bf-text-secondary)]">
         Create or select an organization first.
       </div>
     )
@@ -231,7 +231,7 @@ export function CatalogPage() {
               </Callout.Root>
             )}
 
-            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               Name
               <TextField.Root {...register('name')} />
               {errors.name && (
@@ -239,12 +239,12 @@ export function CatalogPage() {
               )}
             </label>
 
-            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               Description
               <TextField.Root {...register('description')} />
             </label>
 
-            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               Type
               <Controller
                 control={control}
@@ -261,7 +261,7 @@ export function CatalogPage() {
               />
             </label>
 
-            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               Price
               <TextField.Root inputMode="decimal" placeholder="0.00" {...register('price')} />
               {errors.price && (
@@ -269,7 +269,7 @@ export function CatalogPage() {
               )}
             </label>
 
-            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               Currency
               <Controller
                 control={control}
@@ -294,12 +294,12 @@ export function CatalogPage() {
               )}
             </label>
 
-            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               SKU
               <TextField.Root placeholder="Optional, mainly for products" {...register('sku')} />
             </label>
 
-            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               Tax rule
               <Controller
                 control={control}
@@ -322,7 +322,7 @@ export function CatalogPage() {
               />
             </label>
 
-            <div className="mt-2 flex items-center gap-3 border-t border-[var(--color-hairline)] pt-4">
+            <div className="mt-2 flex items-center gap-3 border-t border-[var(--bf-border)] pt-4">
               <Button type="submit" disabled={saveMutation.isPending}>
                 {saveMutation.isPending
                   ? 'Saving...'
@@ -344,7 +344,7 @@ export function CatalogPage() {
       )}
 
       <div>
-        {isLoading && <p className="text-sm text-[var(--color-ink-muted)]">Loading...</p>}
+        {isLoading && <p className="text-sm text-[var(--bf-text-muted)]">Loading...</p>}
         {items && (
           <DataTable
             columns={columns}

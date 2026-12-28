@@ -1,9 +1,12 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Badge, Button, Callout, Table, TextArea, TextField } from '@radix-ui/themes'
+import { Button, Callout, Table, TextArea, TextField } from '@radix-ui/themes'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useParams } from 'react-router-dom'
 import { z } from 'zod'
+import { ConfirmDialog } from '../../components/ConfirmDialog.tsx'
+import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
 import { fromPriceAmount } from '../../features/catalog/schemas.ts'
 import { getCustomer } from '../../features/crm/api.ts'
 import {
@@ -21,13 +24,13 @@ import { fromRateBasisPoints } from '../../features/tax/schemas.ts'
 import { ApiError } from '../../lib/api.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
-const STATUS_COLOR: Record<InvoiceStatus, 'gray' | 'blue' | 'amber' | 'green' | 'red'> = {
-  draft: 'gray',
-  sent: 'blue',
-  partially_paid: 'amber',
-  paid: 'green',
-  overdue: 'red',
-  void: 'gray',
+const STATUS_TONE: Record<InvoiceStatus, StatusTone> = {
+  draft: 'neutral',
+  sent: 'brand',
+  partially_paid: 'warning',
+  paid: 'success',
+  overdue: 'danger',
+  void: 'neutral',
 }
 
 const creditNoteFormSchema = z.object({
@@ -45,6 +48,7 @@ export function InvoiceDetailPage() {
   const { id } = useParams<{ id: string }>()
   const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
+  const [confirmVoidOpen, setConfirmVoidOpen] = useState(false)
 
   const { data: invoice, isLoading } = useQuery({
     queryKey: ['invoices', id],
@@ -70,7 +74,13 @@ export function InvoiceDetailPage() {
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['invoices', id] })
 
   const sendMutation = useMutation({ mutationFn: () => sendInvoice(id!), onSuccess: invalidate })
-  const voidMutation = useMutation({ mutationFn: () => voidInvoice(id!), onSuccess: invalidate })
+  const voidMutation = useMutation({
+    mutationFn: () => voidInvoice(id!),
+    onSuccess: () => {
+      setConfirmVoidOpen(false)
+      invalidate()
+    },
+  })
   const pdfMutation = useMutation({
     mutationFn: () => getInvoicePdfUrl(id!),
     onSuccess: ({ url }) => window.open(url, '_blank', 'noopener,noreferrer'),
@@ -100,15 +110,15 @@ export function InvoiceDetailPage() {
   const activeMutation = [sendMutation, voidMutation, creditNoteMutation].find((m) => m.isError)
 
   if (isLoading || !invoice) {
-    return <p className="text-sm text-[var(--color-ink-muted)]">Loading...</p>
+    return <p className="text-sm text-[var(--bf-text-muted)]">Loading...</p>
   }
 
   const invoiceNumber = `${invoice.numberPrefix}${String(invoice.number).padStart(4, '0')}`
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <div className="text-xs text-[var(--color-ink-muted)]">
-        <Link to="/invoices" className="hover:text-[var(--color-ink)]">
+      <div className="text-xs text-[var(--bf-text-muted)]">
+        <Link to="/invoices" className="hover:text-[var(--bf-text)]">
           ← Invoices
         </Link>
       </div>
@@ -123,38 +133,74 @@ export function InvoiceDetailPage() {
         </Callout.Root>
       )}
 
-      {/* Editorial document sheet */}
-      <div className="overflow-hidden border-2 border-[var(--color-ink)] bg-[var(--color-surface)] shadow-[0_16px_40px_-30px_rgba(20,21,19,0.2)]">
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--color-hairline)] bg-[var(--color-paper)]/60 px-6 py-5">
+      {/* Document Sheet */}
+      <div className="bf-card overflow-hidden">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--bf-border)] bg-[var(--bf-bg)]/60 px-6 py-5">
           <div>
-            <p className="font-numeric text-[11px] uppercase tracking-[0.14em] text-[var(--color-ink-muted)]">
+            <p className="text-xs font-medium uppercase tracking-wider text-[var(--bf-brand)]">
               Tax Invoice
             </p>
-            <h1 className="font-numeric mt-0.5 text-2xl font-semibold text-[var(--color-ink)]">
-              Invoice {invoiceNumber}
-            </h1>
-            <p className="mt-1 text-sm text-[var(--color-ink-secondary)]">
+            <div className="mt-1 flex items-center gap-3">
+              <h1 className="font-numeric text-2xl font-semibold text-[var(--bf-text)]">
+                Invoice {invoiceNumber}
+              </h1>
+              <StatusBadge tone={STATUS_TONE[invoice.status]}>{invoice.status}</StatusBadge>
+            </div>
+            <p className="mt-1.5 text-sm text-[var(--bf-text-secondary)]">
               Customer:{' '}
-              <span className="font-medium text-[var(--color-ink)]">{customer?.name ?? '…'}</span> ·
-              Due date: <span className="font-numeric">{invoice.dueDate}</span>
+              {customer ? (
+                <Link
+                  to={`/crm/customers/${customer.id}`}
+                  className="font-medium text-[var(--bf-brand)] hover:underline"
+                >
+                  {customer.name}
+                </Link>
+              ) : (
+                '…'
+              )}{' '}
+              · Due date: <span className="font-numeric">{invoice.dueDate}</span>
             </p>
           </div>
-          <Badge size="2" color={STATUS_COLOR[invoice.status]}>
-            {invoice.status}
-          </Badge>
+          <div className="flex flex-wrap gap-2">
+            {invoice.pdfStorageKey && (
+              <Button
+                variant="outline"
+                color="gray"
+                onClick={() => pdfMutation.mutate()}
+                disabled={pdfMutation.isPending}
+              >
+                {pdfMutation.isPending ? 'Preparing PDF...' : 'Download PDF'}
+              </Button>
+            )}
+            {invoice.status === 'draft' && (
+              <Button onClick={() => sendMutation.mutate()} disabled={sendMutation.isPending}>
+                {sendMutation.isPending ? 'Sending...' : 'Send to customer'}
+              </Button>
+            )}
+            {invoice.status !== 'paid' && invoice.status !== 'void' && canVoidInvoices(myRole) && (
+              <Button
+                color="red"
+                variant="soft"
+                onClick={() => setConfirmVoidOpen(true)}
+                disabled={voidMutation.isPending}
+              >
+                Void invoice
+              </Button>
+            )}
+          </div>
         </div>
 
         <div className="p-6">
           {invoice.notes && (
-            <p className="mb-6 border border-[var(--color-hairline)] bg-[var(--color-paper)]/60 p-3.5 text-sm whitespace-pre-wrap text-[var(--color-ink-secondary)]">
+            <p className="mb-6 rounded-md border border-[var(--bf-border)] bg-[var(--bf-bg)] p-3.5 text-sm whitespace-pre-wrap text-[var(--bf-text-secondary)]">
               {invoice.notes}
             </p>
           )}
 
-          <div className="overflow-x-auto border border-[var(--color-hairline)]">
+          <div className="overflow-x-auto rounded-lg border border-[var(--bf-border)]">
             <Table.Root>
               <Table.Header>
-                <Table.Row className="bg-[var(--color-paper)]/70">
+                <Table.Row className="bg-[var(--bf-bg)]/80">
                   <Table.ColumnHeaderCell>Item</Table.ColumnHeaderCell>
                   <Table.ColumnHeaderCell>Qty</Table.ColumnHeaderCell>
                   <Table.ColumnHeaderCell>Unit price</Table.ColumnHeaderCell>
@@ -170,7 +216,7 @@ export function InvoiceDetailPage() {
                     <Table.Cell className="font-numeric">
                       {fromPriceAmount(item.unitPriceAmount)} {invoice.currencyCode}
                     </Table.Cell>
-                    <Table.Cell className="font-numeric text-[var(--color-ink-secondary)]">
+                    <Table.Cell className="font-numeric text-[var(--bf-text-muted)]">
                       {item.taxRuleName
                         ? `${item.taxRuleName} (${fromRateBasisPoints(item.taxRateBasisPoints)}%)`
                         : '—'}
@@ -184,7 +230,7 @@ export function InvoiceDetailPage() {
             </Table.Root>
           </div>
 
-          <div className="mt-6 flex flex-col items-end gap-1.5 text-sm text-[var(--color-ink-secondary)]">
+          <div className="mt-6 flex flex-col items-end gap-1.5 text-sm text-[var(--bf-text-secondary)]">
             <div className="flex w-64 justify-between">
               <span>Subtotal</span>
               <span className="font-numeric">
@@ -197,7 +243,7 @@ export function InvoiceDetailPage() {
                 {fromPriceAmount(invoice.taxTotalAmount)} {invoice.currencyCode}
               </span>
             </div>
-            <div className="mt-1 flex w-64 justify-between border-t border-[var(--color-hairline)] pt-2 text-base font-semibold text-[var(--color-ink)]">
+            <div className="mt-1 flex w-64 justify-between border-t border-[var(--bf-border)] pt-2 text-base font-semibold text-[var(--bf-text)]">
               <span>Total</span>
               <span className="font-numeric">
                 {fromPriceAmount(invoice.totalAmount)} {invoice.currencyCode}
@@ -205,35 +251,17 @@ export function InvoiceDetailPage() {
             </div>
           </div>
         </div>
-
-        <div className="flex flex-wrap items-center gap-3 border-t border-[var(--color-hairline)] bg-[var(--color-paper)]/50 px-6 py-4">
-          {invoice.status === 'draft' && (
-            <Button onClick={() => sendMutation.mutate()} disabled={sendMutation.isPending}>
-              {sendMutation.isPending ? 'Sending...' : 'Send to customer'}
-            </Button>
-          )}
-          {invoice.status !== 'paid' && invoice.status !== 'void' && canVoidInvoices(myRole) && (
-            <Button color="red" onClick={() => voidMutation.mutate()} disabled={voidMutation.isPending}>
-              Void invoice
-            </Button>
-          )}
-          {invoice.pdfStorageKey && (
-            <Button variant="soft" onClick={() => pdfMutation.mutate()} disabled={pdfMutation.isPending}>
-              {pdfMutation.isPending ? 'Preparing PDF...' : 'Download PDF'}
-            </Button>
-          )}
-        </div>
       </div>
 
-      {/* Credit notes section */}
+      {/* Credit notes */}
       <div className="grid grid-cols-1 gap-6 md:grid-cols-12">
-        <section className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6 md:col-span-7">
-          <h2 className="text-base font-semibold text-[var(--color-ink)]">Credit notes</h2>
+        <section className="bf-card p-6 md:col-span-7">
+          <h2 className="text-sm font-semibold text-[var(--bf-text)]">Credit notes</h2>
           {creditNotes && creditNotes.length > 0 ? (
-            <div className="mt-4 overflow-x-auto border border-[var(--color-hairline)]">
+            <div className="mt-4 overflow-x-auto rounded-lg border border-[var(--bf-border)]">
               <Table.Root>
                 <Table.Header>
-                  <Table.Row className="bg-[var(--color-paper)]/70">
+                  <Table.Row className="bg-[var(--bf-bg)]/80">
                     <Table.ColumnHeaderCell>Number</Table.ColumnHeaderCell>
                     <Table.ColumnHeaderCell>Amount</Table.ColumnHeaderCell>
                     <Table.ColumnHeaderCell>Reason</Table.ColumnHeaderCell>
@@ -255,28 +283,32 @@ export function InvoiceDetailPage() {
               </Table.Root>
             </div>
           ) : (
-            <p className="mt-2 text-sm text-[var(--color-ink-muted)]">No credit notes yet.</p>
+            <p className="mt-2 text-sm text-[var(--bf-text-muted)]">No credit notes yet.</p>
           )}
         </section>
 
         {canCreateCreditNotes(myRole) && (
           <form
-            className="flex flex-col gap-4 border border-[var(--color-ink)] bg-[var(--color-surface)] p-6 md:col-span-5"
+            className="bf-card flex flex-col gap-4 p-6 md:col-span-5"
             onSubmit={handleSubmit((values) => creditNoteMutation.mutate(values))}
           >
-            <h3 className="text-base font-semibold text-[var(--color-ink)]">Issue a credit note</h3>
-            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+            <h3 className="text-sm font-semibold text-[var(--bf-text)]">Issue a credit note</h3>
+            <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
               Amount
               <TextField.Root inputMode="decimal" placeholder="0.00" {...register('amount')} />
               {errors.amount && (
-                <span className="text-xs font-normal text-red-600">{errors.amount.message}</span>
+                <span className="text-xs font-normal text-[var(--bf-danger)]">
+                  {errors.amount.message}
+                </span>
               )}
             </label>
-            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+            <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
               Reason
               <TextArea {...register('reason')} />
               {errors.reason && (
-                <span className="text-xs font-normal text-red-600">{errors.reason.message}</span>
+                <span className="text-xs font-normal text-[var(--bf-danger)]">
+                  {errors.reason.message}
+                </span>
               )}
             </label>
             <Button type="submit" disabled={creditNoteMutation.isPending} className="w-fit">
@@ -285,6 +317,17 @@ export function InvoiceDetailPage() {
           </form>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirmVoidOpen}
+        title={`Void Invoice ${invoiceNumber}?`}
+        description="Voiding this invoice is permanent and writes an append-only entry to the financial audit log. You will not be able to un-void it."
+        confirmLabel="Void invoice"
+        destructive
+        loading={voidMutation.isPending}
+        onConfirm={() => voidMutation.mutate()}
+        onCancel={() => setConfirmVoidOpen(false)}
+      />
     </div>
   )
 }

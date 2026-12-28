@@ -64,7 +64,7 @@ export function InvoiceBuilderPage() {
 
   if (currentOrganizationId === null) {
     return (
-      <div className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6 text-sm text-[var(--color-ink-secondary)]">
+      <div className="bf-card p-6 text-sm text-[var(--bf-text-secondary)]">
         Create or select an organization first.
       </div>
     )
@@ -72,8 +72,8 @@ export function InvoiceBuilderPage() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <div className="text-xs text-[var(--color-ink-muted)]">
-        <Link to="/invoices" className="hover:text-[var(--color-ink)]">
+      <div className="text-xs text-[var(--bf-text-muted)]">
+        <Link to="/invoices" className="hover:text-[var(--bf-text)]">
           ← Invoices
         </Link>
       </div>
@@ -99,8 +99,8 @@ export function InvoiceBuilderPage() {
             </Callout.Root>
           )}
 
-          <div className="grid grid-cols-1 gap-4 border border-[var(--color-ink)] bg-[var(--color-surface)] p-6 sm:grid-cols-3">
-            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+          <div className="grid grid-cols-1 gap-4 bf-card p-6 sm:grid-cols-3">
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               Customer
               <Controller
                 control={control}
@@ -123,7 +123,7 @@ export function InvoiceBuilderPage() {
               )}
             </label>
 
-            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               Currency
               <Controller
                 control={control}
@@ -148,7 +148,7 @@ export function InvoiceBuilderPage() {
               )}
             </label>
 
-            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               Due date
               <TextField.Root type="date" {...register('dueDate')} />
               {errors.dueDate && (
@@ -156,14 +156,14 @@ export function InvoiceBuilderPage() {
               )}
             </label>
 
-            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)] sm:col-span-3">
+            <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)] sm:col-span-3">
               Notes
               <TextArea placeholder="Bank details or payment instructions..." {...register('notes')} />
             </label>
           </div>
 
           <div className="space-y-3">
-            <h2 className="text-base font-semibold text-[var(--color-ink)]">Line items</h2>
+            <h2 className="text-base font-semibold text-[var(--bf-text)]">Line items</h2>
             <LineItemTable<InvoiceFormValues>
               catalogItems={catalogItems ?? []}
               currencyCode={currencyCode || '—'}

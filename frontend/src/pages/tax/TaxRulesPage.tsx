@@ -140,7 +140,7 @@ export function TaxRulesPage() {
 
   if (currentOrganizationId === null) {
     return (
-      <div className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6 text-sm text-[var(--color-ink-secondary)]">
+      <div className="bf-card p-6 text-sm text-[var(--bf-text-secondary)]">
         Create or select an organization first.
       </div>
     )
@@ -148,7 +148,7 @@ export function TaxRulesPage() {
 
   if (!canManage) {
     return (
-      <div className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6 text-sm text-[var(--color-ink-secondary)]">
+      <div className="bf-card p-6 text-sm text-[var(--bf-text-secondary)]">
         You don't have access to tax settings.
       </div>
     )
@@ -184,7 +184,7 @@ export function TaxRulesPage() {
             </Callout.Root>
           )}
 
-          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
             Name
             <TextField.Root placeholder="e.g. VAT, Sales Tax" {...register('name')} />
             {errors.name && (
@@ -192,7 +192,7 @@ export function TaxRulesPage() {
             )}
           </label>
 
-          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
             Rate (%)
             <TextField.Root inputMode="decimal" placeholder="0.00" {...register('rate')} />
             {errors.rate && (
@@ -200,7 +200,7 @@ export function TaxRulesPage() {
             )}
           </label>
 
-          <label className="flex items-center gap-2.5 text-sm text-[var(--color-ink-secondary)]">
+          <label className="flex items-center gap-2.5 text-sm text-[var(--bf-text-secondary)]">
             <Controller
               control={control}
               name="isInclusive"
@@ -214,7 +214,7 @@ export function TaxRulesPage() {
             Prices already include this tax
           </label>
 
-          <div className="mt-2 flex items-center gap-3 border-t border-[var(--color-hairline)] pt-4">
+          <div className="mt-2 flex items-center gap-3 border-t border-[var(--bf-border)] pt-4">
             <Button type="submit" disabled={saveMutation.isPending}>
               {saveMutation.isPending
                 ? 'Saving...'
@@ -235,7 +235,7 @@ export function TaxRulesPage() {
       </SlideOver>
 
       <div>
-        {isLoading && <p className="text-sm text-[var(--color-ink-muted)]">Loading...</p>}
+        {isLoading && <p className="text-sm text-[var(--bf-text-muted)]">Loading...</p>}
         {rules && (
           <DataTable
             columns={columns}

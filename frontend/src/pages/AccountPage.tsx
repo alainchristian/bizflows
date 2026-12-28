@@ -46,49 +46,49 @@ export function AccountPage() {
       />
 
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-        <section className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6">
-          <p className="font-numeric text-[11px] uppercase tracking-[0.14em] text-[var(--color-ink-muted)]">
+        <section className="bf-card p-6">
+          <p className="font-numeric text-[11px] uppercase tracking-[0.14em] text-[var(--bf-text-muted)]">
             Profile
           </p>
-          {isLoading && <p className="mt-3 text-sm text-[var(--color-ink-muted)]">Loading...</p>}
+          {isLoading && <p className="mt-3 text-sm text-[var(--bf-text-muted)]">Loading...</p>}
           {isError && (
             <p className="mt-3 text-sm text-red-600">Could not load your account details.</p>
           )}
           {user && (
             <div className="mt-3 space-y-1">
-              <p className="text-lg font-semibold text-[var(--color-ink)]">{user.fullName}</p>
-              <p className="text-sm text-[var(--color-ink-secondary)]">{user.email}</p>
+              <p className="text-lg font-semibold text-[var(--bf-text)]">{user.fullName}</p>
+              <p className="text-sm text-[var(--bf-text-secondary)]">{user.email}</p>
             </div>
           )}
         </section>
 
-        <section className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6">
+        <section className="bf-card p-6">
           <div className="flex items-center justify-between">
-            <h2 className="font-numeric text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--color-ink-muted)]">
+            <h2 className="font-numeric text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--bf-text-muted)]">
               Organization
             </h2>
             <Link
               to="/organizations/new"
-              className="text-xs font-medium text-[var(--color-vermilion)] hover:underline"
+              className="text-xs font-medium text-[var(--bf-brand)] hover:underline"
             >
               + New organization
             </Link>
           </div>
 
           {currentOrganizationId === null ? (
-            <p className="mt-3 text-sm text-[var(--color-ink-secondary)]">
+            <p className="mt-3 text-sm text-[var(--bf-text-secondary)]">
               You don't belong to an organization yet.{' '}
-              <Link className="font-medium text-[var(--color-vermilion)] hover:underline" to="/organizations/new">
+              <Link className="font-medium text-[var(--bf-brand)] hover:underline" to="/organizations/new">
                 Create one
               </Link>
             </p>
           ) : (
             organization && (
               <div className="mt-3 space-y-1">
-                <p className="text-lg font-semibold text-[var(--color-ink)]">
+                <p className="text-lg font-semibold text-[var(--bf-text)]">
                   {organization.name}
                 </p>
-                <p className="font-numeric text-xs text-[var(--color-ink-secondary)]">
+                <p className="font-numeric text-xs text-[var(--bf-text-secondary)]">
                   {organization.countryCode} · {organization.baseCurrency}
                 </p>
               </div>

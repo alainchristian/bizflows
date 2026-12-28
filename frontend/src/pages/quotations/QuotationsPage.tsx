@@ -1,12 +1,14 @@
-import { Badge, Button } from '@radix-ui/themes'
+import { Button } from '@radix-ui/themes'
 import { useQuery } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { DataTable } from '../../components/DataTable.tsx'
 import { MetricStrip } from '../../components/MetricStrip.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
-import { listCustomers } from '../../features/crm/api.ts'
+import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
 import { fromPriceAmount } from '../../features/catalog/schemas.ts'
+import { listCustomers } from '../../features/crm/api.ts'
 import {
   listQuotations,
   type Quotation,
@@ -14,24 +16,33 @@ import {
 } from '../../features/quotations/api.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
-const STATUS_COLOR: Record<QuotationStatus, 'gray' | 'blue' | 'green' | 'red' | 'amber'> = {
-  draft: 'gray',
-  sent: 'blue',
-  accepted: 'green',
-  rejected: 'red',
-  expired: 'amber',
+const STATUS_TONE: Record<QuotationStatus, StatusTone> = {
+  draft: 'neutral',
+  sent: 'brand',
+  accepted: 'success',
+  rejected: 'danger',
+  expired: 'warning',
 }
+
+const FILTERS: { value: 'all' | QuotationStatus; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'draft', label: 'Draft' },
+  { value: 'sent', label: 'Sent' },
+  { value: 'accepted', label: 'Accepted' },
+  { value: 'rejected', label: 'Rejected' },
+  { value: 'expired', label: 'Expired' },
+]
 
 export function QuotationsPage() {
   const navigate = useNavigate()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
+  const [statusFilter, setStatusFilter] = useState<'all' | QuotationStatus>('all')
 
   const { data: quotations, isLoading } = useQuery({
     queryKey: ['quotations', currentOrganizationId],
     queryFn: listQuotations,
     enabled: currentOrganizationId !== null,
   })
-
   const { data: customers } = useQuery({
     queryKey: ['crm', 'customers', currentOrganizationId],
     queryFn: listCustomers,
@@ -52,26 +63,28 @@ export function QuotationsPage() {
     {
       header: 'Status',
       accessorKey: 'status',
-      cell: (c) => (
-        <Badge color={STATUS_COLOR[c.getValue() as QuotationStatus]}>{c.getValue() as string}</Badge>
-      ),
+      cell: (c) => {
+        const s = c.getValue() as QuotationStatus
+        return <StatusBadge tone={STATUS_TONE[s]}>{s}</StatusBadge>
+      },
     },
     {
       header: 'Total',
       accessorFn: (q) => `${fromPriceAmount(q.totalAmount)} ${q.currencyCode}`,
-      cell: (c) => <span className="font-numeric">{c.getValue() as string}</span>,
+      cell: (c) => <span className="font-numeric font-medium">{c.getValue() as string}</span>,
     },
   ]
 
   if (currentOrganizationId === null) {
     return (
-      <div className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6 text-sm text-[var(--color-ink-secondary)]">
+      <div className="bf-card p-6 text-sm text-[var(--bf-text-secondary)]">
         Create or select an organization first.
       </div>
     )
   }
 
   const all = quotations ?? []
+  const filtered = statusFilter === 'all' ? all : all.filter((q) => q.status === statusFilter)
   const currency = all[0]?.currencyCode ?? 'USD'
   const totalValue = all.reduce((sum, q) => sum + q.totalAmount, 0)
   const acceptedValue = all
@@ -97,7 +110,7 @@ export function QuotationsPage() {
               label: 'Accepted',
               value: fromPriceAmount(acceptedValue),
               unit: currency,
-              accent: 'pine',
+              accent: 'success',
             },
             { label: 'Awaiting Reply', value: String(sentCount), detail: 'Sent to client' },
             { label: 'Drafts', value: String(draftCount) },
@@ -106,14 +119,32 @@ export function QuotationsPage() {
       )}
 
       <div>
-        {isLoading && <p className="text-sm text-[var(--color-ink-muted)]">Loading...</p>}
+        {isLoading && <p className="text-sm text-[var(--bf-text-muted)]">Loading...</p>}
         {quotations && (
           <DataTable
             columns={columns}
-            data={quotations}
+            data={filtered}
             searchPlaceholder="Search quotations..."
             emptyMessage="No quotations yet."
             onRowClick={(quotation) => navigate(`/quotations/${quotation.id}`)}
+            toolbarExtra={
+              <div className="flex flex-wrap items-center gap-1">
+                {FILTERS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setStatusFilter(opt.value)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                      statusFilter === opt.value
+                        ? 'bg-[var(--bf-brand-soft)] text-[var(--bf-brand)]'
+                        : 'text-[var(--bf-text-secondary)] hover:bg-[var(--bf-bg-subtle)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            }
           />
         )}
       </div>

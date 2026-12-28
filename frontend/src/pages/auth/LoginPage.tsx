@@ -28,13 +28,13 @@ export function LoginPage() {
 
   return (
     <div>
-      <p className="font-numeric text-[11px] uppercase tracking-[0.14em] text-[var(--color-vermilion)]">
+      <p className="font-numeric text-[11px] uppercase tracking-[0.14em] text-[var(--bf-brand)]">
         Sign in
       </p>
-      <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-[var(--color-ink)]">
+      <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-[var(--bf-text)]">
         Log in
       </h1>
-      <p className="mt-1 text-sm text-[var(--color-ink-secondary)]">
+      <p className="mt-1 text-sm text-[var(--bf-text-secondary)]">
         Enter your credentials to open your workspace.
       </p>
 
@@ -52,7 +52,7 @@ export function LoginPage() {
           </Callout.Root>
         )}
 
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
           Email
           <TextField.Root type="email" placeholder="you@company.com" {...register('email')} />
           {errors.email && (
@@ -60,7 +60,7 @@ export function LoginPage() {
           )}
         </label>
 
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
           Password
           <TextField.Root type="password" placeholder="••••••••" {...register('password')} />
           {errors.password && (
@@ -73,9 +73,9 @@ export function LoginPage() {
         </Button>
       </form>
 
-      <p className="mt-6 border-t border-[var(--color-hairline)] pt-5 text-center text-sm text-[var(--color-ink-secondary)]">
+      <p className="mt-6 border-t border-[var(--bf-border)] pt-5 text-center text-sm text-[var(--bf-text-secondary)]">
         Don't have an account?{' '}
-        <Link to="/register" className="font-medium text-[var(--color-vermilion)] hover:underline">
+        <Link to="/register" className="font-medium text-[var(--bf-brand)] hover:underline">
           Sign up
         </Link>
       </p>

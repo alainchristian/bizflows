@@ -111,7 +111,7 @@ export function LeadsPage() {
 
   if (currentOrganizationId === null) {
     return (
-      <div className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6 text-sm text-[var(--color-ink-secondary)]">
+      <div className="bf-card p-6 text-sm text-[var(--bf-text-secondary)]">
         Create or select an organization first.
       </div>
     )
@@ -163,34 +163,34 @@ export function LeadsPage() {
             </Callout.Root>
           )}
 
-          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
             Full name
             <TextField.Root {...register('fullName')} />
             {errors.fullName && (
               <span className="text-xs font-normal text-red-600">{errors.fullName.message}</span>
             )}
           </label>
-          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
             Company
             <TextField.Root {...register('companyName')} />
           </label>
-          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
             Email
             <TextField.Root type="email" {...register('email')} />
             {errors.email && (
               <span className="text-xs font-normal text-red-600">{errors.email.message}</span>
             )}
           </label>
-          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
             Phone
             <TextField.Root {...register('phone')} />
           </label>
-          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
             Source
             <TextField.Root placeholder="e.g. referral, website" {...register('source')} />
           </label>
 
-          <div className="mt-2 flex items-center gap-3 border-t border-[var(--color-hairline)] pt-4">
+          <div className="mt-2 flex items-center gap-3 border-t border-[var(--bf-border)] pt-4">
             <Button type="submit" disabled={createMutation.isPending}>
               {createMutation.isPending ? 'Creating...' : 'Create lead'}
             </Button>
@@ -202,7 +202,7 @@ export function LeadsPage() {
       </SlideOver>
 
       <div>
-        {isLoading && <p className="text-sm text-[var(--color-ink-muted)]">Loading...</p>}
+        {isLoading && <p className="text-sm text-[var(--bf-text-muted)]">Loading...</p>}
         {leads && (
           <DataTable
             columns={columns}

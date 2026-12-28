@@ -49,7 +49,7 @@ export function CreateOrganizationPage() {
       />
 
       <form
-        className="mt-6 flex flex-col gap-5 border border-[var(--color-ink)] bg-[var(--color-surface)] p-6"
+        className="mt-6 flex flex-col gap-5 bf-card p-6"
         onSubmit={handleSubmit((values) => mutation.mutate(values))}
       >
         {mutation.isError && (
@@ -62,7 +62,7 @@ export function CreateOrganizationPage() {
           </Callout.Root>
         )}
 
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
           Organization name
           <TextField.Root type="text" placeholder="Northwind Studio LLC" {...register('name')} />
           {errors.name && (
@@ -70,7 +70,7 @@ export function CreateOrganizationPage() {
           )}
         </label>
 
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
           Country
           <Controller
             control={control}
@@ -93,7 +93,7 @@ export function CreateOrganizationPage() {
           )}
         </label>
 
-        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
           Currency
           <Controller
             control={control}

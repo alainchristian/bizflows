@@ -9,7 +9,7 @@ import {
   type ColumnDef,
   type SortingState,
 } from '@tanstack/react-table'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { IconSearch } from './Icons.tsx'
 
 export interface DataTableProps<T> {
@@ -19,6 +19,7 @@ export interface DataTableProps<T> {
   pageSize?: number
   onRowClick?: (row: T) => void
   emptyMessage?: string
+  toolbarExtra?: ReactNode
 }
 
 export function DataTable<T>({
@@ -28,6 +29,7 @@ export function DataTable<T>({
   pageSize = 10,
   onRowClick,
   emptyMessage = 'No results.',
+  toolbarExtra,
 }: DataTableProps<T>) {
   const [sorting, setSorting] = useState<SortingState>([])
   const [globalFilter, setGlobalFilter] = useState('')
@@ -46,22 +48,25 @@ export function DataTable<T>({
   })
 
   return (
-    <div className="overflow-hidden border border-[var(--color-ink)] bg-[var(--color-surface)]">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-ink)] bg-[var(--color-paper)]/70 px-4 py-3">
-        <div className="w-full max-w-xs">
-          <TextField.Root
-            placeholder={searchPlaceholder}
-            value={globalFilter}
-            onChange={(e) => setGlobalFilter(e.target.value)}
-          >
-            <TextField.Slot>
-              <IconSearch className="h-3.5 w-3.5 text-[var(--color-ink-muted)]" />
-            </TextField.Slot>
-          </TextField.Root>
+    <div className="overflow-hidden rounded-lg border border-[var(--bf-border)] bg-[var(--bf-surface)] shadow-[var(--bf-shadow-xs)]">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--bf-border)] px-4 py-3">
+        <div className="flex flex-1 flex-wrap items-center gap-2.5">
+          <div className="w-full max-w-xs">
+            <TextField.Root
+              placeholder={searchPlaceholder}
+              value={globalFilter}
+              onChange={(e) => setGlobalFilter(e.target.value)}
+            >
+              <TextField.Slot>
+                <IconSearch className="h-3.5 w-3.5 text-[var(--bf-text-muted)]" />
+              </TextField.Slot>
+            </TextField.Root>
+          </div>
+          {toolbarExtra}
         </div>
-        <span className="font-numeric text-[11px] uppercase tracking-[0.14em] text-[var(--color-ink-muted)]">
+        <span className="font-numeric text-xs text-[var(--bf-text-muted)]">
           {table.getFilteredRowModel().rows.length}{' '}
-          {table.getFilteredRowModel().rows.length === 1 ? 'entry' : 'entries'}
+          {table.getFilteredRowModel().rows.length === 1 ? 'record' : 'records'}
         </span>
       </div>
 
@@ -69,16 +74,16 @@ export function DataTable<T>({
         <Table.Root>
           <Table.Header>
             {table.getHeaderGroups().map((headerGroup) => (
-              <Table.Row key={headerGroup.id} className="bg-[var(--color-paper)]">
+              <Table.Row key={headerGroup.id} className="bg-[var(--bf-bg)]/80">
                 {headerGroup.headers.map((header) => (
                   <Table.ColumnHeaderCell
                     key={header.id}
-                    className="font-numeric text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--color-ink-muted)]"
+                    className="text-[11px] font-semibold uppercase tracking-wider text-[var(--bf-text-muted)]"
                   >
                     {header.isPlaceholder ? null : (
                       <button
                         type="button"
-                        className="flex items-center gap-1 font-medium text-[var(--color-ink-secondary)] transition-colors hover:text-[var(--color-ink)]"
+                        className="flex items-center gap-1 font-semibold text-[var(--bf-text-secondary)] transition-colors hover:text-[var(--bf-text)]"
                         onClick={header.column.getToggleSortingHandler()}
                         disabled={!header.column.getCanSort()}
                       >
@@ -96,7 +101,7 @@ export function DataTable<T>({
               <Table.Row>
                 <Table.Cell
                   colSpan={columns.length}
-                  className="py-12 text-center text-sm text-[var(--color-ink-muted)]"
+                  className="py-12 text-center text-sm text-[var(--bf-text-muted)]"
                 >
                   {emptyMessage}
                 </Table.Cell>
@@ -107,13 +112,13 @@ export function DataTable<T>({
                 key={row.id}
                 className={
                   onRowClick
-                    ? 'cursor-pointer transition-colors hover:bg-[var(--color-paper)]'
-                    : 'transition-colors hover:bg-[var(--color-paper)]/50'
+                    ? 'cursor-pointer transition-colors hover:bg-[var(--bf-surface-hover)]'
+                    : 'transition-colors hover:bg-[var(--bf-surface-hover)]/60'
                 }
                 onClick={() => onRowClick?.(row.original)}
               >
                 {row.getVisibleCells().map((cell) => (
-                  <Table.Cell key={cell.id} className="text-sm text-[var(--color-ink)]">
+                  <Table.Cell key={cell.id} className="text-sm text-[var(--bf-text)]">
                     {flexRender(cell.column.columnDef.cell, cell.getContext())}
                   </Table.Cell>
                 ))}
@@ -124,13 +129,13 @@ export function DataTable<T>({
       </div>
 
       {table.getPageCount() > 1 && (
-        <div className="flex items-center justify-between border-t border-[var(--color-ink)] bg-[var(--color-paper)] px-4 py-2.5 text-xs text-[var(--color-ink-secondary)]">
-          <span className="font-numeric uppercase tracking-wider">
-            Page {table.getState().pagination.pageIndex + 1} / {table.getPageCount()}
+        <div className="flex items-center justify-between border-t border-[var(--bf-border)] bg-[var(--bf-bg)]/50 px-4 py-2.5 text-xs text-[var(--bf-text-secondary)]">
+          <span className="font-numeric">
+            Page {table.getState().pagination.pageIndex + 1} of {table.getPageCount()}
           </span>
           <div className="flex items-center gap-2">
             <Button
-              variant="outline"
+              variant="soft"
               color="gray"
               size="1"
               onClick={() => table.previousPage()}
@@ -139,7 +144,7 @@ export function DataTable<T>({
               Previous
             </Button>
             <Button
-              variant="outline"
+              variant="soft"
               color="gray"
               size="1"
               onClick={() => table.nextPage()}

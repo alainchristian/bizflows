@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from 'react'
+import { IconClose } from './Icons.tsx'
 
 export interface SlideOverProps {
   open: boolean
@@ -9,11 +10,6 @@ export interface SlideOverProps {
   children: ReactNode
 }
 
-/**
- * Swiss press right-hand drawer: keeps the ledger table undisturbed while
- * creating or editing a record. Mounts children only when open so forms
- * stay clean and accessible to keyboard and test interactions.
- */
 export function SlideOver({
   open,
   onClose,
@@ -36,32 +32,32 @@ export function SlideOver({
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true">
       <div
-        className="fixed inset-0 bg-[var(--color-ink)]/30 backdrop-blur-[1px]"
+        className="fixed inset-0 bg-slate-950/40 backdrop-blur-[2px]"
         onClick={onClose}
         aria-hidden="true"
       />
-      <div className="relative z-10 flex h-full w-full max-w-md flex-col border-l-2 border-[var(--color-ink)] bg-[var(--color-surface)] shadow-2xl">
-        <div className="flex items-start justify-between gap-4 border-b border-[var(--color-ink)] bg-[var(--color-paper)] px-6 py-5">
+      <div className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-[var(--bf-border)] bg-[var(--bf-surface)] shadow-2xl">
+        <div className="flex items-start justify-between gap-4 border-b border-[var(--bf-border)] px-6 py-5">
           <div>
             {eyebrow && (
-              <p className="font-numeric text-[10px] font-medium uppercase tracking-[0.18em] text-[var(--color-vermilion)]">
+              <p className="text-xs font-medium uppercase tracking-wider text-[var(--bf-brand)]">
                 {eyebrow}
               </p>
             )}
-            <h2 className="font-editorial mt-1 text-3xl leading-none text-[var(--color-ink)]">
+            <h2 className="mt-0.5 text-lg font-semibold tracking-tight text-[var(--bf-text)]">
               {title}
             </h2>
             {description && (
-              <p className="mt-1.5 text-xs text-[var(--color-ink-secondary)]">{description}</p>
+              <p className="mt-1 text-xs text-[var(--bf-text-secondary)]">{description}</p>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close drawer"
-            className="font-numeric border border-[var(--color-ink)] px-2.5 py-1 text-xs text-[var(--color-ink)] transition-colors hover:bg-[var(--color-ink)] hover:text-[var(--color-paper)]"
+            className="rounded-md p-1.5 text-[var(--bf-text-muted)] transition-colors hover:bg-[var(--bf-bg-subtle)] hover:text-[var(--bf-text)]"
           >
-            ESC
+            <IconClose className="h-4 w-4" />
           </button>
         </div>
         <div className="flex-1 overflow-y-auto px-6 py-6">{children}</div>

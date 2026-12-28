@@ -1,19 +1,27 @@
-import type { ComponentType, SVGProps } from 'react'
-import { Link, NavLink, Outlet } from 'react-router-dom'
+import { DropdownMenu } from '@radix-ui/themes'
+import { useEffect, useState, type ComponentType, type SVGProps } from 'react'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { BrandMark } from '../components/BrandMark.tsx'
+import { CommandPalette } from '../components/CommandPalette.tsx'
 import {
   IconAccount,
   IconCatalog,
   IconCustomers,
   IconInvoices,
   IconLeads,
+  IconMoon,
   IconOverview,
+  IconPlus,
   IconQuotations,
+  IconSearch,
+  IconSidebar,
+  IconSun,
   IconTax,
   IconTeam,
 } from '../components/Icons.tsx'
 import { OrgSwitcher } from '../components/OrgSwitcher.tsx'
 import { useAuthStore } from '../stores/auth-store.ts'
+import { useThemeStore } from '../stores/theme-store.ts'
 
 interface NavItem {
   to: string
@@ -23,8 +31,8 @@ interface NavItem {
 
 const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
   {
-    title: 'Ledger',
-    items: [{ to: '/overview', label: 'Overview', icon: IconOverview }],
+    title: 'General',
+    items: [{ to: '/overview', label: 'Dashboard', icon: IconOverview }],
   },
   {
     title: 'CRM',
@@ -42,7 +50,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
     ],
   },
   {
-    title: 'Workspace',
+    title: 'Settings',
     items: [
       { to: '/tax-rules', label: 'Tax rules', icon: IconTax },
       { to: '/team', label: 'Team', icon: IconTeam },
@@ -51,52 +59,103 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
   },
 ]
 
+function buildBreadcrumb(pathname: string): { section: string; page: string } {
+  if (pathname.startsWith('/overview')) return { section: 'General', page: 'Dashboard' }
+  if (pathname.startsWith('/crm/leads')) return { section: 'CRM', page: 'Leads' }
+  if (pathname.startsWith('/crm/customers')) return { section: 'CRM', page: 'Customers' }
+  if (pathname.startsWith('/quotations/new')) return { section: 'Sales', page: 'New Quotation' }
+  if (pathname.startsWith('/quotations')) return { section: 'Sales', page: 'Quotations' }
+  if (pathname.startsWith('/invoices/new')) return { section: 'Billing', page: 'New Invoice' }
+  if (pathname.startsWith('/invoices')) return { section: 'Billing', page: 'Invoices' }
+  if (pathname.startsWith('/catalog')) return { section: 'Sales', page: 'Catalog' }
+  if (pathname.startsWith('/tax-rules')) return { section: 'Settings', page: 'Tax Rules' }
+  if (pathname.startsWith('/team')) return { section: 'Settings', page: 'Team' }
+  if (pathname.startsWith('/organizations/new')) return { section: 'Workspace', page: 'New Organization' }
+  if (pathname.startsWith('/account')) return { section: 'Settings', page: 'Account' }
+  return { section: 'Workspace', page: 'BizFlow' }
+}
+
 export function AppLayout() {
+  const location = useLocation()
+  const navigate = useNavigate()
   const user = useAuthStore((state) => state.user)
+  const themeMode = useThemeStore((state) => state.mode)
+  const toggleTheme = useThemeStore((state) => state.toggleMode)
+  const [collapsed, setCollapsed] = useState(false)
+  const [commandOpen, setCommandOpen] = useState(false)
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setCommandOpen((prev) => !prev)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  const crumb = buildBreadcrumb(location.pathname)
+  const initials = user
+    ? user.fullName
+        .split(' ')
+        .map((p) => p[0])
+        .join('')
+        .slice(0, 2)
+        .toUpperCase()
+    : 'BF'
 
   return (
-    <div className="flex min-h-screen bg-[var(--color-paper)] text-[var(--color-ink)]">
-      {/* Desktop Swiss ruled sidebar */}
-      <aside className="hidden w-64 shrink-0 flex-col border-r border-[var(--color-ink)] bg-[var(--color-surface)] md:flex">
-        <div className="flex h-16 items-center justify-between border-b border-[var(--color-ink)] px-5">
-          <Link to="/" className="flex items-center gap-2.5 text-[var(--color-ink)] no-underline">
-            <BrandMark className="h-7 w-7" />
-            <span className="text-[15px] font-bold tracking-tight">BizFlow</span>
+    <div className="flex min-h-screen bg-[var(--bf-bg)] text-[var(--bf-text)]">
+      {/* Compact & Expandable Desktop Sidebar */}
+      <aside
+        className={`hidden shrink-0 flex-col border-r border-[var(--bf-border)] bg-[var(--bf-surface)] transition-[width] duration-150 md:flex ${
+          collapsed ? 'w-[68px]' : 'w-60'
+        }`}
+      >
+        <div className="flex h-14 items-center justify-between border-b border-[var(--bf-border)] px-4">
+          <Link to="/" className="flex items-center gap-2.5 overflow-hidden text-[var(--bf-text)]">
+            <BrandMark className="h-7 w-7 shrink-0" />
+            {!collapsed && <span className="text-[15px] font-bold tracking-tight">BizFlow</span>}
           </Link>
-          <span className="font-numeric text-[10px] uppercase tracking-widest text-[var(--color-ink-muted)]">
-            LEDGER
-          </span>
         </div>
 
-        <div className="border-b border-[var(--color-hairline)] bg-[var(--color-paper)]/60 px-4 py-3.5">
-          <p className="font-numeric mb-1.5 text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--color-ink-muted)]">
-            Entity
-          </p>
-          <OrgSwitcher />
-        </div>
+        {!collapsed && (
+          <div className="border-b border-[var(--bf-border)] px-3.5 py-3">
+            <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--bf-text-muted)]">
+              Workspace
+            </p>
+            <OrgSwitcher />
+          </div>
+        )}
 
-        <nav className="flex-1 overflow-y-auto py-4">
-          <div className="flex flex-col gap-5">
+        <nav className="flex-1 overflow-y-auto px-2.5 py-3">
+          <div className="flex flex-col gap-4">
             {NAV_GROUPS.map((group) => (
               <div key={group.title}>
-                <p className="font-numeric px-5 pb-1.5 text-[10px] font-medium uppercase tracking-[0.18em] text-[var(--color-ink-muted)]">
-                  {group.title}
-                </p>
-                <div className="flex flex-col">
+                {!collapsed && (
+                  <p className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--bf-text-muted)]">
+                    {group.title}
+                  </p>
+                )}
+                <div className="flex flex-col gap-0.5">
                   {group.items.map(({ to, label, icon: Icon }) => (
                     <NavLink
                       key={to}
                       to={to}
+                      title={collapsed ? label : undefined}
                       className={({ isActive }) =>
-                        `flex items-center gap-2.5 border-l-2 px-5 py-2 text-sm font-medium transition-colors ${
+                        `flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] font-medium transition-colors ${
+                          collapsed ? 'justify-center' : ''
+                        } ${
                           isActive
-                            ? 'border-[var(--color-vermilion)] bg-[var(--color-paper)] text-[var(--color-ink)]'
-                            : 'border-transparent text-[var(--color-ink-secondary)] hover:bg-[var(--color-paper)]/60 hover:text-[var(--color-ink)]'
+                            ? 'bg-[var(--bf-brand-soft)] text-[var(--bf-brand)]'
+                            : 'text-[var(--bf-text-secondary)] hover:bg-[var(--bf-bg-subtle)] hover:text-[var(--bf-text)]'
                         }`
                       }
                     >
-                      <Icon className="h-4 w-4 shrink-0" />
-                      <span>{label}</span>
+                      <Icon className="h-[18px] w-[18px] shrink-0" />
+                      {!collapsed && <span>{label}</span>}
                     </NavLink>
                   ))}
                 </div>
@@ -106,49 +165,125 @@ export function AppLayout() {
         </nav>
 
         {user && (
-          <div className="border-t border-[var(--color-ink)] bg-[var(--color-paper)]/60 px-4 py-3.5">
+          <div className="border-t border-[var(--bf-border)] p-3">
             <Link
               to="/account"
-              className="flex items-center gap-2.5 px-1 py-0.5 transition-colors hover:text-[var(--color-vermilion)]"
+              className={`flex items-center gap-2.5 rounded-md p-1.5 transition-colors hover:bg-[var(--bf-bg-subtle)] ${
+                collapsed ? 'justify-center' : ''
+              }`}
             >
-              <span className="font-numeric flex h-8 w-8 shrink-0 items-center justify-center border border-[var(--color-ink)] bg-[var(--color-surface)] text-xs font-semibold text-[var(--color-ink)]">
-                {user.fullName
-                  .split(' ')
-                  .map((part) => part[0])
-                  .join('')
-                  .slice(0, 2)
-                  .toUpperCase()}
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--bf-brand-soft)] text-xs font-semibold text-[var(--bf-brand)]">
+                {initials}
               </span>
-              <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-[var(--color-ink)]">
-                  {user.fullName}
-                </p>
-                <p className="truncate text-[11px] text-[var(--color-ink-muted)]">{user.email}</p>
-              </div>
+              {!collapsed && (
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-[var(--bf-text)]">
+                    {user.fullName}
+                  </p>
+                  <p className="truncate text-[11px] text-[var(--bf-text-muted)]">{user.email}</p>
+                </div>
+              )}
             </Link>
           </div>
         )}
       </aside>
 
-      {/* Main column */}
+      {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Mobile header */}
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-ink)] bg-[var(--color-surface)] px-4 py-3 md:hidden">
-          <Link to="/" className="flex items-center gap-2 text-[var(--color-ink)]">
-            <BrandMark className="h-6 w-6" />
-            <span className="text-sm font-bold">BizFlow</span>
-          </Link>
-          <OrgSwitcher />
-          <nav className="flex w-full items-center gap-1 overflow-x-auto pt-1 text-xs">
+        {/* Top Utility Navigation */}
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b border-[var(--bf-border)] bg-[var(--bf-surface)]/95 px-4 backdrop-blur-xs sm:px-6">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setCollapsed((v) => !v)}
+              aria-label="Toggle sidebar"
+              className="hidden rounded-md p-1.5 text-[var(--bf-text-muted)] transition-colors hover:bg-[var(--bf-bg-subtle)] hover:text-[var(--bf-text)] md:inline-flex"
+            >
+              <IconSidebar className="h-4 w-4" />
+            </button>
+            <Link to="/" className="flex items-center gap-2 md:hidden">
+              <BrandMark className="h-6 w-6" />
+            </Link>
+            <nav aria-label="Breadcrumb" className="hidden items-center gap-1.5 text-xs sm:flex">
+              <span className="text-[var(--bf-text-muted)]">{crumb.section}</span>
+              <span className="text-[var(--bf-text-muted)]">/</span>
+              <span className="font-medium text-[var(--bf-text)]">{crumb.page}</span>
+            </nav>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {/* Global Command-K Search */}
+            <button
+              type="button"
+              onClick={() => setCommandOpen(true)}
+              className="flex items-center gap-2 rounded-md border border-[var(--bf-border)] bg-[var(--bf-bg)] px-2.5 py-1.5 text-xs text-[var(--bf-text-muted)] transition-colors hover:border-[var(--bf-border-strong)] hover:text-[var(--bf-text)]"
+            >
+              <IconSearch className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Search or jump to...</span>
+              <kbd className="font-numeric hidden rounded border border-[var(--bf-border)] bg-[var(--bf-surface)] px-1 py-0.2 text-[10px] md:inline">
+                ⌘K
+              </kbd>
+            </button>
+
+            {/* Quick Create Menu */}
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[var(--bf-brand)] px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[var(--bf-brand-hover)]"
+                >
+                  <IconPlus className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">New</span>
+                </button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content align="end">
+                <DropdownMenu.Item onClick={() => navigate('/invoices/new')}>
+                  New Invoice
+                </DropdownMenu.Item>
+                <DropdownMenu.Item onClick={() => navigate('/quotations/new')}>
+                  New Quotation
+                </DropdownMenu.Item>
+                <DropdownMenu.Item onClick={() => navigate('/crm/leads')}>
+                  New Lead
+                </DropdownMenu.Item>
+                <DropdownMenu.Separator />
+                <DropdownMenu.Item onClick={() => navigate('/organizations/new')}>
+                  New Organization
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
+
+            {/* Theme Switcher */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={`Switch to ${themeMode === 'light' ? 'dark' : 'light'} theme`}
+              className="rounded-md border border-[var(--bf-border)] bg-[var(--bf-bg)] p-1.5 text-[var(--bf-text-secondary)] transition-colors hover:bg-[var(--bf-bg-subtle)] hover:text-[var(--bf-text)]"
+            >
+              {themeMode === 'light' ? (
+                <IconMoon className="h-4 w-4" />
+              ) : (
+                <IconSun className="h-4 w-4" />
+              )}
+            </button>
+          </div>
+        </header>
+
+        {/* Mobile navigation strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--bf-border)] bg-[var(--bf-surface)] px-4 py-2 md:hidden">
+          <div className="w-40">
+            <OrgSwitcher />
+          </div>
+          <nav className="flex w-full items-center gap-1 overflow-x-auto text-xs">
             {NAV_GROUPS.flatMap((g) => g.items).map(({ to, label }) => (
               <NavLink
                 key={to}
                 to={to}
                 className={({ isActive }) =>
-                  `shrink-0 border-b-2 px-2.5 py-1.5 font-medium ${
+                  `shrink-0 rounded-md px-2.5 py-1.5 font-medium ${
                     isActive
-                      ? 'border-[var(--color-vermilion)] text-[var(--color-ink)]'
-                      : 'border-transparent text-[var(--color-ink-secondary)]'
+                      ? 'bg-[var(--bf-brand-soft)] text-[var(--bf-brand)]'
+                      : 'text-[var(--bf-text-secondary)]'
                   }`
                 }
               >
@@ -156,12 +291,14 @@ export function AppLayout() {
               </NavLink>
             ))}
           </nav>
-        </header>
+        </div>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 px-5 py-7 sm:px-9 sm:py-9">
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-7 sm:py-8">
           <Outlet />
         </main>
       </div>
+
+      <CommandPalette open={commandOpen} onClose={() => setCommandOpen(false)} />
     </div>
   )
 }

@@ -5,9 +5,14 @@ import { useForm } from 'react-hook-form'
 import { Link, useParams } from 'react-router-dom'
 import { z } from 'zod'
 import { PageHeader } from '../../components/PageHeader.tsx'
+import { StatusBadge } from '../../components/StatusBadge.tsx'
+import { fromPriceAmount } from '../../features/catalog/schemas.ts'
 import { addCustomerContact, addCustomerNote, getCustomer } from '../../features/crm/api.ts'
 import { addContactSchema, type AddContactValues } from '../../features/crm/schemas.ts'
+import { listInvoices } from '../../features/invoicing/api.ts'
+import { listQuotations } from '../../features/quotations/api.ts'
 import { ApiError } from '../../lib/api.ts'
+import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 const addNoteSchema = z.object({
   body: z.string().min(1, 'Note cannot be empty'),
@@ -17,10 +22,21 @@ type AddNoteValues = z.infer<typeof addNoteSchema>
 export function CustomerDetailPage() {
   const { id } = useParams<{ id: string }>()
   const queryClient = useQueryClient()
+  const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
 
   const { data: customer, isLoading } = useQuery({
     queryKey: ['crm', 'customers', 'detail', id],
     queryFn: () => getCustomer(id!),
+  })
+  const { data: allInvoices } = useQuery({
+    queryKey: ['invoices', currentOrganizationId],
+    queryFn: listInvoices,
+    enabled: currentOrganizationId !== null,
+  })
+  const { data: allQuotations } = useQuery({
+    queryKey: ['quotations', currentOrganizationId],
+    queryFn: listQuotations,
+    enabled: currentOrganizationId !== null,
   })
 
   const invalidate = () =>
@@ -55,35 +71,117 @@ export function CustomerDetailPage() {
     formState: { errors: contactErrors },
   } = useForm<AddContactValues>({ resolver: zodResolver(addContactSchema) })
 
-  if (isLoading) return <p className="text-sm text-[var(--color-ink-muted)]">Loading...</p>
+  if (isLoading) return <p className="text-sm text-[var(--bf-text-muted)]">Loading...</p>
   if (!customer) return null
+
+  const customerInvoices = (allInvoices ?? []).filter((inv) => inv.customerId === customer.id)
+  const customerQuotations = (allQuotations ?? []).filter((q) => q.customerId === customer.id)
 
   return (
     <div className="space-y-6">
-      <div className="text-xs text-[var(--color-ink-muted)]">
-        <Link to="/crm/customers" className="hover:text-[var(--color-ink)]">
+      <div className="text-xs text-[var(--bf-text-muted)]">
+        <Link to="/crm/customers" className="hover:text-[var(--bf-text)]">
           ← Customers
         </Link>
       </div>
 
       <PageHeader
-        eyebrow="Customer record"
+        eyebrow="Customer Profile"
         title={customer.name}
         description={`${customer.email ?? 'No email'} · ${customer.phone ?? 'No phone'}`}
       />
 
+      {/* Related Quotations & Invoices */}
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-        <section className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6">
-          <h2 className="text-base font-semibold text-[var(--color-ink)]">Contacts</h2>
-          {customer.contacts.length === 0 ? (
-            <p className="mt-2 text-sm text-[var(--color-ink-muted)]">No contacts yet.</p>
+        <section className="bf-card overflow-hidden">
+          <div className="flex items-center justify-between border-b border-[var(--bf-border)] px-5 py-3">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--bf-text-muted)]">
+              Related Invoices ({customerInvoices.length})
+            </h2>
+            <Link to="/invoices/new" className="text-xs font-medium text-[var(--bf-brand)] hover:underline">
+              + New
+            </Link>
+          </div>
+          {customerInvoices.length === 0 ? (
+            <p className="p-5 text-sm text-[var(--bf-text-muted)]">No invoices for this customer.</p>
           ) : (
-            <ul className="mt-3 divide-y divide-[var(--color-hairline)]">
+            <ul className="divide-y divide-[var(--bf-border)]">
+              {customerInvoices.map((inv) => (
+                <li key={inv.id}>
+                  <Link
+                    to={`/invoices/${inv.id}`}
+                    className="flex items-center justify-between px-5 py-3 text-sm hover:bg-[var(--bf-surface-hover)]"
+                  >
+                    <span className="font-numeric font-medium">
+                      {inv.numberPrefix}
+                      {String(inv.number).padStart(4, '0')}
+                    </span>
+                    <div className="flex items-center gap-2.5">
+                      <StatusBadge tone={inv.status === 'overdue' ? 'danger' : inv.status === 'paid' ? 'success' : 'brand'}>
+                        {inv.status}
+                      </StatusBadge>
+                      <span className="font-numeric text-xs">
+                        {fromPriceAmount(inv.totalAmount)} {inv.currencyCode}
+                      </span>
+                    </div>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="bf-card overflow-hidden">
+          <div className="flex items-center justify-between border-b border-[var(--bf-border)] px-5 py-3">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--bf-text-muted)]">
+              Related Quotations ({customerQuotations.length})
+            </h2>
+            <Link to="/quotations/new" className="text-xs font-medium text-[var(--bf-brand)] hover:underline">
+              + New
+            </Link>
+          </div>
+          {customerQuotations.length === 0 ? (
+            <p className="p-5 text-sm text-[var(--bf-text-muted)]">No quotations for this customer.</p>
+          ) : (
+            <ul className="divide-y divide-[var(--bf-border)]">
+              {customerQuotations.map((q) => (
+                <li key={q.id}>
+                  <Link
+                    to={`/quotations/${q.id}`}
+                    className="flex items-center justify-between px-5 py-3 text-sm hover:bg-[var(--bf-surface-hover)]"
+                  >
+                    <span className="font-numeric font-medium">
+                      Q-{String(q.number).padStart(4, '0')}
+                    </span>
+                    <div className="flex items-center gap-2.5">
+                      <StatusBadge tone={q.status === 'accepted' ? 'success' : 'neutral'}>
+                        {q.status}
+                      </StatusBadge>
+                      <span className="font-numeric text-xs">
+                        {fromPriceAmount(q.totalAmount)} {q.currencyCode}
+                      </span>
+                    </div>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      {/* Contacts & Notes */}
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+        <section className="bf-card p-6">
+          <h2 className="text-sm font-semibold text-[var(--bf-text)]">Contacts</h2>
+          {customer.contacts.length === 0 ? (
+            <p className="mt-2 text-sm text-[var(--bf-text-muted)]">No contacts yet.</p>
+          ) : (
+            <ul className="mt-3 divide-y divide-[var(--bf-border)]">
               {customer.contacts.map((contact) => (
-                <li key={contact.id} className="py-2.5 text-sm text-[var(--color-ink)]">
-                  <span className="font-medium">{contact.fullName}</span>
+                <li key={contact.id} className="py-2.5 text-sm">
+                  <span className="font-medium text-[var(--bf-text)]">{contact.fullName}</span>
                   {contact.email && (
-                    <span className="text-[var(--color-ink-secondary)]"> · {contact.email}</span>
+                    <span className="text-[var(--bf-text-secondary)]"> · {contact.email}</span>
                   )}
                 </li>
               ))}
@@ -91,7 +189,7 @@ export function CustomerDetailPage() {
           )}
 
           <form
-            className="mt-5 flex flex-col gap-3 border-t border-[var(--color-hairline)] pt-5"
+            className="mt-5 flex flex-col gap-3 border-t border-[var(--bf-border)] pt-5"
             onSubmit={handleContactSubmit((values) => contactMutation.mutate(values))}
           >
             {contactMutation.isError && (
@@ -105,7 +203,9 @@ export function CustomerDetailPage() {
             )}
             <TextField.Root placeholder="Contact name" {...registerContact('fullName')} />
             {contactErrors.fullName && (
-              <span className="text-xs text-red-600">{contactErrors.fullName.message}</span>
+              <span className="text-xs text-[var(--bf-danger)]">
+                {contactErrors.fullName.message}
+              </span>
             )}
             <TextField.Root
               type="email"
@@ -118,19 +218,19 @@ export function CustomerDetailPage() {
           </form>
         </section>
 
-        <section className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6">
-          <h2 className="text-base font-semibold text-[var(--color-ink)]">Notes</h2>
+        <section className="bf-card p-6">
+          <h2 className="text-sm font-semibold text-[var(--bf-text)]">Activity Notes</h2>
           {customer.notes.length === 0 ? (
-            <p className="mt-2 text-sm text-[var(--color-ink-muted)]">No notes yet.</p>
+            <p className="mt-2 text-sm text-[var(--bf-text-muted)]">No notes yet.</p>
           ) : (
             <ul className="mt-3 flex flex-col gap-3">
               {customer.notes.map((note) => (
                 <li
                   key={note.id}
-                  className="border border-[var(--color-hairline)] bg-[var(--color-paper)]/60 p-3.5 text-sm text-[var(--color-ink)]"
+                  className="rounded-md border border-[var(--bf-border)] bg-[var(--bf-bg)] p-3.5 text-sm"
                 >
-                  <p className="leading-relaxed">{note.body}</p>
-                  <p className="font-numeric mt-1.5 text-[11px] text-[var(--color-ink-muted)]">
+                  <p className="leading-relaxed text-[var(--bf-text)]">{note.body}</p>
+                  <p className="font-numeric mt-1.5 text-[11px] text-[var(--bf-text-muted)]">
                     {new Date(note.createdAt).toLocaleString()}
                   </p>
                 </li>
@@ -139,7 +239,7 @@ export function CustomerDetailPage() {
           )}
 
           <form
-            className="mt-5 flex flex-col gap-3 border-t border-[var(--color-hairline)] pt-5"
+            className="mt-5 flex flex-col gap-3 border-t border-[var(--bf-border)] pt-5"
             onSubmit={handleNoteSubmit((values) => noteMutation.mutate(values.body))}
           >
             {noteMutation.isError && (
@@ -152,13 +252,13 @@ export function CustomerDetailPage() {
               </Callout.Root>
             )}
             <textarea
-              className="border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] p-2.5 text-sm text-[var(--color-ink)] outline-none focus:border-[var(--color-pine)]"
+              className="rounded-md border border-[var(--bf-border-strong)] bg-[var(--bf-surface)] p-2.5 text-sm text-[var(--bf-text)] outline-none focus:border-[var(--bf-brand)]"
               rows={3}
               placeholder="Add a note..."
               {...registerNote('body')}
             />
             {noteErrors.body && (
-              <span className="text-xs text-red-600">{noteErrors.body.message}</span>
+              <span className="text-xs text-[var(--bf-danger)]">{noteErrors.body.message}</span>
             )}
             <Button type="submit" size="2" className="w-fit" disabled={noteMutation.isPending}>
               Add note

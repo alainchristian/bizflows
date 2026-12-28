@@ -7,11 +7,21 @@ export function BrandMark({ className = 'h-7 w-7' }: { className?: string }) {
       className={className}
       aria-hidden="true"
     >
-      <rect width="28" height="28" fill="#111110" />
-      <rect x="3" y="3" width="22" height="22" stroke="#F5F2EB" strokeWidth="1" strokeOpacity="0.35" />
-      <path d="M8 7.5H15.5C17.4 7.5 18.75 8.8 18.75 10.6C18.75 12.4 17.4 13.7 15.5 13.7H8V7.5Z" stroke="#F5F2EB" strokeWidth="1.6" />
-      <path d="M8 13.7H16.8C18.8 13.7 20.25 15.05 20.25 17C20.25 18.95 18.8 20.3 16.8 20.3H8V13.7Z" stroke="#F5F2EB" strokeWidth="1.6" />
-      <rect x="20" y="5" width="3" height="3" fill="#C43A22" />
+      <rect width="28" height="28" rx="7" fill="#2563EB" />
+      <path
+        d="M8.5 8H15.25C17.0449 8 18.5 9.45507 18.5 11.25C18.5 13.0449 17.0449 14.5 15.25 14.5H8.5V8Z"
+        stroke="#FFFFFF"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M8.5 14.5H16.5C18.433 14.5 20 16.067 20 18C20 19.933 18.433 21.5 16.5 21.5H8.5V14.5Z"
+        fill="#FFFFFF"
+        fillOpacity="0.2"
+        stroke="#FFFFFF"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
     </svg>
   )
 }

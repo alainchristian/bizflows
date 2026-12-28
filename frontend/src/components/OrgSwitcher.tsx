@@ -30,7 +30,7 @@ export function OrgSwitcher() {
     return (
       <Link
         to="/organizations/new"
-        className="inline-flex items-center text-sm font-medium text-[var(--color-pine)] hover:underline"
+        className="inline-flex items-center text-xs font-medium text-[var(--bf-brand)] hover:underline"
       >
         Create an organization
       </Link>

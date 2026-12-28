@@ -16,7 +16,7 @@ describe('App', () => {
 
     expect(
       screen.getByRole('heading', {
-        name: /the ledger for studios that bill with discipline/i,
+        name: /financial precision for every client engagement/i,
       }),
     ).toBeInTheDocument()
   })

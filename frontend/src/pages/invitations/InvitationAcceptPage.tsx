@@ -27,24 +27,24 @@ export function InvitationAcceptPage() {
   if (!isAuthenticated) {
     return (
       <div>
-        <p className="font-numeric text-[11px] uppercase tracking-[0.14em] text-[var(--color-vermilion)]">
+        <p className="font-numeric text-[11px] uppercase tracking-[0.14em] text-[var(--bf-brand)]">
           Team invitation
         </p>
-        <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-[var(--color-ink)]">
+        <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-[var(--bf-text)]">
           You've been invited
         </h1>
-        <p className="mt-2 text-sm leading-relaxed text-[var(--color-ink-secondary)]">
+        <p className="mt-2 text-sm leading-relaxed text-[var(--bf-text-secondary)]">
           Log in or create an account to accept this invitation and join the organization.
         </p>
         <div className="mt-6 flex items-center gap-3">
           <Link
-            className="inline-flex flex-1 items-center justify-center bg-[var(--color-vermilion)] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[var(--color-vermilion-hover)]"
+            className="inline-flex flex-1 items-center justify-center bg-[var(--bf-brand)] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[var(--bf-brand-hover)]"
             to="/login"
           >
             Log in
           </Link>
           <Link
-            className="inline-flex flex-1 items-center justify-center border border-[var(--color-hairline-strong)] px-4 py-2.5 text-sm font-medium text-[var(--color-ink)] transition-colors hover:bg-[var(--color-paper)]"
+            className="inline-flex flex-1 items-center justify-center border border-[var(--bf-border-strong)] px-4 py-2.5 text-sm font-medium text-[var(--bf-text)] transition-colors hover:bg-[var(--bf-bg)]"
             to="/register"
           >
             Sign up
@@ -56,13 +56,13 @@ export function InvitationAcceptPage() {
 
   return (
     <div>
-      <p className="font-numeric text-[11px] uppercase tracking-[0.14em] text-[var(--color-vermilion)]">
+      <p className="font-numeric text-[11px] uppercase tracking-[0.14em] text-[var(--bf-brand)]">
         Team invitation
       </p>
-      <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-[var(--color-ink)]">
+      <h1 className="mt-1.5 text-2xl font-semibold tracking-tight text-[var(--bf-text)]">
         You've been invited
       </h1>
-      <p className="mt-2 text-sm text-[var(--color-ink-secondary)]">
+      <p className="mt-2 text-sm text-[var(--bf-text-secondary)]">
         Accept below to join this organization and switch your active workspace.
       </p>
 

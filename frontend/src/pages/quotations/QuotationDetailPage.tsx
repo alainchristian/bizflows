@@ -1,10 +1,10 @@
-import { Badge, Button, Callout, Table } from '@radix-ui/themes'
+import { Button, Callout, Table } from '@radix-ui/themes'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { getCustomer } from '../../features/crm/api.ts'
+import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
 import { fromPriceAmount } from '../../features/catalog/schemas.ts'
+import { getCustomer } from '../../features/crm/api.ts'
 import { convertQuotationToInvoice } from '../../features/invoicing/api.ts'
-import { fromRateBasisPoints } from '../../features/tax/schemas.ts'
 import {
   acceptQuotation,
   expireQuotation,
@@ -14,14 +14,15 @@ import {
   sendQuotation,
   type QuotationStatus,
 } from '../../features/quotations/api.ts'
+import { fromRateBasisPoints } from '../../features/tax/schemas.ts'
 import { ApiError } from '../../lib/api.ts'
 
-const STATUS_COLOR: Record<QuotationStatus, 'gray' | 'blue' | 'green' | 'red' | 'amber'> = {
-  draft: 'gray',
-  sent: 'blue',
-  accepted: 'green',
-  rejected: 'red',
-  expired: 'amber',
+const STATUS_TONE: Record<QuotationStatus, StatusTone> = {
+  draft: 'neutral',
+  sent: 'brand',
+  accepted: 'success',
+  rejected: 'danger',
+  expired: 'warning',
 }
 
 export function QuotationDetailPage() {
@@ -34,7 +35,6 @@ export function QuotationDetailPage() {
     queryFn: () => getQuotation(id!),
     enabled: !!id,
   })
-
   const { data: customer } = useQuery({
     queryKey: ['crm', 'customers', quotation?.customerId],
     queryFn: () => getCustomer(quotation!.customerId),
@@ -47,12 +47,10 @@ export function QuotationDetailPage() {
   const acceptMutation = useMutation({ mutationFn: () => acceptQuotation(id!), onSuccess: invalidate })
   const rejectMutation = useMutation({ mutationFn: () => rejectQuotation(id!), onSuccess: invalidate })
   const expireMutation = useMutation({ mutationFn: () => expireQuotation(id!), onSuccess: invalidate })
-
   const pdfMutation = useMutation({
     mutationFn: () => getQuotationPdfUrl(id!),
     onSuccess: ({ url }) => window.open(url, '_blank', 'noopener,noreferrer'),
   })
-
   const convertMutation = useMutation({
     mutationFn: () => convertQuotationToInvoice(id!),
     onSuccess: (invoice) => navigate(`/invoices/${invoice.id}`),
@@ -67,13 +65,13 @@ export function QuotationDetailPage() {
   ].find((m) => m.isError)
 
   if (isLoading || !quotation) {
-    return <p className="text-sm text-[var(--color-ink-muted)]">Loading...</p>
+    return <p className="text-sm text-[var(--bf-text-muted)]">Loading...</p>
   }
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <div className="text-xs text-[var(--color-ink-muted)]">
-        <Link to="/quotations" className="hover:text-[var(--color-ink)]">
+      <div className="text-xs text-[var(--bf-text-muted)]">
+        <Link to="/quotations" className="hover:text-[var(--bf-text)]">
           ← Quotations
         </Link>
       </div>
@@ -88,37 +86,68 @@ export function QuotationDetailPage() {
         </Callout.Root>
       )}
 
-      {/* Editorial document sheet */}
-      <div className="overflow-hidden border-2 border-[var(--color-ink)] bg-[var(--color-surface)] shadow-[0_16px_40px_-30px_rgba(20,21,19,0.2)]">
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--color-hairline)] bg-[var(--color-paper)]/60 px-6 py-5">
+      <div className="bf-card overflow-hidden">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--bf-border)] bg-[var(--bf-bg)]/60 px-6 py-5">
           <div>
-            <p className="font-numeric text-[11px] uppercase tracking-[0.14em] text-[var(--color-ink-muted)]">
+            <p className="text-xs font-medium uppercase tracking-wider text-[var(--bf-brand)]">
               Quotation
             </p>
-            <h1 className="font-numeric mt-0.5 text-2xl font-semibold text-[var(--color-ink)]">
-              Quotation Q-{String(quotation.number).padStart(4, '0')}
-            </h1>
-            <p className="mt-1 text-sm text-[var(--color-ink-secondary)]">
-              Customer: <span className="font-medium text-[var(--color-ink)]">{customer?.name ?? '…'}</span>
+            <div className="mt-1 flex items-center gap-3">
+              <h1 className="font-numeric text-2xl font-semibold text-[var(--bf-text)]">
+                Quotation Q-{String(quotation.number).padStart(4, '0')}
+              </h1>
+              <StatusBadge tone={STATUS_TONE[quotation.status]}>{quotation.status}</StatusBadge>
+            </div>
+            <p className="mt-1.5 text-sm text-[var(--bf-text-secondary)]">
+              Customer:{' '}
+              {customer ? (
+                <Link
+                  to={`/crm/customers/${customer.id}`}
+                  className="font-medium text-[var(--bf-brand)] hover:underline"
+                >
+                  {customer.name}
+                </Link>
+              ) : (
+                '…'
+              )}
               {quotation.validUntil ? ` · Valid until ${quotation.validUntil}` : ''}
             </p>
           </div>
-          <Badge size="2" color={STATUS_COLOR[quotation.status]}>
-            {quotation.status}
-          </Badge>
+          <div className="flex flex-wrap gap-2">
+            {quotation.pdfStorageKey && (
+              <Button
+                variant="outline"
+                color="gray"
+                onClick={() => pdfMutation.mutate()}
+                disabled={pdfMutation.isPending}
+              >
+                {pdfMutation.isPending ? 'Preparing PDF...' : 'Download PDF'}
+              </Button>
+            )}
+            {quotation.status === 'draft' && (
+              <Button onClick={() => sendMutation.mutate()} disabled={sendMutation.isPending}>
+                {sendMutation.isPending ? 'Sending...' : 'Send to customer'}
+              </Button>
+            )}
+            {quotation.status === 'accepted' && (
+              <Button onClick={() => convertMutation.mutate()} disabled={convertMutation.isPending}>
+                {convertMutation.isPending ? 'Converting...' : 'Convert to invoice'}
+              </Button>
+            )}
+          </div>
         </div>
 
         <div className="p-6">
           {quotation.notes && (
-            <p className="mb-6 border border-[var(--color-hairline)] bg-[var(--color-paper)]/60 p-3.5 text-sm whitespace-pre-wrap text-[var(--color-ink-secondary)]">
+            <p className="mb-6 rounded-md border border-[var(--bf-border)] bg-[var(--bf-bg)] p-3.5 text-sm whitespace-pre-wrap text-[var(--bf-text-secondary)]">
               {quotation.notes}
             </p>
           )}
 
-          <div className="overflow-x-auto border border-[var(--color-hairline)]">
+          <div className="overflow-x-auto rounded-lg border border-[var(--bf-border)]">
             <Table.Root>
               <Table.Header>
-                <Table.Row className="bg-[var(--color-paper)]/70">
+                <Table.Row className="bg-[var(--bf-bg)]/80">
                   <Table.ColumnHeaderCell>Item</Table.ColumnHeaderCell>
                   <Table.ColumnHeaderCell>Qty</Table.ColumnHeaderCell>
                   <Table.ColumnHeaderCell>Unit price</Table.ColumnHeaderCell>
@@ -134,7 +163,7 @@ export function QuotationDetailPage() {
                     <Table.Cell className="font-numeric">
                       {fromPriceAmount(item.unitPriceAmount)} {quotation.currencyCode}
                     </Table.Cell>
-                    <Table.Cell className="font-numeric text-[var(--color-ink-secondary)]">
+                    <Table.Cell className="font-numeric text-[var(--bf-text-muted)]">
                       {item.taxRuleName
                         ? `${item.taxRuleName} (${fromRateBasisPoints(item.taxRateBasisPoints)}%)`
                         : '—'}
@@ -148,7 +177,7 @@ export function QuotationDetailPage() {
             </Table.Root>
           </div>
 
-          <div className="mt-6 flex flex-col items-end gap-1.5 text-sm text-[var(--color-ink-secondary)]">
+          <div className="mt-6 flex flex-col items-end gap-1.5 text-sm text-[var(--bf-text-secondary)]">
             <div className="flex w-64 justify-between">
               <span>Subtotal</span>
               <span className="font-numeric">
@@ -161,7 +190,7 @@ export function QuotationDetailPage() {
                 {fromPriceAmount(quotation.taxTotalAmount)} {quotation.currencyCode}
               </span>
             </div>
-            <div className="mt-1 flex w-64 justify-between border-t border-[var(--color-hairline)] pt-2 text-base font-semibold text-[var(--color-ink)]">
+            <div className="mt-1 flex w-64 justify-between border-t border-[var(--bf-border)] pt-2 text-base font-semibold text-[var(--bf-text)]">
               <span>Total</span>
               <span className="font-numeric">
                 {fromPriceAmount(quotation.totalAmount)} {quotation.currencyCode}
@@ -170,46 +199,33 @@ export function QuotationDetailPage() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 border-t border-[var(--color-hairline)] bg-[var(--color-paper)]/50 px-6 py-4">
-          {quotation.status === 'draft' && (
-            <Button onClick={() => sendMutation.mutate()} disabled={sendMutation.isPending}>
-              {sendMutation.isPending ? 'Sending...' : 'Send to customer'}
+        {quotation.status === 'sent' && (
+          <div className="flex flex-wrap items-center gap-2.5 border-t border-[var(--bf-border)] bg-[var(--bf-bg)]/50 px-6 py-4">
+            <Button
+              color="green"
+              onClick={() => acceptMutation.mutate()}
+              disabled={acceptMutation.isPending}
+            >
+              Mark accepted
             </Button>
-          )}
-          {quotation.status === 'sent' && (
-            <>
-              <Button color="green" onClick={() => acceptMutation.mutate()} disabled={acceptMutation.isPending}>
-                Mark accepted
-              </Button>
-              <Button color="red" onClick={() => rejectMutation.mutate()} disabled={rejectMutation.isPending}>
-                Mark rejected
-              </Button>
-              <Button
-                variant="soft"
-                color="amber"
-                onClick={() => expireMutation.mutate()}
-                disabled={expireMutation.isPending}
-              >
-                Mark expired
-              </Button>
-            </>
-          )}
-          {quotation.pdfStorageKey && (
-            <Button variant="soft" onClick={() => pdfMutation.mutate()} disabled={pdfMutation.isPending}>
-              {pdfMutation.isPending ? 'Preparing PDF...' : 'Download PDF'}
+            <Button
+              color="red"
+              variant="soft"
+              onClick={() => rejectMutation.mutate()}
+              disabled={rejectMutation.isPending}
+            >
+              Mark rejected
             </Button>
-          )}
-          {quotation.status === 'accepted' && (
             <Button
               variant="soft"
-              color="jade"
-              onClick={() => convertMutation.mutate()}
-              disabled={convertMutation.isPending}
+              color="amber"
+              onClick={() => expireMutation.mutate()}
+              disabled={expireMutation.isPending}
             >
-              {convertMutation.isPending ? 'Converting...' : 'Convert to invoice'}
+              Mark expired
             </Button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   )

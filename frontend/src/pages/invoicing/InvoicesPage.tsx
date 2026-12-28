@@ -1,27 +1,39 @@
-import { Badge, Button } from '@radix-ui/themes'
+import { Button } from '@radix-ui/themes'
 import { useQuery } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { DataTable } from '../../components/DataTable.tsx'
 import { MetricStrip } from '../../components/MetricStrip.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
+import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
 import { fromPriceAmount } from '../../features/catalog/schemas.ts'
 import { listCustomers } from '../../features/crm/api.ts'
 import { listInvoices, type Invoice, type InvoiceStatus } from '../../features/invoicing/api.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
-const STATUS_COLOR: Record<InvoiceStatus, 'gray' | 'blue' | 'amber' | 'green' | 'red'> = {
-  draft: 'gray',
-  sent: 'blue',
-  partially_paid: 'amber',
-  paid: 'green',
-  overdue: 'red',
-  void: 'gray',
+const STATUS_TONE: Record<InvoiceStatus, StatusTone> = {
+  draft: 'neutral',
+  sent: 'brand',
+  partially_paid: 'warning',
+  paid: 'success',
+  overdue: 'danger',
+  void: 'neutral',
 }
+
+const FILTER_OPTIONS: { value: 'all' | InvoiceStatus; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'draft', label: 'Draft' },
+  { value: 'sent', label: 'Sent' },
+  { value: 'overdue', label: 'Overdue' },
+  { value: 'paid', label: 'Paid' },
+  { value: 'void', label: 'Void' },
+]
 
 export function InvoicesPage() {
   const navigate = useNavigate()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
+  const [statusFilter, setStatusFilter] = useState<'all' | InvoiceStatus>('all')
 
   const { data: invoices, isLoading } = useQuery({
     queryKey: ['invoices', currentOrganizationId],
@@ -48,31 +60,37 @@ export function InvoicesPage() {
     {
       header: 'Status',
       accessorKey: 'status',
-      cell: (c) => (
-        <Badge color={STATUS_COLOR[c.getValue() as InvoiceStatus]}>{c.getValue() as string}</Badge>
-      ),
+      cell: (c) => {
+        const s = c.getValue() as InvoiceStatus
+        return <StatusBadge tone={STATUS_TONE[s]}>{s}</StatusBadge>
+      },
     },
     {
       header: 'Due date',
       accessorKey: 'dueDate',
-      cell: (c) => <span className="font-numeric">{c.getValue() as string}</span>,
+      cell: (c) => (
+        <span className="font-numeric text-xs text-[var(--bf-text-secondary)]">
+          {c.getValue() as string}
+        </span>
+      ),
     },
     {
       header: 'Total',
       accessorFn: (invoice) => `${fromPriceAmount(invoice.totalAmount)} ${invoice.currencyCode}`,
-      cell: (c) => <span className="font-numeric">{c.getValue() as string}</span>,
+      cell: (c) => <span className="font-numeric font-medium">{c.getValue() as string}</span>,
     },
   ]
 
   if (currentOrganizationId === null) {
     return (
-      <div className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6 text-sm text-[var(--color-ink-secondary)]">
+      <div className="bf-card p-6 text-sm text-[var(--bf-text-secondary)]">
         Create or select an organization first.
       </div>
     )
   }
 
   const all = invoices ?? []
+  const filtered = statusFilter === 'all' ? all : all.filter((i) => i.status === statusFilter)
   const currency = all[0]?.currencyCode ?? 'USD'
   const totalBilled = all
     .filter((i) => i.status !== 'void')
@@ -88,7 +106,7 @@ export function InvoicesPage() {
       <PageHeader
         eyebrow="Sales & Billing"
         title="Invoices"
-        description="Sequentially numbered client invoices with automatic overdue tracking and credit notes."
+        description="Sequentially numbered client invoices with automated overdue tracking and credit notes."
         actions={<Button onClick={() => navigate('/invoices/new')}>New invoice</Button>}
       />
 
@@ -96,11 +114,11 @@ export function InvoicesPage() {
         <MetricStrip
           items={[
             { label: 'Total Billed', value: fromPriceAmount(totalBilled), unit: currency },
-            { label: 'Outstanding', value: fromPriceAmount(outstanding), unit: currency },
+            { label: 'Outstanding', value: fromPriceAmount(outstanding), unit: currency, accent: 'brand' },
             {
               label: 'Overdue',
               value: String(overdueCount),
-              accent: overdueCount > 0 ? 'vermilion' : 'pine',
+              accent: overdueCount > 0 ? 'danger' : 'success',
             },
             { label: 'Drafts', value: String(draftCount) },
           ]}
@@ -108,14 +126,32 @@ export function InvoicesPage() {
       )}
 
       <div>
-        {isLoading && <p className="text-sm text-[var(--color-ink-muted)]">Loading...</p>}
+        {isLoading && <p className="text-sm text-[var(--bf-text-muted)]">Loading...</p>}
         {invoices && (
           <DataTable
             columns={columns}
-            data={invoices}
+            data={filtered}
             searchPlaceholder="Search invoices..."
             emptyMessage="No invoices yet."
             onRowClick={(invoice) => navigate(`/invoices/${invoice.id}`)}
+            toolbarExtra={
+              <div className="flex flex-wrap items-center gap-1">
+                {FILTER_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setStatusFilter(opt.value)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                      statusFilter === opt.value
+                        ? 'bg-[var(--bf-brand-soft)] text-[var(--bf-brand)]'
+                        : 'text-[var(--bf-text-secondary)] hover:bg-[var(--bf-bg-subtle)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            }
           />
         )}
       </div>

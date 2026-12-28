@@ -52,11 +52,11 @@ export function LineItemTable<T extends LineItemsFormValues>({
   const subtotalPreview = fields.reduce((sum, _field, index) => sum + (lineAmount(index) ?? 0), 0)
 
   return (
-    <div className="overflow-hidden border border-[var(--color-ink)] bg-[var(--color-surface)]">
+    <div className="overflow-hidden rounded-lg border border-[var(--bf-border)] bg-[var(--bf-surface)]">
       <div className="overflow-x-auto">
         <Table.Root>
           <Table.Header>
-            <Table.Row className="bg-[var(--color-paper)]/70">
+            <Table.Row className="bg-[var(--bf-bg)]/80">
               <Table.ColumnHeaderCell>Item</Table.ColumnHeaderCell>
               <Table.ColumnHeaderCell>Qty</Table.ColumnHeaderCell>
               <Table.ColumnHeaderCell>Line amount</Table.ColumnHeaderCell>
@@ -90,7 +90,7 @@ export function LineItemTable<T extends LineItemsFormValues>({
                     )}
                   />
                   {itemErrors?.[index]?.catalogItemId && (
-                    <div className="mt-1 text-xs text-red-600">
+                    <div className="mt-1 text-xs text-red-500">
                       {itemErrors[index]?.catalogItemId?.message}
                     </div>
                   )}
@@ -103,12 +103,12 @@ export function LineItemTable<T extends LineItemsFormValues>({
                     {...register(`items.${index}.quantity` as FieldPath<T>)}
                   />
                   {itemErrors?.[index]?.quantity && (
-                    <div className="mt-1 text-xs text-red-600">
+                    <div className="mt-1 text-xs text-red-500">
                       {itemErrors[index]?.quantity?.message}
                     </div>
                   )}
                 </Table.Cell>
-                <Table.Cell className="font-numeric text-sm">
+                <Table.Cell className="font-numeric text-sm text-[var(--bf-text)]">
                   {lineAmount(index) !== null
                     ? `${fromPriceAmount(lineAmount(index)!)} ${currencyCode}`
                     : '—'}
@@ -129,9 +129,9 @@ export function LineItemTable<T extends LineItemsFormValues>({
                 </Table.Cell>
               </Table.Row>
             ))}
-            <Table.Row className="bg-[var(--color-paper)]/50">
+            <Table.Row className="bg-[var(--bf-bg)]/50">
               <Table.Cell colSpan={2} />
-              <Table.Cell className="font-numeric text-sm font-medium text-[var(--color-ink)]">
+              <Table.Cell className="font-numeric text-sm font-medium text-[var(--bf-text)]">
                 Subtotal (preview): {fromPriceAmount(subtotalPreview)} {currencyCode}
               </Table.Cell>
               <Table.Cell />
@@ -141,11 +141,11 @@ export function LineItemTable<T extends LineItemsFormValues>({
       </div>
 
       {typeof itemErrors?.message === 'string' && (
-        <div className="px-4 pt-2 text-xs text-red-600">{itemErrors.message}</div>
+        <div className="px-4 pt-2 text-xs text-red-500">{itemErrors.message}</div>
       )}
 
       {!disabled && (
-        <div className="border-t border-[var(--color-hairline)] bg-[var(--color-paper)]/40 px-4 py-3">
+        <div className="border-t border-[var(--bf-border)] bg-[var(--bf-bg)]/40 px-4 py-3">
           <Button
             type="button"
             variant="soft"

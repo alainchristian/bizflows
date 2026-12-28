@@ -79,7 +79,7 @@ export function TeamPage() {
 
   if (currentOrganizationId === null) {
     return (
-      <div className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6 text-sm text-[var(--color-ink-secondary)]">
+      <div className="bf-card p-6 text-sm text-[var(--bf-text-secondary)]">
         Create or select an organization first.
       </div>
     )
@@ -93,17 +93,17 @@ export function TeamPage() {
         description="Manage organization members, role permissions, and pending invitations."
       />
 
-      <section className="overflow-hidden border border-[var(--color-ink)] bg-[var(--color-surface)]">
-        <div className="border-b border-[var(--color-hairline)] px-5 py-3.5">
-          <h2 className="text-sm font-semibold text-[var(--color-ink)]">Members</h2>
+      <section className="overflow-hidden bf-card">
+        <div className="border-b border-[var(--bf-border)] px-5 py-3.5">
+          <h2 className="text-sm font-semibold text-[var(--bf-text)]">Members</h2>
         </div>
         {membersLoading && (
-          <p className="p-5 text-sm text-[var(--color-ink-muted)]">Loading...</p>
+          <p className="p-5 text-sm text-[var(--bf-text-muted)]">Loading...</p>
         )}
         {members && (
           <Table.Root>
             <Table.Header>
-              <Table.Row className="bg-[var(--color-paper)]/70">
+              <Table.Row className="bg-[var(--bf-bg)]/70">
                 <Table.ColumnHeaderCell>Name</Table.ColumnHeaderCell>
                 <Table.ColumnHeaderCell>Email</Table.ColumnHeaderCell>
                 <Table.ColumnHeaderCell>Role</Table.ColumnHeaderCell>
@@ -114,7 +114,7 @@ export function TeamPage() {
               {members.map((member) => (
                 <Table.Row key={member.membershipId}>
                   <Table.Cell className="font-medium">{member.fullName}</Table.Cell>
-                  <Table.Cell className="text-[var(--color-ink-secondary)]">
+                  <Table.Cell className="text-[var(--bf-text-secondary)]">
                     {member.email}
                   </Table.Cell>
                   <Table.Cell>
@@ -173,23 +173,23 @@ export function TeamPage() {
 
       {canManageTeam(myRole) && (
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-          <section className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6">
-            <h2 className="text-base font-semibold text-[var(--color-ink)]">
+          <section className="bf-card p-6">
+            <h2 className="text-base font-semibold text-[var(--bf-text)]">
               Pending invitations
             </h2>
             {invitations && invitations.length === 0 && (
-              <p className="mt-2 text-sm text-[var(--color-ink-muted)]">No pending invitations.</p>
+              <p className="mt-2 text-sm text-[var(--bf-text-muted)]">No pending invitations.</p>
             )}
             {invitations && invitations.length > 0 && (
-              <ul className="mt-3 divide-y divide-[var(--color-hairline)]">
+              <ul className="mt-3 divide-y divide-[var(--bf-border)]">
                 {invitations.map((invitation) => (
                   <li
                     key={invitation.id}
-                    className="flex items-center justify-between gap-3 py-2.5 text-sm text-[var(--color-ink)]"
+                    className="flex items-center justify-between gap-3 py-2.5 text-sm text-[var(--bf-text)]"
                   >
                     <span>
                       {invitation.email}{' '}
-                      <span className="text-[var(--color-ink-muted)]">({invitation.role})</span>
+                      <span className="text-[var(--bf-text-muted)]">({invitation.role})</span>
                     </span>
                     <Button
                       variant="soft"
@@ -205,8 +205,8 @@ export function TeamPage() {
             )}
           </section>
 
-          <section className="border border-[var(--color-ink)] bg-[var(--color-surface)] p-6">
-            <h2 className="text-base font-semibold text-[var(--color-ink)]">Invite a teammate</h2>
+          <section className="bf-card p-6">
+            <h2 className="text-base font-semibold text-[var(--bf-text)]">Invite a teammate</h2>
             <form
               className="mt-4 flex flex-col gap-4"
               onSubmit={handleSubmit((values) => {
@@ -228,7 +228,7 @@ export function TeamPage() {
                 </Callout.Root>
               )}
 
-              <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+              <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
                 Email
                 <TextField.Root type="email" {...register('email')} />
                 {errors.email && (
@@ -236,7 +236,7 @@ export function TeamPage() {
                 )}
               </label>
 
-              <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--color-ink)]">
+              <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
                 Role
                 <Controller
                   control={control}
