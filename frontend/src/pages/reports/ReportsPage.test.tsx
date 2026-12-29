@@ -13,6 +13,7 @@ vi.mock('../../features/organizations/api.ts', () => ({
 }))
 
 vi.mock('../../features/reports/api.ts', () => ({
+  exportReportCsv: vi.fn(),
   getRevenueReport: vi.fn(),
   getCollectionsReport: vi.fn(),
   getReceivablesReport: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock('../../features/reports/ReportCharts.tsx', () => ({
 
 import { listMyOrganizations } from '../../features/organizations/api.ts'
 import {
+  exportReportCsv,
   getCollectionsReport,
   getCustomerPerformanceReport,
   getReceivablesAgingReport,
@@ -313,6 +315,7 @@ describe('ReportsPage', () => {
       },
     ])
 
+    vi.mocked(exportReportCsv).mockResolvedValue(undefined)
     vi.mocked(getRevenueReport).mockResolvedValue(revenueFixture)
     vi.mocked(getCollectionsReport).mockResolvedValue(collectionsFixture)
     vi.mocked(getReceivablesReport).mockResolvedValue(receivablesFixture)
@@ -717,5 +720,48 @@ describe('ReportsPage', () => {
     await waitFor(() => {
       expect(screen.queryByRole('status')).not.toBeInTheDocument()
     })
+  })
+
+  it('B2: Export CSV sends active filters (including customer search), disables during custom range or while running, and displays errors', async () => {
+    renderReports('/reports?tab=customers&currency=RWF&preset=last_month')
+    expect(await screen.findByText('Kigali Traders')).toBeInTheDocument()
+
+    // Type search text and click Export CSV
+    await userEvent.type(screen.getByLabelText('Search customers'), 'Kigali')
+    await userEvent.click(screen.getByRole('button', { name: 'Export CSV' }))
+
+    expect(exportReportCsv).toHaveBeenCalledWith(
+      'customers',
+      expect.objectContaining({
+        preset: 'last_month',
+        currencyCode: 'RWF',
+        search: 'Kigali',
+        sortBy: 'totalInvoiced',
+        sortDir: 'desc',
+      }),
+    )
+
+    // Custom range incomplete -> Export CSV button is disabled
+    await userEvent.selectOptions(screen.getByLabelText('Date preset'), 'custom')
+    expect(screen.getByRole('button', { name: 'Export CSV' })).toBeDisabled()
+
+    // Receivables tab has two export buttons: invoices and aging
+    await userEvent.click(screen.getByRole('tab', { name: 'Receivables' }))
+    expect(await screen.findByText('31–60 days')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Export invoices CSV' }))
+    expect(exportReportCsv).toHaveBeenCalledWith(
+      'receivables',
+      expect.objectContaining({ currencyCode: 'RWF' }),
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Export aging CSV' }))
+    expect(exportReportCsv).toHaveBeenCalledWith(
+      'receivables_aging',
+      expect.objectContaining({ currencyCode: 'RWF' }),
+    )
+
+    // Export failure displays error message
+    vi.mocked(exportReportCsv).mockRejectedValueOnce(new ApiError('Export failed on server', 500))
+    await userEvent.click(screen.getByRole('button', { name: 'Export invoices CSV' }))
+    expect(await screen.findByText(/Export failed on server/i)).toBeInTheDocument()
   })
 })

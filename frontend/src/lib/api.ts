@@ -159,3 +159,89 @@ export async function apiRequest<T>(
 
   return payload as T
 }
+
+function parseFilenameFromContentDisposition(header: string | null, fallback: string): string {
+  if (!header) return fallback
+  const match = /filename="([^"]+)"/i.exec(header) ?? /filename=([^\s;]+)/i.exec(header)
+  return match?.[1]?.trim() || fallback
+}
+
+/**
+ * Authenticated binary/file download helper using the exact same auth header,
+ * X-Organization-Id header, and 401 token-refresh path as `apiRequest`.
+ * Tokens and org IDs are never placed in the URL.
+ */
+export async function apiDownloadBlob(
+  path: string,
+  {
+    auth = true,
+    org = true,
+    fallbackFilename = 'export.csv',
+  }: { auth?: boolean; org?: boolean; fallbackFilename?: string } = {},
+): Promise<{ blob: Blob; filename: string }> {
+  const execute = async (overrideToken?: string) => {
+    const headers: Record<string, string> = {}
+
+    if (auth) {
+      const token = overrideToken ?? useAuthStore.getState().accessToken
+      if (token) headers.Authorization = `Bearer ${token}`
+    }
+
+    if (org) {
+      const organizationId = useOrganizationStore.getState().currentOrganizationId
+      if (organizationId) headers['X-Organization-Id'] = organizationId
+    }
+
+    return fetch(`${API_URL}${path}`, {
+      method: 'GET',
+      headers,
+    })
+  }
+
+  let response = await execute()
+
+  if (response.status === 401 && auth) {
+    const refresh = await refreshAccessToken()
+    if (refresh.status === 'ok') {
+      response = await execute(refresh.accessToken)
+    } else if (refresh.status === 'rejected') {
+      useAuthStore.getState().clearAuth()
+      useOrganizationStore.getState().clearCurrentOrganizationId()
+    } else {
+      throw new ApiError(refresh.message, refresh.httpStatus)
+    }
+  }
+
+  if (!response.ok) {
+    const text = await response.text()
+    let payload: Record<string, unknown> | undefined
+    try {
+      payload = text ? (JSON.parse(text) as Record<string, unknown>) : undefined
+    } catch {
+      payload = undefined
+    }
+    const code = typeof payload?.code === 'string' ? payload.code : undefined
+    const rawMsg = payload?.message
+    const parsedMessage = Array.isArray(rawMsg)
+      ? rawMsg.join('; ')
+      : typeof rawMsg === 'string'
+        ? rawMsg
+        : response.statusText || 'Export failed'
+    const message =
+      response.status === 429
+        ? RATE_LIMIT_MESSAGE
+        : code === ORGANIZATION_SUSPENDED_CODE
+          ? ORGANIZATION_SUSPENDED_MESSAGE
+          : code === SUBSCRIPTION_REQUIRED_CODE
+            ? SUBSCRIPTION_REQUIRED_MESSAGE
+            : parsedMessage
+    throw new ApiError(message, response.status, code)
+  }
+
+  const blob = await response.blob()
+  const filename = parseFilenameFromContentDisposition(
+    response.headers.get('Content-Disposition'),
+    fallbackFilename,
+  )
+  return { blob, filename }
+}

@@ -1,4 +1,4 @@
-import { apiRequest } from '../../lib/api.ts'
+import { apiDownloadBlob, apiRequest } from '../../lib/api.ts'
 import type { InvoiceStatus } from '../invoicing/api.ts'
 import type { PaymentMethod, PaymentStatus } from '../payments/api.ts'
 
@@ -425,4 +425,42 @@ export function getTaxReport(params: ReportQueryParams = {}) {
     auth: true,
     org: true,
   })
+}
+
+export type ReportExportType =
+  | 'revenue'
+  | 'collections'
+  | 'receivables'
+  | 'receivables_aging'
+  | 'customers'
+  | 'taxes'
+
+export async function exportReportCsv(
+  type: ReportExportType,
+  params: ReportQueryParams = {},
+): Promise<void> {
+  const qs = new URLSearchParams()
+  qs.set('type', type)
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && value !== '') {
+      qs.set(key, String(value))
+    }
+  }
+  const { blob, filename } = await apiDownloadBlob(`/reports/export?${qs.toString()}`, {
+    auth: true,
+    org: true,
+    fallbackFilename: `bizflow-${type}.csv`,
+  })
+
+  const url = URL.createObjectURL(blob)
+  try {
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+  } finally {
+    URL.revokeObjectURL(url)
+  }
 }
