@@ -52,3 +52,16 @@ Same checks as before. Add the results as a "Rework 1" section in `docs/supervis
 - **Naive timestamp columns.** Most `created_at`/`updated_at` columns have no time zone. With the database on America/Buenos_Aires and the server process on UTC+2, a new invoice's `createdAt` was 5 hours behind the real time. Convert these columns to `timestamptz` in a later instruction, before real data. Do not do it now.
 - Before production: migration 008's `voided_at` backfill needs a migration user that is not subject to row-level security, like the earlier email migration. Otherwise it updates nothing, and old void invoices drop out of historical reports.
 - `PaymentsPage` and `InvoiceDetailPage` could use `QueryErrorBanner` later.
+
+---
+
+## Review of Rework 1: ACCEPTED
+
+Commits `31cc332` and `4b95905`. Date: 2026-12-29.
+
+- R1 done. Live: a past-due, part-paid invoice stays `overdue` after the job and after a credit note; the report row and the `status=overdue` filter agree.
+- R2 done. Live: +1 hour and tomorrow refused; +4 minutes, today and local UTC+2 "now" accepted.
+- Re-run independently (Node 24, PostgreSQL 16, fresh database): unit 184/184, e2e 152/152 three times and again with database time zones Pacific/Auckland, America/Buenos_Aires and UTC; frontend 63/63; builds OK.
+- No existing test changed.
+
+Carry into a later instruction: a week-date `paidAt` such as `2027-W10-1` returns 500 instead of 400 (older than this branch); the naive timestamp columns noted above.
