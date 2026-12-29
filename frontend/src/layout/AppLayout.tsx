@@ -15,6 +15,7 @@ import {
   IconPayments,
   IconPlus,
   IconQuotations,
+  IconReports,
   IconSearch,
   IconSidebar,
   IconSun,
@@ -23,6 +24,7 @@ import {
 } from '../components/Icons.tsx'
 import { OrgSwitcher } from '../components/OrgSwitcher.tsx'
 import { getCurrentOrganization } from '../features/organizations/api.ts'
+import { useCurrentOrganizationRole } from '../features/organizations/use-current-org-role.ts'
 import { ORGANIZATION_SUSPENDED_MESSAGE } from '../lib/api.ts'
 import { useAuthStore } from '../stores/auth-store.ts'
 import { useOrganizationStore } from '../stores/organization-store.ts'
@@ -32,12 +34,16 @@ interface NavItem {
   to: string
   label: string
   icon: ComponentType<SVGProps<SVGSVGElement>>
+  requiresReportsAccess?: boolean
 }
 
 const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
   {
     title: 'General',
-    items: [{ to: '/overview', label: 'Dashboard', icon: IconOverview }],
+    items: [
+      { to: '/overview', label: 'Dashboard', icon: IconOverview },
+      { to: '/reports', label: 'Reports', icon: IconReports, requiresReportsAccess: true },
+    ],
   },
   {
     title: 'CRM',
@@ -68,6 +74,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
 
 function buildBreadcrumb(pathname: string): { section: string; page: string } {
   if (pathname.startsWith('/overview')) return { section: 'General', page: 'Dashboard' }
+  if (pathname.startsWith('/reports')) return { section: 'General', page: 'Reports' }
   if (pathname.startsWith('/crm/leads')) return { section: 'CRM', page: 'Leads' }
   if (pathname.startsWith('/crm/customers')) return { section: 'CRM', page: 'Customers' }
   if (pathname.startsWith('/quotations/new')) return { section: 'Sales', page: 'New Quotation' }
@@ -93,6 +100,12 @@ export function AppLayout() {
   const toggleTheme = useThemeStore((state) => state.toggleMode)
   const [collapsed, setCollapsed] = useState(false)
   const [commandOpen, setCommandOpen] = useState(false)
+  const { canViewReports } = useCurrentOrganizationRole()
+
+  const visibleNavGroups = NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => !item.requiresReportsAccess || canViewReports),
+  })).filter((group) => group.items.length > 0)
 
   const currentOrgQuery = useQuery({
     queryKey: ['organizations', 'current', currentOrganizationId],
@@ -162,7 +175,7 @@ export function AppLayout() {
 
         <nav className="flex-1 overflow-y-auto px-2.5 py-3">
           <div className="flex flex-col gap-4">
-            {NAV_GROUPS.map((group) => (
+            {visibleNavGroups.map((group) => (
               <div key={group.title}>
                 {!collapsed && (
                   <p className="px-2.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--bf-text-muted)]">
@@ -306,7 +319,7 @@ export function AppLayout() {
             <OrgSwitcher />
           </div>
           <nav className="flex w-full items-center gap-1 overflow-x-auto text-xs">
-            {NAV_GROUPS.flatMap((g) => g.items).map(({ to, label }) => (
+            {visibleNavGroups.flatMap((g) => g.items).map(({ to, label }) => (
               <NavLink
                 key={to}
                 to={to}

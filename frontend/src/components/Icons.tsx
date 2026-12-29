@@ -212,3 +212,14 @@ export function IconDownload(props: IconProps) {
     </svg>
   )
 }
+
+export function IconReports(props: IconProps) {
+  return (
+    <svg {...baseProps} {...props}>
+      <path d="M3.5 16.5h13" />
+      <rect x="5" y="10" width="2.5" height="6.5" rx="0.5" />
+      <rect x="8.75" y="6.5" width="2.5" height="10" rx="0.5" />
+      <rect x="12.5" y="3.5" width="2.5" height="13" rx="0.5" />
+    </svg>
+  )
+}
