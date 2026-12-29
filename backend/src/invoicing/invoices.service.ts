@@ -1,6 +1,5 @@
-import { BadRequestException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
-import { ReportsCacheService } from '../common/cache/reports-cache.service.js';
 import { CustomersService } from '../crm/customers.service.js';
 import { EMAIL_PROVIDER } from '../common/email/email-provider.interface.js';
 import type { EmailProvider } from '../common/email/email-provider.interface.js';
@@ -60,7 +59,6 @@ export class InvoicesService {
     private readonly pdfService: PdfService,
     @Inject(STORAGE_PROVIDER) private readonly storageProvider: StorageProvider,
     @Inject(EMAIL_PROVIDER) private readonly emailProvider: EmailProvider,
-    @Optional() private readonly reportsCache?: ReportsCacheService,
   ) {}
 
   list(): Promise<Invoice[]> {
@@ -105,7 +103,6 @@ export class InvoicesService {
     });
 
     const items = await this.saveItems(invoice.id, snapshots, calculation.lines);
-    await this.reportsCache?.invalidateOrganization(invoice.organizationId);
     return { ...invoice, items };
   }
 
@@ -172,7 +169,6 @@ export class InvoicesService {
       );
     }
 
-    await this.reportsCache?.invalidateOrganization(invoice.organizationId);
     return { ...invoice, items };
   }
 
@@ -226,7 +222,6 @@ export class InvoicesService {
       newValue: auditableInvoiceFields(updated),
     });
 
-    await this.reportsCache?.invalidateOrganization(updated.organizationId);
     return { ...updated, items };
   }
 
@@ -294,7 +289,6 @@ export class InvoicesService {
       newValue: { status: InvoiceStatus.SENT },
     });
 
-    await this.reportsCache?.invalidateOrganization(updated.organizationId);
     return { ...updated, items };
   }
 
@@ -316,7 +310,6 @@ export class InvoicesService {
       newValue: { status: InvoiceStatus.VOID },
     });
 
-    await this.reportsCache?.invalidateOrganization(updated.organizationId);
     return updated;
   }
 
@@ -386,7 +379,6 @@ export class InvoicesService {
       newValue: { status: targetStatus },
     });
 
-    await this.reportsCache?.invalidateOrganization(updated.organizationId);
     return updated;
   }
 

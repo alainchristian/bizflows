@@ -7,12 +7,6 @@ describe('ReportsService', () => {
   let service: ReportsService;
   let reportsRepository: Record<string, ReturnType<typeof vi.fn>>;
   let organizationsService: { getCurrentOrganization: ReturnType<typeof vi.fn> };
-  let tenantContext: { organizationId: string };
-  let reportsCache: {
-    get: ReturnType<typeof vi.fn>;
-    set: ReturnType<typeof vi.fn>;
-    invalidateOrganization: ReturnType<typeof vi.fn>;
-  };
 
   beforeEach(() => {
     reportsRepository = {
@@ -52,18 +46,10 @@ describe('ReportsService', () => {
     organizationsService = {
       getCurrentOrganization: vi.fn().mockResolvedValue({ id: 'org-1', baseCurrency: 'USD' }),
     };
-    tenantContext = { organizationId: 'org-1' };
-    reportsCache = {
-      get: vi.fn().mockResolvedValue(null),
-      set: vi.fn().mockResolvedValue(undefined),
-      invalidateOrganization: vi.fn().mockResolvedValue(undefined),
-    };
 
     service = new ReportsService(
       reportsRepository as never,
       organizationsService as never,
-      tenantContext as never,
-      reportsCache as never,
     );
   });
 
@@ -159,19 +145,38 @@ describe('ReportsService', () => {
       });
     });
 
-    it('returns null collectionRatePercent when invoiced total is 0 and caches computed response', async () => {
+    it('returns null ratePercent when invoiced total is 0 and exposes numerator/denominator', async () => {
       const overview = await service.getOverview({ preset: ReportDatePreset.THIS_MONTH });
-      expect(overview.summary.collectionRatePercent).toBeNull();
-      expect(reportsCache.set).toHaveBeenCalledTimes(1);
+      expect(overview.summary.collectionRate).toEqual({
+        label: 'Period Collections / Period Invoiced',
+        numerator: 0,
+        denominator: 0,
+        ratePercent: null,
+      });
     });
 
-    it('returns cached response without invoking repository when cache hits', async () => {
-      const cachedPayload = { meta: { currencyCode: 'USD' }, summary: { customerCount: 42 } };
-      reportsCache.get.mockResolvedValueOnce(cachedPayload);
+    it('allows collectionRate to exceed 100% when period collections include prior-period invoices', async () => {
+      reportsRepository.getRevenueSummary.mockResolvedValueOnce({
+        subtotal: 10000,
+        taxTotal: 0,
+        total: 10000,
+        count: 1,
+      });
+      reportsRepository.getCollectionsSummary.mockResolvedValueOnce({
+        grossReceived: 15000,
+        netCollected: 15000,
+        refundTotals: 0,
+        completedCount: 2,
+        refundCount: 0,
+      });
 
-      const result = await service.getOverview({ preset: ReportDatePreset.THIS_MONTH });
-      expect(result).toBe(cachedPayload);
-      expect(reportsRepository.getOverviewSnapshot).not.toHaveBeenCalled();
+      const overview = await service.getOverview({ preset: ReportDatePreset.THIS_MONTH });
+      expect(overview.summary.collectionRate).toEqual({
+        label: 'Period Collections / Period Invoiced',
+        numerator: 15000,
+        denominator: 10000,
+        ratePercent: 150,
+      });
     });
   });
 });

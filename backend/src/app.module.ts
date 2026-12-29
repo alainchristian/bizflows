@@ -10,7 +10,6 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
 import { envValidationSchema } from './config/env.validation.js';
-import { CommonCacheModule } from './common/cache/common-cache.module.js';
 import { Membership } from './common/memberships/entities/membership.entity.js';
 import { TenantContextMiddleware } from './common/tenant-context/tenant-context.middleware.js';
 import { TenantContextModule } from './common/tenant-context/tenant-context.module.js';
@@ -76,7 +75,6 @@ import { UsersModule } from './users/users.module.js';
       }),
     }),
     TenantContextModule,
-    CommonCacheModule,
     HealthModule,
     UsersModule,
     AuthModule,

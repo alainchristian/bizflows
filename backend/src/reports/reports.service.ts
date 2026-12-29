@@ -1,6 +1,4 @@
-import { BadRequestException, Injectable, Optional } from '@nestjs/common';
-import { ReportsCacheService } from '../common/cache/reports-cache.service.js';
-import { TenantContextStore } from '../common/tenant-context/tenant-context.store.js';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { OrganizationsService } from '../organizations/organizations.service.js';
 import {
   CustomerSortBy,
@@ -49,8 +47,6 @@ export class ReportsService {
   constructor(
     private readonly reportsRepository: ReportsRepository,
     private readonly organizationsService: OrganizationsService,
-    private readonly tenantContext: TenantContextStore,
-    @Optional() private readonly reportsCache?: ReportsCacheService,
   ) {}
 
   async getOverview(query: ReportQueryDto): Promise<OverviewReportResponse> {
@@ -58,65 +54,68 @@ export class ReportsService {
     const asOfDate = this.resolveAsOfDate(query.asOf);
     const groupBy = query.groupBy ?? defaultGroupBy(resolved.daysCount);
 
-    return this.cached('overview', { ...resolved.cacheKey, asOfDate, groupBy, currencyCode: query.currencyCode }, async () => {
-      const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
-      const currentRev = await this.reportsRepository.getRevenueSummary(currencyCode, resolved.fromTs, resolved.toExclusiveTs, {});
-      const prevRev = await this.reportsRepository.getRevenueSummary(currencyCode, resolved.prevFromTs, resolved.prevToExclusiveTs, {});
-      const currentCol = await this.reportsRepository.getCollectionsSummary(currencyCode, resolved.fromTs, resolved.toExclusiveTs, {});
-      const prevCol = await this.reportsRepository.getCollectionsSummary(currencyCode, resolved.prevFromTs, resolved.prevToExclusiveTs, {});
-      const creditNotesMemo = await this.reportsRepository.getCreditNotesTotal(currencyCode, resolved.fromTs, resolved.toExclusiveTs);
-      const snapshot = await this.reportsRepository.getOverviewSnapshot(currencyCode, asOfDate);
-      const revenueSeries = await this.reportsRepository.getRevenueSeries(currencyCode, resolved.fromTs, resolved.toExclusiveTs, groupBy, {});
-      const collectionsSeries = await this.reportsRepository.getCollectionsSeries(currencyCode, resolved.fromTs, resolved.toExclusiveTs, groupBy, {});
-      const topCustomers = await this.reportsRepository.getCustomerPerformance(
-        currencyCode,
-        resolved.fromTs,
-        resolved.toExclusiveTs,
-        asOfDate,
-        {},
-        CustomerSortBy.TOTAL_INVOICED,
-        SortDirection.DESC,
-        1,
-        5,
-      );
-      const recentActivity = await this.reportsRepository.getRecentActivity(currencyCode, 10);
+    const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
+    const currentRev = await this.reportsRepository.getRevenueSummary(currencyCode, resolved.fromTs, resolved.toExclusiveTs, {});
+    const prevRev = await this.reportsRepository.getRevenueSummary(currencyCode, resolved.prevFromTs, resolved.prevToExclusiveTs, {});
+    const currentCol = await this.reportsRepository.getCollectionsSummary(currencyCode, resolved.fromTs, resolved.toExclusiveTs, {});
+    const prevCol = await this.reportsRepository.getCollectionsSummary(currencyCode, resolved.prevFromTs, resolved.prevToExclusiveTs, {});
+    const creditNotesMemo = await this.reportsRepository.getCreditNotesTotal(currencyCode, resolved.fromTs, resolved.toExclusiveTs);
+    const snapshot = await this.reportsRepository.getOverviewSnapshot(currencyCode, asOfDate);
+    const revenueSeries = await this.reportsRepository.getRevenueSeries(currencyCode, resolved.fromTs, resolved.toExclusiveTs, groupBy, {});
+    const collectionsSeries = await this.reportsRepository.getCollectionsSeries(currencyCode, resolved.fromTs, resolved.toExclusiveTs, groupBy, {});
+    const topCustomers = await this.reportsRepository.getCustomerPerformance(
+      currencyCode,
+      resolved.fromTs,
+      resolved.toExclusiveTs,
+      asOfDate,
+      {},
+      CustomerSortBy.TOTAL_INVOICED,
+      SortDirection.DESC,
+      1,
+      5,
+    );
+    const recentActivity = await this.reportsRepository.getRecentActivity(currencyCode, 10);
 
-      const collectionRatePercent =
-        currentRev.total > 0
-          ? Math.round((currentCol.netCollected / currentRev.total) * 10000) / 100
-          : null;
+    const ratePercent =
+      currentRev.total > 0
+        ? Math.round((currentCol.netCollected / currentRev.total) * 10000) / 100
+        : null;
 
-      return {
-        meta: this.buildMeta(currencyCode, availableCurrencies, resolved.period, resolved.comparisonPeriod),
-        summary: {
-          totalInvoiced: buildDelta(currentRev.total, prevRev.total),
-          totalCollected: buildDelta(currentCol.netCollected, prevCol.netCollected),
-          outstandingReceivables: snapshot.outstandingReceivables,
-          overdueReceivables: snapshot.overdueReceivables,
-          creditNotesIssuedMemo: creditNotesMemo,
-          invoicesIssuedCount: currentRev.count,
-          paidInvoicesCount: snapshot.paidInvoicesCount,
-          outstandingInvoicesCount: snapshot.outstandingInvoicesCount,
-          overdueInvoicesCount: snapshot.overdueInvoicesCount,
-          customerCount: snapshot.customerCount,
-          collectionRatePercent,
+    return {
+      meta: this.buildMeta(currencyCode, availableCurrencies, resolved.period, resolved.comparisonPeriod),
+      summary: {
+        totalInvoiced: buildDelta(currentRev.total, prevRev.total),
+        totalCollected: buildDelta(currentCol.netCollected, prevCol.netCollected),
+        outstandingReceivables: snapshot.outstandingReceivables,
+        overdueReceivables: snapshot.overdueReceivables,
+        creditNotesIssuedMemo: creditNotesMemo,
+        invoicesIssuedCount: currentRev.count,
+        paidInvoicesCount: snapshot.paidInvoicesCount,
+        outstandingInvoicesCount: snapshot.outstandingInvoicesCount,
+        overdueInvoicesCount: snapshot.overdueInvoicesCount,
+        customerCount: snapshot.customerCount,
+        collectionRate: {
+          label: 'Period Collections / Period Invoiced',
+          numerator: currentCol.netCollected,
+          denominator: currentRev.total,
+          ratePercent,
         },
-        series: {
-          groupBy,
-          revenue: revenueSeries,
-          collections: collectionsSeries,
-        },
-        topCustomers: topCustomers.rows.map((c) => ({
-          customerId: c.customerId,
-          customerName: c.customerName,
-          totalInvoiced: c.totalInvoiced,
-          totalCollected: c.totalCollected,
-          outstandingBalance: c.outstandingBalance,
-          invoiceCount: c.invoiceCount,
-        })),
-        recentActivity,
-      };
-    });
+      },
+      series: {
+        groupBy,
+        revenue: revenueSeries,
+        collections: collectionsSeries,
+      },
+      topCustomers: topCustomers.rows.map((c) => ({
+        customerId: c.customerId,
+        customerName: c.customerName,
+        totalInvoiced: c.totalInvoiced,
+        totalCollected: c.totalCollected,
+        outstandingBalance: c.outstandingBalance,
+        invoiceCount: c.invoiceCount,
+      })),
+      recentActivity,
+    };
   }
 
   async getRevenue(query: ReportQueryDto): Promise<RevenueReportResponse> {
@@ -130,51 +129,45 @@ export class ReportsService {
       taxRuleId: query.taxRuleId,
     };
 
-    return this.cached(
-      'revenue',
-      { ...resolved.cacheKey, groupBy, page, pageSize, currencyCode: query.currencyCode, ...filters },
-      async () => {
-        const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
-        const currentRev = await this.reportsRepository.getRevenueSummary(currencyCode, resolved.fromTs, resolved.toExclusiveTs, filters);
-        const prevRev = await this.reportsRepository.getRevenueSummary(currencyCode, resolved.prevFromTs, resolved.prevToExclusiveTs, filters);
-        const collectedSummary = await this.reportsRepository.getCollectionsSummary(currencyCode, resolved.fromTs, resolved.toExclusiveTs, {
-          customerId: filters.customerId,
-        });
-        const creditNotesMemo = await this.reportsRepository.getCreditNotesTotal(currencyCode, resolved.fromTs, resolved.toExclusiveTs);
-        const series = await this.reportsRepository.getRevenueSeries(currencyCode, resolved.fromTs, resolved.toExclusiveTs, groupBy, filters);
-        const byCustomer = await this.reportsRepository.getRevenueByCustomer(currencyCode, resolved.fromTs, resolved.toExclusiveTs, filters);
-        const byTaxCategory = await this.reportsRepository.getTaxBreakdown(currencyCode, resolved.fromTs, resolved.toExclusiveTs, {
-          customerId: filters.customerId,
-          taxRuleId: filters.taxRuleId,
-        });
-        const paged = await this.reportsRepository.getRevenueByInvoice(
-          currencyCode,
-          resolved.fromTs,
-          resolved.toExclusiveTs,
-          filters,
-          page,
-          pageSize,
-        );
-
-        return {
-          meta: this.buildMeta(currencyCode, availableCurrencies, resolved.period, resolved.comparisonPeriod),
-          summary: {
-            invoicedTotal: buildDelta(currentRev.total, prevRev.total),
-            invoicedSubtotal: currentRev.subtotal,
-            invoicedTax: currentRev.taxTotal,
-            invoiceCount: currentRev.count,
-            collectedInPeriod: collectedSummary.netCollected,
-            creditNotesMemo,
-          },
-          series: { groupBy, points: series },
-          breakdowns: { byCustomer, byTaxCategory },
-          items: {
-            data: paged.rows,
-            pagination: buildPagination(page, pageSize, paged.total),
-          },
-        };
-      },
+    const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
+    const currentRev = await this.reportsRepository.getRevenueSummary(currencyCode, resolved.fromTs, resolved.toExclusiveTs, filters);
+    const prevRev = await this.reportsRepository.getRevenueSummary(currencyCode, resolved.prevFromTs, resolved.prevToExclusiveTs, filters);
+    const collectedSummary = await this.reportsRepository.getCollectionsSummary(currencyCode, resolved.fromTs, resolved.toExclusiveTs, {
+      customerId: filters.customerId,
+    });
+    const creditNotesMemo = await this.reportsRepository.getCreditNotesTotal(currencyCode, resolved.fromTs, resolved.toExclusiveTs);
+    const series = await this.reportsRepository.getRevenueSeries(currencyCode, resolved.fromTs, resolved.toExclusiveTs, groupBy, filters);
+    const byCustomer = await this.reportsRepository.getRevenueByCustomer(currencyCode, resolved.fromTs, resolved.toExclusiveTs, filters);
+    const byTaxCategory = await this.reportsRepository.getTaxBreakdown(currencyCode, resolved.fromTs, resolved.toExclusiveTs, {
+      customerId: filters.customerId,
+      taxRuleId: filters.taxRuleId,
+    });
+    const paged = await this.reportsRepository.getRevenueByInvoice(
+      currencyCode,
+      resolved.fromTs,
+      resolved.toExclusiveTs,
+      filters,
+      page,
+      pageSize,
     );
+
+    return {
+      meta: this.buildMeta(currencyCode, availableCurrencies, resolved.period, resolved.comparisonPeriod),
+      summary: {
+        invoicedTotal: buildDelta(currentRev.total, prevRev.total),
+        invoicedSubtotal: currentRev.subtotal,
+        invoicedTax: currentRev.taxTotal,
+        invoiceCount: currentRev.count,
+        collectedInPeriod: collectedSummary.netCollected,
+        creditNotesMemo,
+      },
+      series: { groupBy, points: series },
+      breakdowns: { byCustomer, byTaxCategory },
+      items: {
+        data: paged.rows,
+        pagination: buildPagination(page, pageSize, paged.total),
+      },
+    };
   }
 
   async getCollections(query: ReportQueryDto): Promise<CollectionsReportResponse> {
@@ -187,43 +180,37 @@ export class ReportsService {
       method: query.method,
     };
 
-    return this.cached(
-      'collections',
-      { ...resolved.cacheKey, groupBy, page, pageSize, currencyCode: query.currencyCode, ...filters },
-      async () => {
-        const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
-        const currentCol = await this.reportsRepository.getCollectionsSummary(currencyCode, resolved.fromTs, resolved.toExclusiveTs, filters);
-        const prevCol = await this.reportsRepository.getCollectionsSummary(currencyCode, resolved.prevFromTs, resolved.prevToExclusiveTs, filters);
-        const series = await this.reportsRepository.getCollectionsSeries(currencyCode, resolved.fromTs, resolved.toExclusiveTs, groupBy, filters);
-        const byMethod = await this.reportsRepository.getCollectionsByMethod(currencyCode, resolved.fromTs, resolved.toExclusiveTs, filters);
-        const byCustomer = await this.reportsRepository.getCollectionsByCustomer(currencyCode, resolved.fromTs, resolved.toExclusiveTs, filters);
-        const paged = await this.reportsRepository.getCollectionsTransactions(
-          currencyCode,
-          resolved.fromTs,
-          resolved.toExclusiveTs,
-          filters,
-          page,
-          pageSize,
-        );
-
-        return {
-          meta: this.buildMeta(currencyCode, availableCurrencies, resolved.period, resolved.comparisonPeriod),
-          summary: {
-            netCollections: buildDelta(currentCol.netCollected, prevCol.netCollected),
-            grossPaymentsReceived: currentCol.grossReceived,
-            refundTotals: currentCol.refundTotals,
-            completedTransactionCount: currentCol.completedCount,
-            refundCount: currentCol.refundCount,
-          },
-          series: { groupBy, points: series },
-          breakdowns: { byMethod, byCustomer },
-          items: {
-            data: paged.rows,
-            pagination: buildPagination(page, pageSize, paged.total),
-          },
-        };
-      },
+    const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
+    const currentCol = await this.reportsRepository.getCollectionsSummary(currencyCode, resolved.fromTs, resolved.toExclusiveTs, filters);
+    const prevCol = await this.reportsRepository.getCollectionsSummary(currencyCode, resolved.prevFromTs, resolved.prevToExclusiveTs, filters);
+    const series = await this.reportsRepository.getCollectionsSeries(currencyCode, resolved.fromTs, resolved.toExclusiveTs, groupBy, filters);
+    const byMethod = await this.reportsRepository.getCollectionsByMethod(currencyCode, resolved.fromTs, resolved.toExclusiveTs, filters);
+    const byCustomer = await this.reportsRepository.getCollectionsByCustomer(currencyCode, resolved.fromTs, resolved.toExclusiveTs, filters);
+    const paged = await this.reportsRepository.getCollectionsTransactions(
+      currencyCode,
+      resolved.fromTs,
+      resolved.toExclusiveTs,
+      filters,
+      page,
+      pageSize,
     );
+
+    return {
+      meta: this.buildMeta(currencyCode, availableCurrencies, resolved.period, resolved.comparisonPeriod),
+      summary: {
+        netCollections: buildDelta(currentCol.netCollected, prevCol.netCollected),
+        grossPaymentsReceived: currentCol.grossReceived,
+        refundTotals: currentCol.refundTotals,
+        completedTransactionCount: currentCol.completedCount,
+        refundCount: currentCol.refundCount,
+      },
+      series: { groupBy, points: series },
+      breakdowns: { byMethod, byCustomer },
+      items: {
+        data: paged.rows,
+        pagination: buildPagination(page, pageSize, paged.total),
+      },
+    };
   }
 
   async getReceivables(query: ReportQueryDto): Promise<ReceivablesReportResponse> {
@@ -232,85 +219,73 @@ export class ReportsService {
     const pageSize = query.pageSize ?? DEFAULT_PAGE_SIZE;
     const filters = { customerId: query.customerId, status: query.status };
 
-    return this.cached(
-      'receivables',
-      { asOfDate, page, pageSize, currencyCode: query.currencyCode, ...filters },
-      async () => {
-        const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
-        const agg = await this.reportsRepository.getReceivablesAggregates(currencyCode, asOfDate, filters);
-        const paged = await this.reportsRepository.getReceivablesInvoices(currencyCode, asOfDate, filters, page, pageSize);
+    const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
+    const agg = await this.reportsRepository.getReceivablesAggregates(currencyCode, asOfDate, filters);
+    const paged = await this.reportsRepository.getReceivablesInvoices(currencyCode, asOfDate, filters, page, pageSize);
 
-        return {
-          meta: {
-            currencyCode,
-            availableCurrencies,
-            asOfDate,
-            generatedAt: new Date().toISOString(),
-          },
-          summary: {
-            totalOutstanding: agg.totalOutstanding,
-            overdueBalance: agg.overdueBalance,
-            notYetDueBalance: agg.notYetDueBalance,
-            outstandingInvoiceCount: agg.outstandingInvoiceCount,
-            overdueInvoiceCount: agg.overdueInvoiceCount,
-          },
-          breakdowns: {
-            byStatus: agg.byStatus,
-            byCustomer: agg.byCustomer,
-          },
-          items: {
-            data: paged.rows,
-            pagination: buildPagination(page, pageSize, paged.total),
-          },
-        };
+    return {
+      meta: {
+        currencyCode,
+        availableCurrencies,
+        asOfDate,
+        generatedAt: new Date().toISOString(),
       },
-    );
+      summary: {
+        totalOutstanding: agg.totalOutstanding,
+        overdueBalance: agg.overdueBalance,
+        notYetDueBalance: agg.notYetDueBalance,
+        outstandingInvoiceCount: agg.outstandingInvoiceCount,
+        overdueInvoiceCount: agg.overdueInvoiceCount,
+      },
+      breakdowns: {
+        byStatus: agg.byStatus,
+        byCustomer: agg.byCustomer,
+      },
+      items: {
+        data: paged.rows,
+        pagination: buildPagination(page, pageSize, paged.total),
+      },
+    };
   }
 
   async getReceivablesAging(query: ReportQueryDto): Promise<ReceivablesAgingReportResponse> {
     const asOfDate = this.resolveAsOfDate(query.asOf);
     const filters = { customerId: query.customerId, status: query.status };
 
-    return this.cached(
-      'receivables_aging',
-      { asOfDate, currencyCode: query.currencyCode, ...filters },
-      async () => {
-        const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
-        const agg = await this.reportsRepository.getReceivablesAggregates(currencyCode, asOfDate, filters);
-        const bucketMap = new Map(agg.byBucket.map((b) => [b.bucket, b]));
+    const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
+    const agg = await this.reportsRepository.getReceivablesAggregates(currencyCode, asOfDate, filters);
+    const bucketMap = new Map(agg.byBucket.map((b) => [b.bucket, b]));
 
-        const buckets: AgingBucketRow[] = AGING_BUCKETS.map(({ key, label }) => {
-          const found = bucketMap.get(key);
-          const outstandingAmount = found?.outstandingAmount ?? 0;
-          return {
-            bucket: key,
-            label,
-            invoiceCount: found?.invoiceCount ?? 0,
-            outstandingAmount,
-            sharePercent:
-              agg.totalOutstanding > 0
-                ? Math.round((outstandingAmount / agg.totalOutstanding) * 10000) / 100
-                : 0,
-          };
-        });
+    const buckets: AgingBucketRow[] = AGING_BUCKETS.map(({ key, label }) => {
+      const found = bucketMap.get(key);
+      const outstandingAmount = found?.outstandingAmount ?? 0;
+      return {
+        bucket: key,
+        label,
+        invoiceCount: found?.invoiceCount ?? 0,
+        outstandingAmount,
+        sharePercent:
+          agg.totalOutstanding > 0
+            ? Math.round((outstandingAmount / agg.totalOutstanding) * 10000) / 100
+            : 0,
+      };
+    });
 
-        return {
-          meta: {
-            currencyCode,
-            availableCurrencies,
-            asOfDate,
-            generatedAt: new Date().toISOString(),
-          },
-          summary: {
-            totalOutstanding: agg.totalOutstanding,
-            overdueBalance: agg.overdueBalance,
-            outstandingInvoiceCount: agg.outstandingInvoiceCount,
-          },
-          buckets,
-          byCustomer: agg.byCustomer,
-        };
+    return {
+      meta: {
+        currencyCode,
+        availableCurrencies,
+        asOfDate,
+        generatedAt: new Date().toISOString(),
       },
-    );
+      summary: {
+        totalOutstanding: agg.totalOutstanding,
+        overdueBalance: agg.overdueBalance,
+        outstandingInvoiceCount: agg.outstandingInvoiceCount,
+      },
+      buckets,
+      byCustomer: agg.byCustomer,
+    };
   }
 
   async getCustomerPerformance(query: ReportQueryDto): Promise<CustomerPerformanceReportResponse> {
@@ -322,33 +297,27 @@ export class ReportsService {
     const sortDir = query.sortDir ?? SortDirection.DESC;
     const filters = { search: query.search, customerId: query.customerId };
 
-    return this.cached(
-      'customers',
-      { ...resolved.cacheKey, asOfDate, page, pageSize, sortBy, sortDir, currencyCode: query.currencyCode, ...filters },
-      async () => {
-        const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
-        const result = await this.reportsRepository.getCustomerPerformance(
-          currencyCode,
-          resolved.fromTs,
-          resolved.toExclusiveTs,
-          asOfDate,
-          filters,
-          sortBy,
-          sortDir,
-          page,
-          pageSize,
-        );
-
-        return {
-          meta: this.buildMeta(currencyCode, availableCurrencies, resolved.period, resolved.comparisonPeriod),
-          summary: result.summary,
-          items: {
-            data: result.rows,
-            pagination: buildPagination(page, pageSize, result.total),
-          },
-        };
-      },
+    const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
+    const result = await this.reportsRepository.getCustomerPerformance(
+      currencyCode,
+      resolved.fromTs,
+      resolved.toExclusiveTs,
+      asOfDate,
+      filters,
+      sortBy,
+      sortDir,
+      page,
+      pageSize,
     );
+
+    return {
+      meta: this.buildMeta(currencyCode, availableCurrencies, resolved.period, resolved.comparisonPeriod),
+      summary: result.summary,
+      items: {
+        data: result.rows,
+        pagination: buildPagination(page, pageSize, result.total),
+      },
+    };
   }
 
   async getTaxes(query: ReportQueryDto): Promise<TaxReportResponse> {
@@ -357,61 +326,36 @@ export class ReportsService {
     const pageSize = query.pageSize ?? DEFAULT_PAGE_SIZE;
     const filters = { customerId: query.customerId, taxRuleId: query.taxRuleId };
 
-    return this.cached(
-      'taxes',
-      { ...resolved.cacheKey, page, pageSize, currencyCode: query.currencyCode, ...filters },
-      async () => {
-        const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
-        const byTaxCategory = await this.reportsRepository.getTaxBreakdown(currencyCode, resolved.fromTs, resolved.toExclusiveTs, filters);
-        const paged = await this.reportsRepository.getTaxByInvoice(
-          currencyCode,
-          resolved.fromTs,
-          resolved.toExclusiveTs,
-          filters,
-          page,
-          pageSize,
-        );
-
-        const taxableAmount = byTaxCategory.reduce((s, r) => s + r.taxableAmount, 0);
-        const taxAmount = byTaxCategory.reduce((s, r) => s + r.taxAmount, 0);
-        const grossAmount = byTaxCategory.reduce((s, r) => s + r.grossAmount, 0);
-
-        return {
-          meta: this.buildMeta(currencyCode, availableCurrencies, resolved.period, resolved.comparisonPeriod),
-          disclaimer: TAX_MANAGEMENT_DISCLAIMER,
-          summary: {
-            taxableAmount,
-            taxAmount,
-            grossAmount,
-            invoiceCount: paged.total,
-          },
-          breakdowns: { byTaxCategory },
-          items: {
-            data: paged.rows,
-            pagination: buildPagination(page, pageSize, paged.total),
-          },
-        };
-      },
+    const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
+    const byTaxCategory = await this.reportsRepository.getTaxBreakdown(currencyCode, resolved.fromTs, resolved.toExclusiveTs, filters);
+    const paged = await this.reportsRepository.getTaxByInvoice(
+      currencyCode,
+      resolved.fromTs,
+      resolved.toExclusiveTs,
+      filters,
+      page,
+      pageSize,
     );
-  }
 
-  private async cached<T>(
-    reportType: string,
-    params: Record<string, unknown>,
-    compute: () => Promise<T>,
-  ): Promise<T> {
-    const orgId = this.tenantContext.organizationId;
-    if (orgId && this.reportsCache) {
-      const hit = await this.reportsCache.get<T>(orgId, reportType, params);
-      if (hit !== null) {
-        return hit;
-      }
-    }
-    const result = await compute();
-    if (orgId && this.reportsCache) {
-      await this.reportsCache.set(orgId, reportType, params, result);
-    }
-    return result;
+    const taxableAmount = byTaxCategory.reduce((s, r) => s + r.taxableAmount, 0);
+    const taxAmount = byTaxCategory.reduce((s, r) => s + r.taxAmount, 0);
+    const grossAmount = byTaxCategory.reduce((s, r) => s + r.grossAmount, 0);
+
+    return {
+      meta: this.buildMeta(currencyCode, availableCurrencies, resolved.period, resolved.comparisonPeriod),
+      disclaimer: TAX_MANAGEMENT_DISCLAIMER,
+      summary: {
+        taxableAmount,
+        taxAmount,
+        grossAmount,
+        invoiceCount: paged.total,
+      },
+      breakdowns: { byTaxCategory },
+      items: {
+        data: paged.rows,
+        pagination: buildPagination(page, pageSize, paged.total),
+      },
+    };
   }
 
   private async resolveCurrency(requested?: string): Promise<{

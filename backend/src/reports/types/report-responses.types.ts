@@ -54,6 +54,13 @@ export interface OverviewActivityItem {
   occurredAt: string;
 }
 
+export interface CollectionRateMetric {
+  label: string;
+  numerator: number;
+  denominator: number;
+  ratePercent: number | null;
+}
+
 export interface OverviewReportResponse {
   meta: ReportMeta;
   summary: {
@@ -67,7 +74,7 @@ export interface OverviewReportResponse {
     outstandingInvoicesCount: number;
     overdueInvoicesCount: number;
     customerCount: number;
-    collectionRatePercent: number | null;
+    collectionRate: CollectionRateMetric;
   };
   series: {
     groupBy: ReportGroupBy;

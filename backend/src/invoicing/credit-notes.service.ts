@@ -1,6 +1,5 @@
-import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
-import { ReportsCacheService } from '../common/cache/reports-cache.service.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
 import { CreateCreditNoteDto } from './dto/create-credit-note.dto.js';
 import { CreditNote } from './entities/credit-note.entity.js';
@@ -14,7 +13,6 @@ export class CreditNotesService {
     private readonly invoicesRepository: InvoicesRepository,
     private readonly organizationsService: OrganizationsService,
     private readonly auditService: AuditService,
-    @Optional() private readonly reportsCache?: ReportsCacheService,
   ) {}
 
   listForInvoice(invoiceId: string): Promise<CreditNote[]> {
@@ -70,7 +68,6 @@ export class CreditNotesService {
       newValue: { invoiceId, amount: dto.amount, reason: dto.reason },
     });
 
-    await this.reportsCache?.invalidateOrganization(invoice.organizationId);
     return creditNote;
   }
 }

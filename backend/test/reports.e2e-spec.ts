@@ -140,7 +140,12 @@ describe('Reports (e2e)', () => {
     expect(overview.body.summary.paidInvoicesCount).toBe(1);
     expect(overview.body.summary.outstandingInvoicesCount).toBe(1);
     expect(overview.body.summary.customerCount).toBe(2);
-    expect(overview.body.summary.collectionRatePercent).toBe(80); // 24000 / 30000 = 80%
+    expect(overview.body.summary.collectionRate).toEqual({
+      label: 'Period Collections / Period Invoiced',
+      numerator: 24000,
+      denominator: 30000,
+      ratePercent: 80,
+    });
 
     // Revenue check
     const revenue = await request(app.getHttpServer())
@@ -187,7 +192,7 @@ describe('Reports (e2e)', () => {
       outstandingBalance: 6000,
     });
 
-    // Cache invalidation check: recording remaining $60.00 immediately updates overview
+    // Subsequent payment immediately updates overview totals and collectionRate
     await request(app.getHttpServer())
       .post('/api/v1/payments')
       .set('Authorization', `Bearer ${owner.accessToken}`)
@@ -200,24 +205,27 @@ describe('Reports (e2e)', () => {
       .expect(200);
     expect(overviewAfterPay.body.summary.totalCollected.current).toBe(30000);
     expect(overviewAfterPay.body.summary.outstandingReceivables).toBe(0);
-    expect(overviewAfterPay.body.summary.collectionRatePercent).toBe(100);
+    expect(overviewAfterPay.body.summary.collectionRate.ratePercent).toBe(100);
   });
 
-  it('buckets receivables accurately across all 5 aging boundaries and excludes VOID invoices', async () => {
+  it('buckets receivables accurately across all 8 aging boundary days (0, 1, 30, 31, 60, 61, 90, 91) and excludes VOID invoices', async () => {
     const owner = await createOrganizationWithOwner(app);
     const customer = await createCustomer(app, owner, { name: 'Aging Client' });
     const item = await createCatalogItem(app, owner, { priceAmount: 1000 });
 
     const asOf = '2026-06-30';
-    // Create 5 invoices with exact due dates relative to 2026-06-30:
-    // not_yet_due: 2026-06-30 (0 days overdue) -> 1000
-    // days_1_30:   2026-05-31 (30 days overdue) -> 2000
-    // days_31_60:  2026-05-30 (31 days overdue) -> 3000
-    // days_61_90:  2026-04-01 (90 days overdue) -> 4000
-    // days_90_plus:2026-03-31 (91 days overdue) -> 5000
+    // Exact boundary due dates relative to 2026-06-30:
+    // not_yet_due:  2026-06-30 (0 days)  -> 1000
+    // days_1_30:    2026-06-29 (1 day)   -> 1000 + 2026-05-31 (30 days) -> 2000 = 3000
+    // days_31_60:   2026-05-30 (31 days) -> 3000 + 2026-05-01 (60 days) -> 1000 = 4000
+    // days_61_90:   2026-04-30 (61 days) -> 1000 + 2026-04-01 (90 days) -> 4000 = 5000
+    // days_90_plus: 2026-03-31 (91 days) -> 5000 (minus 1500 partial payment = 3500)
     await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 1, dueDate: '2026-06-30' });
+    await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 1, dueDate: '2026-06-29' });
     await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 2, dueDate: '2026-05-31' });
     await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 3, dueDate: '2026-05-30' });
+    await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 1, dueDate: '2026-05-01' });
+    await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 1, dueDate: '2026-04-30' });
     await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 4, dueDate: '2026-04-01' });
     const oldest = await createAndSendInvoice(owner, {
       customerId: customer.id,
@@ -246,62 +254,143 @@ describe('Reports (e2e)', () => {
     );
     expect(byKey).toEqual({
       not_yet_due: 1000,
-      days_1_30: 2000,
-      days_31_60: 3000,
-      days_61_90: 4000,
+      days_1_30: 3000,
+      days_31_60: 4000,
+      days_61_90: 5000,
       days_90_plus: 3500,
     });
-    expect(aging.body.summary.totalOutstanding).toBe(13500);
-    expect(aging.body.summary.overdueBalance).toBe(12500);
+    expect(aging.body.summary.totalOutstanding).toBe(16500);
+    expect(aging.body.summary.overdueBalance).toBe(15500);
 
     const receivables = await request(app.getHttpServer())
       .get(`/api/v1/reports/receivables?asOf=${asOf}`)
       .set('Authorization', `Bearer ${owner.accessToken}`)
       .expect(200);
-    expect(receivables.body.summary.totalOutstanding).toBe(13500);
-    expect(receivables.body.items.pagination.total).toBe(5);
+    expect(receivables.body.summary.totalOutstanding).toBe(16500);
+    expect(receivables.body.items.pagination.total).toBe(8);
   });
 
-  it('aggregates tax reports from immutable historical invoice snapshots even after tax rules change', async () => {
+  it('prevents SQL fan-out in customer performance when a customer has multiple invoices and multiple payments', async () => {
     const owner = await createOrganizationWithOwner(app);
-    const customer = await createCustomer(app, owner, { name: 'Taxed Client' });
+    const customer = await createCustomer(app, owner, { name: 'Multi-Tx Corp' });
+    const item = await createCatalogItem(app, owner, { priceAmount: 10000 });
 
-    const taxRule = await request(app.getHttpServer())
-      .post('/api/v1/sales/tax-rules')
+    // 2 invoices ($100 + $200 = $300 total invoiced)
+    const inv1 = await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 1 });
+    const inv2 = await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 2 });
+
+    // 3 payments across those 2 invoices ($30 + $40 on inv1, $50 on inv2 = $120 collected, $180 outstanding)
+    await request(app.getHttpServer())
+      .post('/api/v1/payments')
       .set('Authorization', `Bearer ${owner.accessToken}`)
-      .send({ name: 'VAT 18%', rateBasisPoints: 1800, isInclusive: false })
+      .send({ invoiceId: inv1.id, amount: 3000, method: 'bank_transfer' })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ invoiceId: inv1.id, amount: 4000, method: 'card' })
+      .expect(201);
+    await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ invoiceId: inv2.id, amount: 5000, method: 'cash' })
       .expect(201);
 
-    const item = await createCatalogItem(app, owner, {
-      priceAmount: 10000,
-      taxRuleId: taxRule.body.id,
-    });
-
-    await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id });
-
-    // Mutate tax rule to 25% AFTER invoice creation -> tax report must still reflect 18% snapshot!
-    await request(app.getHttpServer())
-      .patch(`/api/v1/sales/tax-rules/${taxRule.body.id}`)
+    const perf = await request(app.getHttpServer())
+      .get('/api/v1/reports/customers?preset=this_month')
       .set('Authorization', `Bearer ${owner.accessToken}`)
-      .send({ rateBasisPoints: 2500, name: 'VAT 25%' })
       .expect(200);
 
+    expect(perf.body.items.data).toHaveLength(1);
+    expect(perf.body.items.data[0]).toMatchObject({
+      customerName: 'Multi-Tx Corp',
+      totalInvoiced: 30000, // NOT 90000 (fan-out would multiply 30000 * 3 payments)
+      totalCollected: 12000, // NOT 24000 (fan-out would multiply 12000 * 2 invoices)
+      outstandingBalance: 18000,
+      invoiceCount: 2,
+      averageInvoiceValue: 15000,
+    });
+  });
+
+  it('aggregates inclusive and exclusive tax snapshots immutably, keeps credit notes as memo, and isolates currencies', async () => {
+    const owner = await createOrganizationWithOwner(app);
+    const customer = await createCustomer(app, owner, { name: 'Tax & FX Client' });
+
+    const exclusiveTax = await request(app.getHttpServer())
+      .post('/api/v1/sales/tax-rules')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ name: 'VAT 18% Excl', rateBasisPoints: 1800, isInclusive: false })
+      .expect(201);
+
+    const inclusiveTax = await request(app.getHttpServer())
+      .post('/api/v1/sales/tax-rules')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ name: 'VAT 20% Incl', rateBasisPoints: 2000, isInclusive: true })
+      .expect(201);
+
+    const exclItem = await createCatalogItem(app, owner, {
+      priceAmount: 10000,
+      currencyCode: 'USD',
+      taxRuleId: exclusiveTax.body.id,
+    });
+    const inclItem = await createCatalogItem(app, owner, {
+      priceAmount: 12000, // inclusive 20% -> taxable 10000, tax 2000, gross 12000
+      currencyCode: 'USD',
+      taxRuleId: inclusiveTax.body.id,
+    });
+    const eurItem = await createCatalogItem(app, owner, {
+      priceAmount: 5000,
+      currencyCode: 'EUR',
+    });
+
+    const invExcl = await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: exclItem.id, currencyCode: 'USD' });
+    await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: inclItem.id, currencyCode: 'USD' });
+    await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: eurItem.id, currencyCode: 'EUR' });
+
+    // Issue a credit note ($20.00) against invExcl -> must appear as memo only, never reduce receivables or invoiced revenue
+    await request(app.getHttpServer())
+      .post(`/api/v1/invoicing/invoices/${invExcl.id}/credit-notes`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ amount: 2000, reason: 'Goodwill credit' })
+      .expect(201);
+
+    // Mutate tax rules AFTER invoice creation -> tax report must still reflect immutable snapshots!
+    await request(app.getHttpServer())
+      .patch(`/api/v1/sales/tax-rules/${exclusiveTax.body.id}`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ rateBasisPoints: 2500, name: 'VAT 25% Excl' })
+      .expect(200);
+
+    // USD tax report combines exclusive (10000 + 1800 = 11800) + inclusive (10000 + 2000 = 12000)
     const taxReport = await request(app.getHttpServer())
-      .get('/api/v1/reports/taxes?preset=this_month')
+      .get('/api/v1/reports/taxes?preset=this_month&currencyCode=USD')
       .set('Authorization', `Bearer ${owner.accessToken}`)
       .expect(200);
 
     expect(taxReport.body.summary).toMatchObject({
-      taxableAmount: 10000,
-      taxAmount: 1800,
-      grossAmount: 11800,
-      invoiceCount: 1,
+      taxableAmount: 20000,
+      taxAmount: 3800,
+      grossAmount: 23800,
+      invoiceCount: 2,
     });
-    expect(taxReport.body.breakdowns.byTaxCategory[0]).toMatchObject({
-      taxRuleName: 'VAT 18%',
-      taxRateBasisPoints: 1800,
-      taxAmount: 1800,
-    });
+    expect(taxReport.body.breakdowns.byTaxCategory).toHaveLength(2);
+    expect(taxReport.body.meta.availableCurrencies).toEqual(['EUR', 'USD']);
+
+    // Currency isolation & credit-note separation on overview
+    const usdOverview = await request(app.getHttpServer())
+      .get('/api/v1/reports/overview?preset=this_month&currencyCode=USD')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(usdOverview.body.summary.totalInvoiced.current).toBe(23800); // EUR 5000 excluded
+    expect(usdOverview.body.summary.outstandingReceivables).toBe(23800); // credit note NOT subtracted
+    expect(usdOverview.body.summary.creditNotesIssuedMemo).toBe(2000);
+
+    const eurOverview = await request(app.getHttpServer())
+      .get('/api/v1/reports/overview?preset=this_month&currencyCode=EUR')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(eurOverview.body.summary.totalInvoiced.current).toBe(5000); // USD excluded
+    expect(eurOverview.body.summary.creditNotesIssuedMemo).toBe(0);
   });
 
   it('enforces RBAC (Owner/Admin allowed, Member 403), tenant isolation, and query validation', async () => {
