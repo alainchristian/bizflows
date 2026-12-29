@@ -19,6 +19,7 @@ describe('PaymentsService', () => {
   let invoicesService: {
     findById: ReturnType<typeof vi.fn>;
     findByIdForUpdate: ReturnType<typeof vi.fn>;
+    getCreditedAmountForInvoice: ReturnType<typeof vi.fn>;
     applyPaymentReconciliation: ReturnType<typeof vi.fn>;
   };
   let customersService: { findById: ReturnType<typeof vi.fn> };
@@ -51,6 +52,7 @@ describe('PaymentsService', () => {
     invoicesService = {
       findById: vi.fn().mockResolvedValue(baseInvoice),
       findByIdForUpdate: vi.fn().mockResolvedValue(baseInvoice),
+      getCreditedAmountForInvoice: vi.fn().mockResolvedValue(0),
       applyPaymentReconciliation: vi.fn().mockResolvedValue(baseInvoice),
     };
     customersService = {

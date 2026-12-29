@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router-dom'
 import { DataTable } from '../../components/DataTable.tsx'
 import { MetricStrip } from '../../components/MetricStrip.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
+import { QueryErrorBanner } from '../../components/QueryErrorBanner.tsx'
 import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
 import { fromPriceAmount } from '../../features/catalog/schemas.ts'
 import { listCustomers } from '../../features/crm/api.ts'
@@ -38,17 +39,21 @@ export function QuotationsPage() {
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
   const [statusFilter, setStatusFilter] = useState<'all' | QuotationStatus>('all')
 
-  const { data: quotations, isLoading } = useQuery({
+  const quotationsQuery = useQuery({
     queryKey: ['quotations', currentOrganizationId],
     queryFn: listQuotations,
     enabled: currentOrganizationId !== null,
   })
-  const { data: customers } = useQuery({
+  const customersQuery = useQuery({
     queryKey: ['crm', 'customers', currentOrganizationId],
     queryFn: listCustomers,
     enabled: currentOrganizationId !== null,
   })
-  const customerNameById = new Map((customers ?? []).map((customer) => [customer.id, customer.name]))
+  const quotations = quotationsQuery.data
+  const isLoading = quotationsQuery.isLoading
+  const customerNameById = new Map(
+    (customersQuery.data ?? []).map((customer) => [customer.id, customer.name]),
+  )
 
   const columns: ColumnDef<Quotation, unknown>[] = [
     {
@@ -102,7 +107,18 @@ export function QuotationsPage() {
         actions={<Button onClick={() => navigate('/quotations/new')}>New quotation</Button>}
       />
 
-      {quotations && (
+      {quotationsQuery.isError && (
+        <QueryErrorBanner
+          title="Could not load quotations"
+          error={quotationsQuery.error}
+          onRetry={() => {
+            void quotationsQuery.refetch()
+            if (customersQuery.isError) void customersQuery.refetch()
+          }}
+        />
+      )}
+
+      {quotations && !quotationsQuery.isError && (
         <MetricStrip
           items={[
             { label: 'Quoted Volume', value: fromPriceAmount(totalValue), unit: currency },
@@ -120,7 +136,7 @@ export function QuotationsPage() {
 
       <div>
         {isLoading && <p className="text-sm text-[var(--bf-text-muted)]">Loading...</p>}
-        {quotations && (
+        {quotations && !quotationsQuery.isError && (
           <DataTable
             columns={columns}
             data={filtered}

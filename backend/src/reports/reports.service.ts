@@ -52,6 +52,7 @@ export class ReportsService {
   async getOverview(query: ReportQueryDto): Promise<OverviewReportResponse> {
     const resolved = this.resolveWindow(query);
     const asOfDate = this.resolveAsOfDate(query.asOf);
+    const asOfExclusiveTs = asOfToExclusiveTs(asOfDate);
     const groupBy = query.groupBy ?? defaultGroupBy(resolved.daysCount);
 
     const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
@@ -60,7 +61,7 @@ export class ReportsService {
     const currentCol = await this.reportsRepository.getCollectionsSummary(currencyCode, resolved.fromTs, resolved.toExclusiveTs, {});
     const prevCol = await this.reportsRepository.getCollectionsSummary(currencyCode, resolved.prevFromTs, resolved.prevToExclusiveTs, {});
     const creditNotesMemo = await this.reportsRepository.getCreditNotesTotal(currencyCode, resolved.fromTs, resolved.toExclusiveTs);
-    const snapshot = await this.reportsRepository.getOverviewSnapshot(currencyCode, asOfDate);
+    const snapshot = await this.reportsRepository.getOverviewSnapshot(currencyCode, asOfDate, asOfExclusiveTs);
     const revenueSeries = await this.reportsRepository.getRevenueSeries(currencyCode, resolved.fromTs, resolved.toExclusiveTs, groupBy, {});
     const collectionsSeries = await this.reportsRepository.getCollectionsSeries(currencyCode, resolved.fromTs, resolved.toExclusiveTs, groupBy, {});
     const topCustomers = await this.reportsRepository.getCustomerPerformance(
@@ -68,6 +69,7 @@ export class ReportsService {
       resolved.fromTs,
       resolved.toExclusiveTs,
       asOfDate,
+      asOfExclusiveTs,
       {},
       CustomerSortBy.TOTAL_INVOICED,
       SortDirection.DESC,
@@ -215,13 +217,14 @@ export class ReportsService {
 
   async getReceivables(query: ReportQueryDto): Promise<ReceivablesReportResponse> {
     const asOfDate = this.resolveAsOfDate(query.asOf);
+    const asOfExclusiveTs = asOfToExclusiveTs(asOfDate);
     const page = query.page ?? DEFAULT_PAGE;
     const pageSize = query.pageSize ?? DEFAULT_PAGE_SIZE;
     const filters = { customerId: query.customerId, status: query.status };
 
     const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
-    const agg = await this.reportsRepository.getReceivablesAggregates(currencyCode, asOfDate, filters);
-    const paged = await this.reportsRepository.getReceivablesInvoices(currencyCode, asOfDate, filters, page, pageSize);
+    const agg = await this.reportsRepository.getReceivablesAggregates(currencyCode, asOfDate, asOfExclusiveTs, filters);
+    const paged = await this.reportsRepository.getReceivablesInvoices(currencyCode, asOfDate, asOfExclusiveTs, filters, page, pageSize);
 
     return {
       meta: {
@@ -250,10 +253,11 @@ export class ReportsService {
 
   async getReceivablesAging(query: ReportQueryDto): Promise<ReceivablesAgingReportResponse> {
     const asOfDate = this.resolveAsOfDate(query.asOf);
+    const asOfExclusiveTs = asOfToExclusiveTs(asOfDate);
     const filters = { customerId: query.customerId, status: query.status };
 
     const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
-    const agg = await this.reportsRepository.getReceivablesAggregates(currencyCode, asOfDate, filters);
+    const agg = await this.reportsRepository.getReceivablesAggregates(currencyCode, asOfDate, asOfExclusiveTs, filters);
     const bucketMap = new Map(agg.byBucket.map((b) => [b.bucket, b]));
 
     const buckets: AgingBucketRow[] = AGING_BUCKETS.map(({ key, label }) => {
@@ -291,6 +295,7 @@ export class ReportsService {
   async getCustomerPerformance(query: ReportQueryDto): Promise<CustomerPerformanceReportResponse> {
     const resolved = this.resolveWindow(query);
     const asOfDate = this.resolveAsOfDate(query.asOf);
+    const asOfExclusiveTs = asOfToExclusiveTs(asOfDate);
     const page = query.page ?? DEFAULT_PAGE;
     const pageSize = query.pageSize ?? DEFAULT_PAGE_SIZE;
     const sortBy = query.sortBy ?? CustomerSortBy.TOTAL_INVOICED;
@@ -303,6 +308,7 @@ export class ReportsService {
       resolved.fromTs,
       resolved.toExclusiveTs,
       asOfDate,
+      asOfExclusiveTs,
       filters,
       sortBy,
       sortDir,
@@ -489,6 +495,12 @@ function utcDate(year: number, monthIndex: number, day: number): Date {
 
 function addUtcDays(date: Date, days: number): Date {
   return new Date(date.getTime() + days * 86_400_000);
+}
+
+function asOfToExclusiveTs(asOfDate: string): string {
+  const parsed = parseStrictUtcDate(asOfDate, 'asOf');
+  const nextDay = addUtcDays(parsed, 1);
+  return `${toUtcDateString(nextDay)}T00:00:00.000Z`;
 }
 
 function parseStrictUtcDate(input: string, fieldName: string): Date {

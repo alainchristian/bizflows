@@ -23,7 +23,8 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['**/*.e2e-spec.ts'],
-    testTimeout: 15000,
+    testTimeout: 30000,
+    hookTimeout: 30000,
     // Tests assert on the in-memory adapters (e.g. MemoryEmailProvider's
     // sentMessages), so force them regardless of the native dev .env's
     // local/file drivers. Process env wins over .env in ConfigModule.

@@ -31,10 +31,14 @@ export interface Invoice {
   subtotalAmount: number
   taxTotalAmount: number
   totalAmount: number
+  creditedAmount: number
+  paidAmount: number
+  balanceDue: number
   dueDate: string
   notes: string | null
   pdfStorageKey: string | null
   sentAt: string | null
+  voidedAt?: string | null
   createdAt: string
 }
 

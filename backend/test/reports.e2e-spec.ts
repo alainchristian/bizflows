@@ -5,6 +5,7 @@ import { App } from 'supertest/types';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { MembershipRole } from '../src/common/memberships/membership-role.enum.js';
+import { backdateColumn } from './utils/backdate-for-testing.js';
 import { expectTenantIsolation } from './utils/expect-tenant-isolation.js';
 import { createCatalogItem, createCustomer } from './utils/sales-fixtures.js';
 import { createOrganizationWithOwner, inviteAndAcceptMember } from './utils/tenant-fixtures.js';
@@ -220,13 +221,15 @@ describe('Reports (e2e)', () => {
     // days_31_60:   2026-05-30 (31 days) -> 3000 + 2026-05-01 (60 days) -> 1000 = 4000
     // days_61_90:   2026-04-30 (61 days) -> 1000 + 2026-04-01 (90 days) -> 4000 = 5000
     // days_90_plus: 2026-03-31 (91 days) -> 5000 (minus 1500 partial payment = 3500)
-    await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 1, dueDate: '2026-06-30' });
-    await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 1, dueDate: '2026-06-29' });
-    await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 2, dueDate: '2026-05-31' });
-    await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 3, dueDate: '2026-05-30' });
-    await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 1, dueDate: '2026-05-01' });
-    await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 1, dueDate: '2026-04-30' });
-    await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 4, dueDate: '2026-04-01' });
+    const invs = [
+      await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 1, dueDate: '2026-06-30' }),
+      await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 1, dueDate: '2026-06-29' }),
+      await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 2, dueDate: '2026-05-31' }),
+      await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 3, dueDate: '2026-05-30' }),
+      await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 1, dueDate: '2026-05-01' }),
+      await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 1, dueDate: '2026-04-30' }),
+      await createAndSendInvoice(owner, { customerId: customer.id, catalogItemId: item.id, quantity: 4, dueDate: '2026-04-01' }),
+    ];
     const oldest = await createAndSendInvoice(owner, {
       customerId: customer.id,
       catalogItemId: item.id,
@@ -234,12 +237,31 @@ describe('Reports (e2e)', () => {
       dueDate: '2026-03-31',
     });
 
+    for (const inv of [...invs, oldest]) {
+      await backdateColumn(app, {
+        table: 'invoices',
+        column: 'sent_at',
+        id: inv.id,
+        organizationId: owner.organizationId,
+        userId: owner.userId,
+        value: new Date('2026-03-01T12:00:00.000Z'),
+      });
+    }
+
     // Partially pay oldest ($1500 of $5000) -> actual outstanding must be $3500, not $5000
-    await request(app.getHttpServer())
+    const partialPayment = await request(app.getHttpServer())
       .post('/api/v1/payments')
       .set('Authorization', `Bearer ${owner.accessToken}`)
       .send({ invoiceId: oldest.id, amount: 1500, method: 'bank_transfer' })
       .expect(201);
+    await backdateColumn(app, {
+      table: 'payments',
+      column: 'paid_at',
+      id: partialPayment.body.id,
+      organizationId: owner.organizationId,
+      userId: owner.userId,
+      value: new Date('2026-04-01T12:00:00.000Z'),
+    });
 
     const aging = await request(app.getHttpServer())
       .get(`/api/v1/reports/receivables/aging?asOf=${asOf}`)
@@ -376,13 +398,13 @@ describe('Reports (e2e)', () => {
     expect(taxReport.body.breakdowns.byTaxCategory).toHaveLength(2);
     expect(taxReport.body.meta.availableCurrencies).toEqual(['EUR', 'USD']);
 
-    // Currency isolation & credit-note separation on overview
+    // Currency isolation & credit-note impact on receivables vs unchanged revenue/tax (T1)
     const usdOverview = await request(app.getHttpServer())
       .get('/api/v1/reports/overview?preset=this_month&currencyCode=USD')
       .set('Authorization', `Bearer ${owner.accessToken}`)
       .expect(200);
-    expect(usdOverview.body.summary.totalInvoiced.current).toBe(23800); // EUR 5000 excluded
-    expect(usdOverview.body.summary.outstandingReceivables).toBe(23800); // credit note NOT subtracted
+    expect(usdOverview.body.summary.totalInvoiced.current).toBe(23800); // EUR 5000 excluded; revenue unchanged
+    expect(usdOverview.body.summary.outstandingReceivables).toBe(21800); // 23800 - 2000 credit note
     expect(usdOverview.body.summary.creditNotesIssuedMemo).toBe(2000);
 
     const eurOverview = await request(app.getHttpServer())
@@ -451,5 +473,192 @@ describe('Reports (e2e)', () => {
       .get('/api/v1/reports/revenue?preset=custom&from=2026-12-31&to=2026-12-01')
       .set('Authorization', `Bearer ${orgA.accessToken}`)
       .expect(400);
+  });
+
+  it('reconstructs historical receivables, aging, overview, and customer balances as of past UTC dates (T2)', async () => {
+    const owner = await createOrganizationWithOwner(app);
+    const customer = await createCustomer(app, owner, { name: 'Historical Client' });
+    const item = await createCatalogItem(app, owner, { priceAmount: 10000 });
+    const itemSmall = await createCatalogItem(app, owner, { priceAmount: 5000 });
+
+    // Invoice 1: $100.00, due 2026-03-10, sent 2026-03-01T12:00:00Z
+    const inv1 = await createAndSendInvoice(owner, {
+      customerId: customer.id,
+      catalogItemId: item.id,
+      dueDate: '2026-03-10',
+    });
+    await backdateColumn(app, {
+      table: 'invoices',
+      column: 'sent_at',
+      id: inv1.id,
+      organizationId: owner.organizationId,
+      userId: owner.userId,
+      value: new Date('2026-03-01T12:00:00.000Z'),
+    });
+
+    // Invoice 2: $50.00, due 2026-03-15, sent 2026-03-02T12:00:00Z, voided 2026-03-12T12:00:00Z
+    const inv2 = await createAndSendInvoice(owner, {
+      customerId: customer.id,
+      catalogItemId: itemSmall.id,
+      dueDate: '2026-03-15',
+    });
+    await backdateColumn(app, {
+      table: 'invoices',
+      column: 'sent_at',
+      id: inv2.id,
+      organizationId: owner.organizationId,
+      userId: owner.userId,
+      value: new Date('2026-03-02T12:00:00.000Z'),
+    });
+    await request(app.getHttpServer())
+      .post(`/api/v1/invoicing/invoices/${inv2.id}/void`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(201);
+    await backdateColumn(app, {
+      table: 'invoices',
+      column: 'voided_at',
+      id: inv2.id,
+      organizationId: owner.organizationId,
+      userId: owner.userId,
+      value: new Date('2026-03-12T12:00:00.000Z'),
+    });
+
+    // Payment 1 on inv1: $40.00 paid 2026-03-05T12:00:00Z, refunded 2026-03-15T12:00:00Z
+    const pay1 = await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ invoiceId: inv1.id, amount: 4000, method: 'bank_transfer' })
+      .expect(201);
+    await backdateColumn(app, {
+      table: 'payments',
+      column: 'paid_at',
+      id: pay1.body.id,
+      organizationId: owner.organizationId,
+      userId: owner.userId,
+      value: new Date('2026-03-05T12:00:00.000Z'),
+    });
+    await request(app.getHttpServer())
+      .post(`/api/v1/payments/${pay1.body.id}/refund`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ reason: 'Reversed wire' })
+      .expect(201);
+    await backdateColumn(app, {
+      table: 'payments',
+      column: 'refunded_at',
+      id: pay1.body.id,
+      organizationId: owner.organizationId,
+      userId: owner.userId,
+      value: new Date('2026-03-15T12:00:00.000Z'),
+    });
+
+    // Credit note on inv1: $30.00 created at 2026-03-20T23:55:00Z (5 min before midnight UTC!)
+    const cn = await request(app.getHttpServer())
+      .post(`/api/v1/invoicing/invoices/${inv1.id}/credit-notes`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ amount: 3000, reason: 'Late-night UTC credit' })
+      .expect(201);
+    await backdateColumn(app, {
+      table: 'credit_notes',
+      column: 'created_at',
+      id: cn.body.id,
+      organizationId: owner.organizationId,
+      userId: owner.userId,
+      value: new Date('2026-03-20T23:55:00.000Z'),
+    });
+
+    // Final payment on inv1: $70.00 paid 2026-03-25T12:00:00Z (invoice is now PAID today!)
+    const pay2 = await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ invoiceId: inv1.id, amount: 7000, method: 'card' })
+      .expect(201);
+    await backdateColumn(app, {
+      table: 'payments',
+      column: 'paid_at',
+      id: pay2.body.id,
+      organizationId: owner.organizationId,
+      userId: owner.userId,
+      value: new Date('2026-03-25T12:00:00.000Z'),
+    });
+
+    // 1. Before issue (2026-02-28): nothing owed
+    const beforeIssue = await request(app.getHttpServer())
+      .get('/api/v1/reports/receivables?asOf=2026-02-28')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(beforeIssue.body.summary.totalOutstanding).toBe(0);
+    expect(beforeIssue.body.items.data).toHaveLength(0);
+
+    // 2. Between issue and payment (2026-03-03): inv1 (10000) + inv2 (5000) both sent & open
+    const betweenIssueAndPay = await request(app.getHttpServer())
+      .get('/api/v1/reports/receivables?asOf=2026-03-03')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(betweenIssueAndPay.body.summary.totalOutstanding).toBe(15000);
+    expect(betweenIssueAndPay.body.items.data).toHaveLength(2);
+
+    // 3. After payment, before void & refund (2026-03-06): inv1=6000 (partially_paid), inv2=5000 (sent)
+    const afterPay = await request(app.getHttpServer())
+      .get('/api/v1/reports/receivables?asOf=2026-03-06&status=partially_paid')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(afterPay.body.summary.totalOutstanding).toBe(6000);
+    expect(afterPay.body.items.data).toHaveLength(1);
+    expect(afterPay.body.items.data[0]).toMatchObject({
+      invoiceId: inv1.id,
+      status: 'partially_paid',
+      paidAmount: 4000,
+      outstandingAmount: 6000,
+    });
+
+    // 4. After inv2 voided (2026-03-13), before pay1 refunded: only inv1 (6000, overdue 3d)
+    const afterVoid = await request(app.getHttpServer())
+      .get('/api/v1/reports/receivables/aging?asOf=2026-03-13')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(afterVoid.body.summary.totalOutstanding).toBe(6000);
+    expect(afterVoid.body.summary.overdueBalance).toBe(6000);
+
+    // 5. After refund (2026-03-16), before credit note: inv1 back to 10000, derived status = overdue
+    const afterRefund = await request(app.getHttpServer())
+      .get('/api/v1/reports/receivables?asOf=2026-03-16&status=overdue')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(afterRefund.body.summary.totalOutstanding).toBe(10000);
+    expect(afterRefund.body.items.data[0]).toMatchObject({
+      invoiceId: inv1.id,
+      status: 'overdue',
+      paidAmount: 0,
+      creditedAmount: 0,
+      outstandingAmount: 10000,
+    });
+
+    // 6. Midnight UTC boundary: day before credit note (2026-03-19) -> 10000;
+    //    on 2026-03-20 (credit note at 23:55:00Z UTC) -> 7000 across overview & customers!
+    const dayBeforeCredit = await request(app.getHttpServer())
+      .get('/api/v1/reports/overview?preset=this_month&asOf=2026-03-19')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(dayBeforeCredit.body.summary.outstandingReceivables).toBe(10000);
+
+    const onCreditDay = await request(app.getHttpServer())
+      .get('/api/v1/reports/overview?preset=this_month&asOf=2026-03-20')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(onCreditDay.body.summary.outstandingReceivables).toBe(7000);
+
+    const customersOnCreditDay = await request(app.getHttpServer())
+      .get('/api/v1/reports/customers?preset=this_month&asOf=2026-03-20')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(customersOnCreditDay.body.summary.totalOutstanding).toBe(7000);
+
+    // 7. After final payment (2026-03-26): 0 outstanding, 1 paid invoice
+    const afterFinalPay = await request(app.getHttpServer())
+      .get('/api/v1/reports/overview?preset=this_month&asOf=2026-03-26')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(afterFinalPay.body.summary.outstandingReceivables).toBe(0);
+    expect(afterFinalPay.body.summary.paidInvoicesCount).toBe(1);
   });
 });

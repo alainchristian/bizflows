@@ -4,6 +4,7 @@ import { CustomersService } from '../crm/customers.service.js';
 import { EMAIL_PROVIDER } from '../common/email/email-provider.interface.js';
 import type { EmailProvider } from '../common/email/email-provider.interface.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
+import { PaymentTotalsService } from '../payments/payment-totals.service.js';
 import { PdfService } from '../common/pdf/pdf.service.js';
 import { STORAGE_PROVIDER } from '../common/storage/storage-provider.interface.js';
 import type { StorageProvider } from '../common/storage/storage-provider.interface.js';
@@ -19,13 +20,21 @@ import { CreateInvoiceDto } from './dto/create-invoice.dto.js';
 import { UpdateInvoiceDto } from './dto/update-invoice.dto.js';
 import { InvoiceItem } from './entities/invoice-item.entity.js';
 import { Invoice } from './entities/invoice.entity.js';
+import { computeBalanceDue, deriveReconciledInvoiceStatus } from './invoice-balance.js';
 import { buildInvoicePdfDocDefinition } from './invoice-pdf.builder.js';
 import { InvoiceStatus } from './invoice-status.enum.js';
 import { assertValidInvoiceTransition } from './invoice-status.state-machine.js';
+import { CreditNotesRepository } from './repositories/credit-notes.repository.js';
 import { InvoiceItemsRepository } from './repositories/invoice-items.repository.js';
 import { InvoicesRepository } from './repositories/invoices.repository.js';
 
-export interface InvoiceDetail extends Invoice {
+export interface InvoiceWithBalance extends Invoice {
+  creditedAmount: number;
+  paidAmount: number;
+  balanceDue: number;
+}
+
+export interface InvoiceDetail extends InvoiceWithBalance {
   items: InvoiceItem[];
 }
 
@@ -49,6 +58,8 @@ export class InvoicesService {
   constructor(
     private readonly invoicesRepository: InvoicesRepository,
     private readonly invoiceItemsRepository: InvoiceItemsRepository,
+    private readonly creditNotesRepository: CreditNotesRepository,
+    private readonly paymentTotalsService: PaymentTotalsService,
     private readonly catalogItemsService: CatalogItemsService,
     private readonly taxRulesService: TaxRulesService,
     private readonly taxCalculationService: TaxCalculationService,
@@ -61,8 +72,24 @@ export class InvoicesService {
     @Inject(EMAIL_PROVIDER) private readonly emailProvider: EmailProvider,
   ) {}
 
-  list(): Promise<Invoice[]> {
-    return this.invoicesRepository.listForCurrentOrganization();
+  async list(): Promise<InvoiceWithBalance[]> {
+    const invoices = await this.invoicesRepository.listForCurrentOrganization();
+    if (invoices.length === 0) {
+      return [];
+    }
+    const ids = invoices.map((i) => i.id);
+    const creditedMap = await this.creditNotesRepository.sumByInvoiceIds(ids);
+    const paidMap = await this.paymentTotalsService.getCompletedPaidAmountsForInvoices(ids);
+    return invoices.map((invoice) => {
+      const creditedAmount = creditedMap.get(invoice.id) ?? 0;
+      const paidAmount = paidMap.get(invoice.id) ?? 0;
+      return {
+        ...invoice,
+        creditedAmount,
+        paidAmount,
+        balanceDue: computeBalanceDue(invoice.totalAmount, creditedAmount, paidAmount),
+      };
+    });
   }
 
   async findById(id: string): Promise<Invoice> {
@@ -76,7 +103,19 @@ export class InvoicesService {
   async findDetailById(id: string): Promise<InvoiceDetail> {
     const invoice = await this.findById(id);
     const items = await this.invoiceItemsRepository.listForInvoice(id);
-    return { ...invoice, items };
+    const creditedAmount = await this.creditNotesRepository.sumForInvoice(id);
+    const paidAmount = await this.paymentTotalsService.getCompletedPaidAmountForInvoice(id);
+    return {
+      ...invoice,
+      creditedAmount,
+      paidAmount,
+      balanceDue: computeBalanceDue(invoice.totalAmount, creditedAmount, paidAmount),
+      items,
+    };
+  }
+
+  getCreditedAmountForInvoice(invoiceId: string): Promise<number> {
+    return this.creditNotesRepository.sumForInvoice(invoiceId);
   }
 
   async create(dto: CreateInvoiceDto): Promise<InvoiceDetail> {
@@ -100,10 +139,17 @@ export class InvoicesService {
       notes: dto.notes ?? null,
       pdfStorageKey: null,
       sentAt: null,
+      voidedAt: null,
     });
 
     const items = await this.saveItems(invoice.id, snapshots, calculation.lines);
-    return { ...invoice, items };
+    return {
+      ...invoice,
+      creditedAmount: 0,
+      paidAmount: 0,
+      balanceDue: invoice.totalAmount,
+      items,
+    };
   }
 
   /**
@@ -144,6 +190,7 @@ export class InvoicesService {
       notes: quotation.notes,
       pdfStorageKey: null,
       sentAt: null,
+      voidedAt: null,
     });
 
     const items: InvoiceItem[] = [];
@@ -169,7 +216,13 @@ export class InvoicesService {
       );
     }
 
-    return { ...invoice, items };
+    return {
+      ...invoice,
+      creditedAmount: 0,
+      paidAmount: 0,
+      balanceDue: invoice.totalAmount,
+      items,
+    };
   }
 
   async update(id: string, dto: UpdateInvoiceDto, actorUserId: string): Promise<InvoiceDetail> {
@@ -222,7 +275,13 @@ export class InvoicesService {
       newValue: auditableInvoiceFields(updated),
     });
 
-    return { ...updated, items };
+    return {
+      ...updated,
+      creditedAmount: 0,
+      paidAmount: 0,
+      balanceDue: updated.totalAmount,
+      items,
+    };
   }
 
   async send(id: string, actorUserId: string): Promise<InvoiceDetail> {
@@ -289,7 +348,13 @@ export class InvoicesService {
       newValue: { status: InvoiceStatus.SENT },
     });
 
-    return { ...updated, items };
+    return {
+      ...updated,
+      creditedAmount: 0,
+      paidAmount: 0,
+      balanceDue: updated.totalAmount,
+      items,
+    };
   }
 
   async void(id: string, actorUserId: string): Promise<Invoice> {
@@ -299,6 +364,7 @@ export class InvoicesService {
 
     const updated = await this.invoicesRepository.mergeAndSave(invoice, {
       status: InvoiceStatus.VOID,
+      voidedAt: new Date(),
     });
 
     await this.auditService.record({
@@ -345,20 +411,32 @@ export class InvoicesService {
     totalPaidAmount: number,
     actorUserId: string,
   ): Promise<Invoice> {
+    const creditedAmount = await this.creditNotesRepository.sumForInvoice(id);
+    return this.reconcileInvoiceStatus(id, creditedAmount, totalPaidAmount, actorUserId);
+  }
+
+  /**
+   * Reconciles an invoice's status after any credit note, payment, or refund
+   * using the single balance definition (`total - credits - completed payments`).
+   */
+  async reconcileInvoiceStatus(
+    id: string,
+    creditedAmount: number,
+    paidAmount: number,
+    actorUserId: string,
+  ): Promise<Invoice> {
     const invoice = await this.findById(id);
-    if (invoice.status === InvoiceStatus.VOID) {
+    if (invoice.status === InvoiceStatus.VOID || invoice.status === InvoiceStatus.DRAFT) {
       return invoice;
     }
 
-    let targetStatus: InvoiceStatus;
-    if (totalPaidAmount >= invoice.totalAmount) {
-      targetStatus = InvoiceStatus.PAID;
-    } else if (totalPaidAmount > 0) {
-      targetStatus = InvoiceStatus.PARTIALLY_PAID;
-    } else {
-      const todayIso = new Date().toISOString().slice(0, 10);
-      targetStatus = invoice.dueDate < todayIso ? InvoiceStatus.OVERDUE : InvoiceStatus.SENT;
-    }
+    const targetStatus = deriveReconciledInvoiceStatus({
+      currentStatus: invoice.status,
+      totalAmount: invoice.totalAmount,
+      creditedAmount,
+      paidAmount,
+      dueDate: invoice.dueDate,
+    });
 
     if (invoice.status === targetStatus) {
       return invoice;

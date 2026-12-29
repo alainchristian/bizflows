@@ -1,8 +1,12 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
+import { PaymentTotalsService } from '../payments/payment-totals.service.js';
 import { CreateCreditNoteDto } from './dto/create-credit-note.dto.js';
 import { CreditNote } from './entities/credit-note.entity.js';
+import { computeBalanceDue } from './invoice-balance.js';
+import { InvoiceStatus } from './invoice-status.enum.js';
+import { InvoicesService } from './invoices.service.js';
 import { InvoicesRepository } from './repositories/invoices.repository.js';
 import { CreditNotesRepository } from './repositories/credit-notes.repository.js';
 
@@ -11,6 +15,8 @@ export class CreditNotesService {
   constructor(
     private readonly creditNotesRepository: CreditNotesRepository,
     private readonly invoicesRepository: InvoicesRepository,
+    private readonly invoicesService: InvoicesService,
+    private readonly paymentTotalsService: PaymentTotalsService,
     private readonly organizationsService: OrganizationsService,
     private readonly auditService: AuditService,
   ) {}
@@ -28,24 +34,33 @@ export class CreditNotesService {
   }
 
   /**
-   * A credit note is a distinct document referencing the invoice, never a
-   * mutation of the invoice's own line items -- the invoice this
-   * references is read but never written here, so it stays an unaltered
-   * historical record (see CreditNote's own doc comment and
-   * docs/architecture/invoicing.md).
+   * Issues a credit note against an issued (non-draft, non-void) invoice.
+   * Acquires a row-level `FOR UPDATE` lock on the parent invoice so concurrent
+   * credit notes / payments serialize and can never exceed `balanceDue`.
+   * Reconciles the invoice status (`balanceDue === 0` -> `paid`).
    */
   async create(
     invoiceId: string,
     dto: CreateCreditNoteDto,
     actorUserId: string,
   ): Promise<CreditNote> {
-    const invoice = await this.invoicesRepository.findByIdInCurrentOrganization(invoiceId);
+    const invoice = await this.invoicesRepository.findByIdForUpdate(invoiceId);
     if (!invoice) {
       throw new NotFoundException('Invoice not found');
     }
-    if (dto.amount > invoice.totalAmount) {
+    if (invoice.status === InvoiceStatus.DRAFT || invoice.status === InvoiceStatus.VOID) {
       throw new BadRequestException(
-        `Credit note amount (${dto.amount}) cannot exceed the invoice's total (${invoice.totalAmount})`,
+        `Cannot issue a credit note against a "${invoice.status}" invoice`,
+      );
+    }
+
+    const creditedAmount = await this.creditNotesRepository.sumForInvoice(invoice.id);
+    const paidAmount = await this.paymentTotalsService.getCompletedPaidAmountForInvoice(invoice.id);
+    const balanceDue = computeBalanceDue(invoice.totalAmount, creditedAmount, paidAmount);
+
+    if (dto.amount > balanceDue) {
+      throw new BadRequestException(
+        `Credit note amount (${dto.amount}) exceeds current balance due (${balanceDue})`,
       );
     }
 
@@ -67,6 +82,13 @@ export class CreditNotesService {
       oldValue: null,
       newValue: { invoiceId, amount: dto.amount, reason: dto.reason },
     });
+
+    await this.invoicesService.reconcileInvoiceStatus(
+      invoice.id,
+      creditedAmount + dto.amount,
+      paidAmount,
+      actorUserId,
+    );
 
     return creditNote;
   }

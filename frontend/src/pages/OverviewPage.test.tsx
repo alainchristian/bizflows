@@ -1,5 +1,7 @@
 import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../lib/api.ts'
 import { useOrganizationStore } from '../stores/organization-store.ts'
 import { renderWithProviders } from '../test-utils.tsx'
 import { OverviewPage } from './OverviewPage.tsx'
@@ -62,6 +64,9 @@ describe('OverviewPage', () => {
         subtotalAmount: 100000,
         taxTotalAmount: 0,
         totalAmount: 100000,
+        creditedAmount: 0,
+        paidAmount: 40000,
+        balanceDue: 60000,
         dueDate: '2027-01-15',
         notes: null,
         pdfStorageKey: null,
@@ -120,6 +125,9 @@ describe('OverviewPage', () => {
         status: 'draft',
         subtotalAmount: 500000,
         totalAmount: 500000, // 5000.00 draft — must NOT count as billed or outstanding
+        creditedAmount: 0,
+        paidAmount: 0,
+        balanceDue: 500000,
       },
       {
         ...baseInvoice,
@@ -127,7 +135,10 @@ describe('OverviewPage', () => {
         number: 2,
         status: 'sent',
         subtotalAmount: 30000,
-        totalAmount: 30000, // 300.00 sent (100.00 paid below -> 200.00 outstanding)
+        totalAmount: 30000, // 300.00 sent (100.00 paid -> 200.00 balanceDue from API)
+        creditedAmount: 0,
+        paidAmount: 10000,
+        balanceDue: 20000,
       },
       {
         ...baseInvoice,
@@ -135,7 +146,10 @@ describe('OverviewPage', () => {
         number: 3,
         status: 'paid',
         subtotalAmount: 20000,
-        totalAmount: 20000, // 200.00 paid -> 0.00 outstanding
+        totalAmount: 20000, // 200.00 paid -> 0.00 balanceDue
+        creditedAmount: 0,
+        paidAmount: 20000,
+        balanceDue: 0,
       },
       {
         ...baseInvoice,
@@ -144,6 +158,9 @@ describe('OverviewPage', () => {
         status: 'void',
         subtotalAmount: 90000,
         totalAmount: 90000, // 900.00 void — must NOT count as billed or outstanding
+        creditedAmount: 0,
+        paidAmount: 0,
+        balanceDue: 90000,
       },
     ])
     vi.mocked(listPayments).mockResolvedValue([
@@ -195,5 +212,19 @@ describe('OverviewPage', () => {
     expect(screen.getByText('2 issued invoices')).toBeInTheDocument()
     // Status breakdown percentages explicitly state what they are a share of
     expect(screen.getAllByText(/% of non-void/).length).toBeGreaterThanOrEqual(4)
+  })
+
+  it('shows an error banner with Retry and does not show zeros or empty-list text when a request fails (T3)', async () => {
+    vi.mocked(listInvoices).mockRejectedValueOnce(new ApiError('Backend unavailable', 503))
+
+    renderWithProviders(<OverviewPage />)
+
+    expect(await screen.findByText(/Could not load dashboard data/)).toBeInTheDocument()
+    expect(screen.getByText(/Backend unavailable/)).toBeInTheDocument()
+    expect(screen.queryByText('0.00')).not.toBeInTheDocument()
+    expect(screen.queryByText('No invoices issued yet.')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('1000.00')).toBeInTheDocument()
   })
 })

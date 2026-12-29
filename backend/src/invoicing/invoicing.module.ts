@@ -9,6 +9,7 @@ import { StorageModule } from '../common/storage/storage.module.js';
 import { SystemDataSourceModule } from '../common/database/system-data-source.module.js';
 import { CrmModule } from '../crm/crm.module.js';
 import { OrganizationsModule } from '../organizations/organizations.module.js';
+import { PaymentsReadModule } from '../payments/payments-read.module.js';
 import { SalesModule } from '../sales/sales.module.js';
 import { CreditNotesController } from './credit-notes.controller.js';
 import { CreditNotesService } from './credit-notes.service.js';
@@ -27,6 +28,7 @@ import { InvoicesRepository } from './repositories/invoices.repository.js';
     CommonGuardsModule,
     CrmModule,
     OrganizationsModule,
+    PaymentsReadModule,
     SalesModule,
     StorageModule,
     EmailModule,

@@ -46,6 +46,14 @@ describe('InvoicesService', () => {
     listForInvoice: ReturnType<typeof vi.fn>;
     deleteAllForInvoice: ReturnType<typeof vi.fn>;
   };
+  let creditNotesRepository: {
+    sumForInvoice: ReturnType<typeof vi.fn>;
+    sumByInvoiceIds: ReturnType<typeof vi.fn>;
+  };
+  let paymentTotalsService: {
+    getCompletedPaidAmountForInvoice: ReturnType<typeof vi.fn>;
+    getCompletedPaidAmountsForInvoices: ReturnType<typeof vi.fn>;
+  };
   let catalogItemsService: { findById: ReturnType<typeof vi.fn> };
   let taxRulesService: { findById: ReturnType<typeof vi.fn> };
   let quotationsService: { findDetailById: ReturnType<typeof vi.fn> };
@@ -81,6 +89,14 @@ describe('InvoicesService', () => {
       listForInvoice: vi.fn().mockResolvedValue([]),
       deleteAllForInvoice: vi.fn(),
     };
+    creditNotesRepository = {
+      sumForInvoice: vi.fn().mockResolvedValue(0),
+      sumByInvoiceIds: vi.fn().mockResolvedValue(new Map()),
+    };
+    paymentTotalsService = {
+      getCompletedPaidAmountForInvoice: vi.fn().mockResolvedValue(0),
+      getCompletedPaidAmountsForInvoices: vi.fn().mockResolvedValue(new Map()),
+    };
     catalogItemsService = { findById: vi.fn().mockResolvedValue(CATALOG_ITEM) };
     taxRulesService = { findById: vi.fn().mockResolvedValue(TAX_RULE) };
     quotationsService = { findDetailById: vi.fn() };
@@ -100,6 +116,8 @@ describe('InvoicesService', () => {
     service = new InvoicesService(
       invoicesRepository as never,
       invoiceItemsRepository as never,
+      creditNotesRepository as never,
+      paymentTotalsService as never,
       catalogItemsService as never,
       taxRulesService as never,
       new TaxCalculationService(),

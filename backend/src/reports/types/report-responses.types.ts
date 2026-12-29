@@ -225,6 +225,7 @@ export interface ReceivableInvoiceRow {
   issuedAt: string;
   dueDate: string;
   totalAmount: number;
+  creditedAmount: number;
   paidAmount: number;
   outstandingAmount: number;
   daysOverdue: number;

@@ -1,5 +1,7 @@
 import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../lib/api.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 import { renderWithProviders } from '../../test-utils.tsx'
 import { QuotationsPage } from './QuotationsPage.tsx'
@@ -59,6 +61,21 @@ describe('QuotationsPage', () => {
 
     renderWithProviders(<QuotationsPage />)
 
+    expect(await screen.findByText('No quotations yet.')).toBeInTheDocument()
+  })
+
+  it('shows an error banner with Retry and hides zeros and empty-list text on failure (T3)', async () => {
+    vi.mocked(listQuotations)
+      .mockRejectedValueOnce(new ApiError('Failed to fetch quotations', 500))
+      .mockResolvedValueOnce([])
+
+    renderWithProviders(<QuotationsPage />)
+
+    expect(await screen.findByText(/Could not load quotations/)).toBeInTheDocument()
+    expect(screen.queryByText('No quotations yet.')).not.toBeInTheDocument()
+    expect(screen.queryByText('0.00')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByText('No quotations yet.')).toBeInTheDocument()
   })
 })

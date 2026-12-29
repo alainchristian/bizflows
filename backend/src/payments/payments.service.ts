@@ -2,6 +2,7 @@ import { BadRequestException, Inject, Injectable, NotFoundException } from '@nes
 import { AuditService } from '../audit/audit.service.js';
 import { CustomersService } from '../crm/customers.service.js';
 import { InvoiceStatus } from '../invoicing/invoice-status.enum.js';
+import { computeBalanceDue } from '../invoicing/invoice-balance.js';
 import { InvoicesService } from '../invoicing/invoices.service.js';
 import { CreatePaymentDto } from './dto/create-payment.dto.js';
 import { RefundPaymentDto } from './dto/refund-payment.dto.js';
@@ -17,8 +18,10 @@ import { PaymentsRepository } from './repositories/payments.repository.js';
 export interface InvoicePaymentSummary {
   invoiceId: string;
   totalAmount: number;
+  creditedAmount: number;
   paidAmount: number;
   remainingAmount: number;
+  balanceDue: number;
   currencyCode: string;
   payments: Payment[];
 }
@@ -48,15 +51,19 @@ export class PaymentsService {
   async listForInvoice(invoiceId: string): Promise<InvoicePaymentSummary> {
     const invoice = await this.invoicesService.findById(invoiceId);
     const payments = await this.paymentsRepository.findByInvoiceId(invoiceId);
+    const creditedAmount = await this.invoicesService.getCreditedAmountForInvoice(invoiceId);
     const paidAmount = payments
       .filter((p) => p.status === PaymentStatus.COMPLETED)
       .reduce((sum, p) => sum + p.amount, 0);
+    const balanceDue = computeBalanceDue(invoice.totalAmount, creditedAmount, paidAmount);
 
     return {
       invoiceId: invoice.id,
       totalAmount: invoice.totalAmount,
+      creditedAmount,
       paidAmount,
-      remainingAmount: Math.max(0, invoice.totalAmount - paidAmount),
+      remainingAmount: balanceDue,
+      balanceDue,
       currencyCode: invoice.currencyCode,
       payments,
     };
@@ -100,10 +107,11 @@ export class PaymentsService {
     }
 
     const existing = await this.paymentsRepository.findByInvoiceId(invoice.id);
+    const creditedAmount = await this.invoicesService.getCreditedAmountForInvoice(invoice.id);
     const alreadyPaid = existing
       .filter((p) => p.status === PaymentStatus.COMPLETED)
       .reduce((sum, p) => sum + p.amount, 0);
-    const remaining = invoice.totalAmount - alreadyPaid;
+    const remaining = computeBalanceDue(invoice.totalAmount, creditedAmount, alreadyPaid);
 
     if (dto.amount > remaining) {
       throw new BadRequestException(

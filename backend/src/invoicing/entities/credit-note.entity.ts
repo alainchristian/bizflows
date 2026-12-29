@@ -44,6 +44,6 @@ export class CreditNote {
   @Column({ type: 'varchar' })
   reason!: string;
 
-  @CreateDateColumn({ name: 'created_at' })
+  @CreateDateColumn({ type: 'timestamptz', name: 'created_at' })
   createdAt!: Date;
 }

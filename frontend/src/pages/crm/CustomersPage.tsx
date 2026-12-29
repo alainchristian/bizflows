@@ -3,6 +3,7 @@ import type { ColumnDef } from '@tanstack/react-table'
 import { useNavigate } from 'react-router-dom'
 import { DataTable } from '../../components/DataTable.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
+import { QueryErrorBanner } from '../../components/QueryErrorBanner.tsx'
 import { listCustomers, type Customer } from '../../features/crm/api.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
@@ -16,7 +17,13 @@ export function CustomersPage() {
   const navigate = useNavigate()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
 
-  const { data: customers, isLoading } = useQuery({
+  const {
+    data: customers,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useQuery({
     queryKey: ['crm', 'customers', currentOrganizationId],
     queryFn: listCustomers,
     enabled: currentOrganizationId !== null,
@@ -40,7 +47,16 @@ export function CustomersPage() {
 
       <div>
         {isLoading && <p className="text-sm text-[var(--bf-text-muted)]">Loading...</p>}
-        {customers && (
+        {isError && (
+          <QueryErrorBanner
+            title="Could not load customers"
+            error={error}
+            onRetry={() => {
+              void refetch()
+            }}
+          />
+        )}
+        {customers && !isError && (
           <DataTable
             columns={columns}
             data={customers}

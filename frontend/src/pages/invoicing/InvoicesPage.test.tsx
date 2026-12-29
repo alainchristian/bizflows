@@ -1,5 +1,7 @@
 import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '../../lib/api.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 import { renderWithProviders } from '../../test-utils.tsx'
 import { InvoicesPage } from './InvoicesPage.tsx'
@@ -39,6 +41,9 @@ describe('InvoicesPage', () => {
         subtotalAmount: 10000,
         taxTotalAmount: 1000,
         totalAmount: 11000,
+        creditedAmount: 0,
+        paidAmount: 0,
+        balanceDue: 11000,
         dueDate: '2026-12-01',
         notes: null,
         pdfStorageKey: 'key',
@@ -52,7 +57,7 @@ describe('InvoicesPage', () => {
     expect(await screen.findByText('INV-0001')).toBeInTheDocument()
     expect(screen.getByText('Acme Co')).toBeInTheDocument()
     expect(screen.getByText('sent')).toBeInTheDocument()
-    expect(screen.getByText('110.00 USD')).toBeInTheDocument()
+    expect(screen.getAllByText('110.00 USD').length).toBeGreaterThanOrEqual(1)
   })
 
   it('shows an empty state with no invoices', async () => {
@@ -60,6 +65,21 @@ describe('InvoicesPage', () => {
 
     renderWithProviders(<InvoicesPage />)
 
+    expect(await screen.findByText('No invoices yet.')).toBeInTheDocument()
+  })
+
+  it('shows an error banner with Retry and hides zeros and empty-list text on failure (T3)', async () => {
+    vi.mocked(listInvoices)
+      .mockRejectedValueOnce(new ApiError('Failed to fetch invoices', 500))
+      .mockResolvedValueOnce([])
+
+    renderWithProviders(<InvoicesPage />)
+
+    expect(await screen.findByText(/Could not load invoices/)).toBeInTheDocument()
+    expect(screen.queryByText('No invoices yet.')).not.toBeInTheDocument()
+    expect(screen.queryByText('0.00')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByText('No invoices yet.')).toBeInTheDocument()
   })
 })

@@ -39,7 +39,7 @@ describe('Invoicing (e2e)', () => {
         transform: true,
       }),
     );
-    await app.init();
+    await app.listen(0);
   });
 
   afterAll(async () => {
@@ -426,7 +426,7 @@ describe('Invoicing (e2e)', () => {
   });
 
   describe('Credit notes', () => {
-    async function createSentInvoice(owner: TenantFixture) {
+    async function createSentInvoice(owner: TenantFixture, dueDate = '2027-12-01') {
       const catalogItem = await createCatalogItem(app, owner);
       const customer = await createCustomer(app, owner);
       const created = await request(app.getHttpServer())
@@ -435,7 +435,7 @@ describe('Invoicing (e2e)', () => {
         .send({
           customerId: customer.id,
           currencyCode: 'USD',
-          dueDate: '2026-12-01',
+          dueDate,
           items: [{ catalogItemId: catalogItem.id, quantity: 1 }],
         })
         .expect(201);
@@ -474,6 +474,248 @@ describe('Invoicing (e2e)', () => {
         .set('Authorization', `Bearer ${owner.accessToken}`)
         .send({ amount: invoice.totalAmount + 1, reason: 'Too much' })
         .expect(400);
+    });
+
+    it('full credit sets balanceDue to 0, marks invoice paid, and refuses payment and payment link (T1)', async () => {
+      const owner = await createOrganizationWithOwner(app);
+      const invoice = await createSentInvoice(owner);
+
+      await request(app.getHttpServer())
+        .post(`/api/v1/invoicing/invoices/${invoice.id}/credit-notes`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ amount: invoice.totalAmount, reason: 'Full credit' })
+        .expect(201);
+
+      const detail = await request(app.getHttpServer())
+        .get(`/api/v1/invoicing/invoices/${invoice.id}`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(200);
+      expect(detail.body).toMatchObject({
+        status: 'paid',
+        creditedAmount: invoice.totalAmount,
+        paidAmount: 0,
+        balanceDue: 0,
+      });
+
+      const list = await request(app.getHttpServer())
+        .get('/api/v1/invoicing/invoices')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(200);
+      expect(list.body[0]).toMatchObject({
+        id: invoice.id,
+        status: 'paid',
+        creditedAmount: invoice.totalAmount,
+        paidAmount: 0,
+        balanceDue: 0,
+      });
+
+      const summary = await request(app.getHttpServer())
+        .get(`/api/v1/payments/invoice/${invoice.id}`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(200);
+      expect(summary.body).toMatchObject({
+        creditedAmount: invoice.totalAmount,
+        paidAmount: 0,
+        remainingAmount: 0,
+        balanceDue: 0,
+      });
+
+      // Payment and payment link must both be refused
+      await request(app.getHttpServer())
+        .post('/api/v1/payments')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ invoiceId: invoice.id, amount: 100, method: 'cash' })
+        .expect(400);
+
+      await request(app.getHttpServer())
+        .post(`/api/v1/payments/invoice/${invoice.id}/link`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(400);
+    });
+
+    it('partial credit keeps status sent (not partially_paid), then payment of remainder marks paid (T1)', async () => {
+      const owner = await createOrganizationWithOwner(app);
+      const invoice = await createSentInvoice(owner); // totalAmount = 10000
+
+      await request(app.getHttpServer())
+        .post(`/api/v1/invoicing/invoices/${invoice.id}/credit-notes`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ amount: 3000, reason: 'Partial goodwill credit' })
+        .expect(201);
+
+      const afterCredit = await request(app.getHttpServer())
+        .get(`/api/v1/invoicing/invoices/${invoice.id}`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(200);
+      expect(afterCredit.body).toMatchObject({
+        status: 'sent',
+        creditedAmount: 3000,
+        paidAmount: 0,
+        balanceDue: 7000,
+      });
+
+      // Overpaying past balanceDue (7000) is refused
+      await request(app.getHttpServer())
+        .post('/api/v1/payments')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ invoiceId: invoice.id, amount: 7001, method: 'bank_transfer' })
+        .expect(400);
+
+      // Paying exact remaining 7000 marks it paid
+      await request(app.getHttpServer())
+        .post('/api/v1/payments')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ invoiceId: invoice.id, amount: 7000, method: 'bank_transfer' })
+        .expect(201);
+
+      const afterPay = await request(app.getHttpServer())
+        .get(`/api/v1/invoicing/invoices/${invoice.id}`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(200);
+      expect(afterPay.body).toMatchObject({
+        status: 'paid',
+        creditedAmount: 3000,
+        paidAmount: 7000,
+        balanceDue: 0,
+      });
+    });
+
+    it('prevents two parallel credit notes from exceeding balanceDue (T1)', async () => {
+      const owner = await createOrganizationWithOwner(app);
+      const invoice = await createSentInvoice(owner); // totalAmount = 10000
+
+      const [res1, res2] = await Promise.all([
+        request(app.getHttpServer())
+          .post(`/api/v1/invoicing/invoices/${invoice.id}/credit-notes`)
+          .set('Authorization', `Bearer ${owner.accessToken}`)
+          .send({ amount: 6000, reason: 'Concurrent credit A' }),
+        request(app.getHttpServer())
+          .post(`/api/v1/invoicing/invoices/${invoice.id}/credit-notes`)
+          .set('Authorization', `Bearer ${owner.accessToken}`)
+          .send({ amount: 6000, reason: 'Concurrent credit B' }),
+      ]);
+
+      const statuses = [res1.status, res2.status].sort((a, b) => a - b);
+      expect(statuses).toEqual([201, 400]);
+
+      const detail = await request(app.getHttpServer())
+        .get(`/api/v1/invoicing/invoices/${invoice.id}`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(200);
+      expect(detail.body).toMatchObject({
+        creditedAmount: 6000,
+        balanceDue: 4000,
+      });
+    });
+
+    it('refuses credit notes on draft and void invoices (T1)', async () => {
+      const owner = await createOrganizationWithOwner(app);
+      const catalogItem = await createCatalogItem(app, owner);
+      const customer = await createCustomer(app, owner);
+
+      const draft = await request(app.getHttpServer())
+        .post('/api/v1/invoicing/invoices')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({
+          customerId: customer.id,
+          currencyCode: 'USD',
+          dueDate: '2026-12-01',
+          items: [{ catalogItemId: catalogItem.id, quantity: 1 }],
+        })
+        .expect(201);
+
+      await request(app.getHttpServer())
+        .post(`/api/v1/invoicing/invoices/${draft.body.id}/credit-notes`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ amount: 1000, reason: 'On draft' })
+        .expect(400);
+
+      const sentForVoid = await createSentInvoice(owner);
+      await request(app.getHttpServer())
+        .post(`/api/v1/invoicing/invoices/${sentForVoid.id}/void`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(201);
+
+      await request(app.getHttpServer())
+        .post(`/api/v1/invoicing/invoices/${sentForVoid.id}/credit-notes`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ amount: 1000, reason: 'On void' })
+        .expect(400);
+    });
+
+    it('reconciles balance and status accurately when refunding a payment on a partly credited invoice (T1)', async () => {
+      const owner = await createOrganizationWithOwner(app);
+      const catalogItem = await createCatalogItem(app, owner, { priceAmount: 10000 });
+      const customer = await createCustomer(app, owner);
+      const created = await request(app.getHttpServer())
+        .post('/api/v1/invoicing/invoices')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({
+          customerId: customer.id,
+          currencyCode: 'USD',
+          dueDate: '2027-12-01',
+          items: [{ catalogItemId: catalogItem.id, quantity: 1 }],
+        })
+        .expect(201);
+      await request(app.getHttpServer())
+        .post(`/api/v1/invoicing/invoices/${created.body.id}/send`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(201);
+
+      // Credit 3000, pay 4000, pay 3000 -> paid (balanceDue 0)
+      await request(app.getHttpServer())
+        .post(`/api/v1/invoicing/invoices/${created.body.id}/credit-notes`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ amount: 3000, reason: 'Discount credit' })
+        .expect(201);
+
+      const pay1 = await request(app.getHttpServer())
+        .post('/api/v1/payments')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ invoiceId: created.body.id, amount: 4000, method: 'bank_transfer' })
+        .expect(201);
+
+      const pay2 = await request(app.getHttpServer())
+        .post('/api/v1/payments')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ invoiceId: created.body.id, amount: 3000, method: 'card' })
+        .expect(201);
+
+      // Refund pay2 (3000) -> credited=3000, paid=4000, balanceDue=3000 -> partially_paid
+      await request(app.getHttpServer())
+        .post(`/api/v1/payments/${pay2.body.id}/refund`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ reason: 'Card chargeback' })
+        .expect(201);
+
+      const afterFirstRefund = await request(app.getHttpServer())
+        .get(`/api/v1/invoicing/invoices/${created.body.id}`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(200);
+      expect(afterFirstRefund.body).toMatchObject({
+        status: 'partially_paid',
+        creditedAmount: 3000,
+        paidAmount: 4000,
+        balanceDue: 3000,
+      });
+
+      // Refund pay1 (4000) -> credited=3000, paid=0, balanceDue=7000 -> sent (credits alone != partially_paid)
+      await request(app.getHttpServer())
+        .post(`/api/v1/payments/${pay1.body.id}/refund`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ reason: 'Wire reversed' })
+        .expect(201);
+
+      const afterSecondRefund = await request(app.getHttpServer())
+        .get(`/api/v1/invoicing/invoices/${created.body.id}`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(200);
+      expect(afterSecondRefund.body).toMatchObject({
+        status: 'sent',
+        creditedAmount: 3000,
+        paidAmount: 0,
+        balanceDue: 7000,
+      });
     });
   });
 

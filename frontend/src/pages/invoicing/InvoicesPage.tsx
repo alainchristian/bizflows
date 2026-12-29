@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router-dom'
 import { DataTable } from '../../components/DataTable.tsx'
 import { MetricStrip } from '../../components/MetricStrip.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
+import { QueryErrorBanner } from '../../components/QueryErrorBanner.tsx'
 import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
 import { fromPriceAmount } from '../../features/catalog/schemas.ts'
 import { listCustomers } from '../../features/crm/api.ts'
@@ -35,17 +36,21 @@ export function InvoicesPage() {
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
   const [statusFilter, setStatusFilter] = useState<'all' | InvoiceStatus>('all')
 
-  const { data: invoices, isLoading } = useQuery({
+  const invoicesQuery = useQuery({
     queryKey: ['invoices', currentOrganizationId],
     queryFn: listInvoices,
     enabled: currentOrganizationId !== null,
   })
-  const { data: customers } = useQuery({
+  const customersQuery = useQuery({
     queryKey: ['crm', 'customers', currentOrganizationId],
     queryFn: listCustomers,
     enabled: currentOrganizationId !== null,
   })
-  const customerNameById = new Map((customers ?? []).map((customer) => [customer.id, customer.name]))
+  const invoices = invoicesQuery.data
+  const isLoading = invoicesQuery.isLoading
+  const customerNameById = new Map(
+    (customersQuery.data ?? []).map((customer) => [customer.id, customer.name]),
+  )
 
   const columns: ColumnDef<Invoice, unknown>[] = [
     {
@@ -79,6 +84,11 @@ export function InvoicesPage() {
       accessorFn: (invoice) => `${fromPriceAmount(invoice.totalAmount)} ${invoice.currencyCode}`,
       cell: (c) => <span className="font-numeric font-medium">{c.getValue() as string}</span>,
     },
+    {
+      header: 'Balance due',
+      accessorFn: (invoice) => `${fromPriceAmount(invoice.balanceDue)} ${invoice.currencyCode}`,
+      cell: (c) => <span className="font-numeric">{c.getValue() as string}</span>,
+    },
   ]
 
   if (currentOrganizationId === null) {
@@ -92,13 +102,10 @@ export function InvoicesPage() {
   const all = invoices ?? []
   const filtered = statusFilter === 'all' ? all : all.filter((i) => i.status === statusFilter)
   const currency = all[0]?.currencyCode ?? 'USD'
-  const totalBilled = all
-    .filter((i) => i.status !== 'void')
-    .reduce((sum, i) => sum + i.totalAmount, 0)
-  const outstanding = all
-    .filter((i) => i.status === 'sent' || i.status === 'overdue' || i.status === 'partially_paid')
-    .reduce((sum, i) => sum + i.totalAmount, 0)
-  const overdueCount = all.filter((i) => i.status === 'overdue').length
+  const issued = all.filter((i) => i.status !== 'draft' && i.status !== 'void')
+  const totalBilled = issued.reduce((sum, i) => sum + i.totalAmount, 0)
+  const outstanding = issued.reduce((sum, i) => sum + i.balanceDue, 0)
+  const overdueCount = issued.filter((i) => i.status === 'overdue').length
   const draftCount = all.filter((i) => i.status === 'draft').length
 
   return (
@@ -110,7 +117,18 @@ export function InvoicesPage() {
         actions={<Button onClick={() => navigate('/invoices/new')}>New invoice</Button>}
       />
 
-      {invoices && (
+      {invoicesQuery.isError && (
+        <QueryErrorBanner
+          title="Could not load invoices"
+          error={invoicesQuery.error}
+          onRetry={() => {
+            void invoicesQuery.refetch()
+            if (customersQuery.isError) void customersQuery.refetch()
+          }}
+        />
+      )}
+
+      {invoices && !invoicesQuery.isError && (
         <MetricStrip
           items={[
             { label: 'Total Billed', value: fromPriceAmount(totalBilled), unit: currency },
@@ -127,7 +145,7 @@ export function InvoicesPage() {
 
       <div>
         {isLoading && <p className="text-sm text-[var(--bf-text-muted)]">Loading...</p>}
-        {invoices && (
+        {invoices && !invoicesQuery.isError && (
           <DataTable
             columns={columns}
             data={filtered}

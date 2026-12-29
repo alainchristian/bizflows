@@ -78,6 +78,9 @@ export class Invoice {
   @Column({ type: 'timestamptz', name: 'sent_at', nullable: true })
   sentAt!: Date | null;
 
+  @Column({ type: 'timestamptz', name: 'voided_at', nullable: true })
+  voidedAt!: Date | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;
 

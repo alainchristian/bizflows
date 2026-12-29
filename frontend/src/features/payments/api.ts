@@ -25,8 +25,10 @@ export interface Payment {
 export interface InvoicePaymentSummary {
   invoiceId: string
   totalAmount: number
+  creditedAmount: number
   paidAmount: number
   remainingAmount: number
+  balanceDue: number
   currencyCode: string
   payments: Payment[]
 }

@@ -149,6 +149,7 @@ export function InvoiceDetailPage() {
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['invoices', id, 'credit-notes'] })
+      invalidate()
       reset()
     },
   })
@@ -162,15 +163,17 @@ export function InvoiceDetailPage() {
   }
 
   const invoiceNumber = `${invoice.numberPrefix}${String(invoice.number).padStart(4, '0')}`
-  const paidAmount = paymentSummary?.paidAmount ?? 0
-  const remainingAmount = paymentSummary?.remainingAmount ?? invoice.totalAmount
+  const creditedAmount = invoice.creditedAmount
+  const paidAmount = invoice.paidAmount
+  const balanceDue = invoice.balanceDue
   const canAcceptPayment =
-    invoice.status === 'sent' ||
-    invoice.status === 'partially_paid' ||
-    invoice.status === 'overdue'
+    (invoice.status === 'sent' ||
+      invoice.status === 'partially_paid' ||
+      invoice.status === 'overdue') &&
+    balanceDue > 0
 
   const openPaymentDrawer = () => {
-    setPaymentAmount(fromPriceAmount(remainingAmount))
+    setPaymentAmount(fromPriceAmount(balanceDue))
     setPaymentDrawerOpen(true)
   }
 
@@ -209,13 +212,17 @@ export function InvoiceDetailPage() {
             label: 'Paid to Date',
             value: fromPriceAmount(paidAmount),
             unit: invoice.currencyCode,
+            detail:
+              creditedAmount > 0
+                ? `Credited: ${fromPriceAmount(creditedAmount)} ${invoice.currencyCode}`
+                : undefined,
             accent: paidAmount > 0 ? 'success' : 'default',
           },
           {
-            label: 'Remaining Balance',
-            value: fromPriceAmount(remainingAmount),
+            label: 'Balance Due',
+            value: fromPriceAmount(balanceDue),
             unit: invoice.currencyCode,
-            accent: remainingAmount > 0 && invoice.status === 'overdue' ? 'danger' : 'brand',
+            accent: balanceDue > 0 && invoice.status === 'overdue' ? 'danger' : 'brand',
           },
           { label: 'Due Date', value: invoice.dueDate },
         ]}
@@ -358,6 +365,22 @@ export function InvoiceDetailPage() {
                 {fromPriceAmount(invoice.totalAmount)} {invoice.currencyCode}
               </span>
             </div>
+            {creditedAmount > 0 && (
+              <div className="flex w-64 justify-between text-sm text-[var(--bf-text-secondary)]">
+                <span>Credited</span>
+                <span className="font-numeric">
+                  -{fromPriceAmount(creditedAmount)} {invoice.currencyCode}
+                </span>
+              </div>
+            )}
+            {(creditedAmount > 0 || paidAmount > 0) && (
+              <div className="flex w-64 justify-between text-sm font-semibold text-[var(--bf-text)]">
+                <span>Balance due</span>
+                <span className="font-numeric">
+                  {fromPriceAmount(balanceDue)} {invoice.currencyCode}
+                </span>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -444,7 +467,10 @@ export function InvoiceDetailPage() {
           )}
         </section>
 
-        {canCreateCreditNotes(myRole) && (
+        {canCreateCreditNotes(myRole) &&
+          invoice.status !== 'draft' &&
+          invoice.status !== 'void' &&
+          balanceDue > 0 && (
           <form
             className="bf-card flex flex-col gap-4 p-6 md:col-span-5"
             onSubmit={handleSubmit((values) => creditNoteMutation.mutate(values))}
@@ -481,7 +507,7 @@ export function InvoiceDetailPage() {
         onClose={() => setPaymentDrawerOpen(false)}
         eyebrow={`Invoice ${invoiceNumber}`}
         title="Record payment"
-        description={`Remaining balance: ${fromPriceAmount(remainingAmount)} ${invoice.currencyCode}. Partial payments are supported.`}
+        description={`Balance due: ${fromPriceAmount(balanceDue)} ${invoice.currencyCode}. Partial payments are supported.`}
       >
         <form
           className="flex flex-col gap-4"

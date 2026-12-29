@@ -121,7 +121,11 @@ export class ReportsRepository {
     return Number(row?.total ?? 0);
   }
 
-  async getOverviewSnapshot(currencyCode: string, asOfDate: string): Promise<{
+  async getOverviewSnapshot(
+    currencyCode: string,
+    asOfDate: string,
+    asOfExclusiveTs: string,
+  ): Promise<{
     outstandingReceivables: number;
     overdueReceivables: number;
     paidInvoicesCount: number;
@@ -140,29 +144,50 @@ export class ReportsRepository {
       `WITH paid_per_invoice AS (
          SELECT p.invoice_id, COALESCE(SUM(p.amount), 0) AS net_paid
          FROM payments p
-         WHERE p.organization_id = $1 AND p.status = 'completed'
+         WHERE p.organization_id = $1
+           AND p.paid_at < $4::timestamptz
+           AND (
+             p.status = 'completed'
+             OR (p.status = 'refunded' AND COALESCE(p.refunded_at, p.updated_at) >= $4::timestamptz)
+           )
          GROUP BY p.invoice_id
+       ),
+       credited_per_invoice AS (
+         SELECT cn.invoice_id, COALESCE(SUM(cn.amount), 0) AS total_credited
+         FROM credit_notes cn
+         WHERE cn.organization_id = $1
+           AND cn.created_at < $4::timestamptz
+         GROUP BY cn.invoice_id
        ),
        invoice_balances AS (
          SELECT
            i.id,
-           i.status,
            i.due_date,
-           GREATEST(0, i.total_amount - COALESCE(pp.net_paid, 0)) AS outstanding
+           GREATEST(0, i.total_amount - COALESCE(cn.total_credited, 0) - COALESCE(pp.net_paid, 0)) AS outstanding,
+           CASE
+             WHEN GREATEST(0, i.total_amount - COALESCE(cn.total_credited, 0) - COALESCE(pp.net_paid, 0)) = 0 THEN 'paid'
+             WHEN COALESCE(pp.net_paid, 0) > 0 THEN 'partially_paid'
+             WHEN i.due_date < $3::date THEN 'overdue'
+             ELSE 'sent'
+           END AS derived_status
          FROM invoices i
          LEFT JOIN paid_per_invoice pp ON pp.invoice_id = i.id
+         LEFT JOIN credited_per_invoice cn ON cn.invoice_id = i.id
          WHERE i.organization_id = $1
            AND i.currency_code = $2
-           AND i.status IN ('sent', 'partially_paid', 'paid', 'overdue')
+           AND i.sent_at IS NOT NULL
+           AND i.sent_at < $4::timestamptz
+           AND (i.voided_at IS NULL OR i.voided_at >= $4::timestamptz)
+           AND NOT (i.status = 'void' AND i.voided_at IS NULL)
        )
        SELECT
-         COALESCE(SUM(CASE WHEN status IN ('sent', 'partially_paid', 'overdue') THEN outstanding ELSE 0 END), 0) AS outstanding_receivables,
-         COALESCE(SUM(CASE WHEN status IN ('sent', 'partially_paid', 'overdue') AND due_date < $3::date THEN outstanding ELSE 0 END), 0) AS overdue_receivables,
-         COUNT(*) FILTER (WHERE status = 'paid') AS paid_count,
-         COUNT(*) FILTER (WHERE status IN ('sent', 'partially_paid', 'overdue') AND outstanding > 0) AS outstanding_count,
-         COUNT(*) FILTER (WHERE status IN ('sent', 'partially_paid', 'overdue') AND outstanding > 0 AND due_date < $3::date) AS overdue_count
+         COALESCE(SUM(CASE WHEN outstanding > 0 THEN outstanding ELSE 0 END), 0) AS outstanding_receivables,
+         COALESCE(SUM(CASE WHEN outstanding > 0 AND due_date < $3::date THEN outstanding ELSE 0 END), 0) AS overdue_receivables,
+         COUNT(*) FILTER (WHERE derived_status = 'paid') AS paid_count,
+         COUNT(*) FILTER (WHERE outstanding > 0) AS outstanding_count,
+         COUNT(*) FILTER (WHERE outstanding > 0 AND due_date < $3::date) AS overdue_count
        FROM invoice_balances`,
-      [orgId, currencyCode, asOfDate],
+      [orgId, currencyCode, asOfDate, asOfExclusiveTs],
     );
 
     const [custRow] = await this.query<{ count: string }>(
@@ -877,39 +902,58 @@ export class ReportsRepository {
   private buildReceivablesCte(
     currencyCode: string,
     asOfDate: string,
+    asOfExclusiveTs: string,
     filters: ReceivablesFilterOptions,
   ): { cte: string; params: unknown[] } {
-    const params: unknown[] = [this.organizationId, currencyCode, asOfDate];
-    const extra: string[] = [];
+    const params: unknown[] = [this.organizationId, currencyCode, asOfDate, asOfExclusiveTs];
+    const outerFilters: string[] = [];
     if (filters.customerId) {
       params.push(filters.customerId);
-      extra.push(`i.customer_id = $${params.length}`);
+      outerFilters.push(`customer_id = $${params.length}`);
     }
     if (filters.status) {
       params.push(filters.status);
-      extra.push(`i.status = $${params.length}`);
+      outerFilters.push(`status = $${params.length}`);
     }
-    const extraClause = extra.length > 0 ? ` AND ${extra.join(' AND ')}` : '';
+    const outerFilterClause = outerFilters.length > 0 ? ` AND ${outerFilters.join(' AND ')}` : '';
 
     const cte = `
       WITH paid_per_invoice AS (
         SELECT p.invoice_id, COALESCE(SUM(p.amount), 0) AS net_paid
         FROM payments p
-        WHERE p.organization_id = $1 AND p.status = 'completed'
+        WHERE p.organization_id = $1
+          AND p.paid_at < $4::timestamptz
+          AND (
+            p.status = 'completed'
+            OR (p.status = 'refunded' AND COALESCE(p.refunded_at, p.updated_at) >= $4::timestamptz)
+          )
         GROUP BY p.invoice_id
       ),
-      open_receivables AS (
+      credited_per_invoice AS (
+        SELECT cn.invoice_id, COALESCE(SUM(cn.amount), 0) AS total_credited
+        FROM credit_notes cn
+        WHERE cn.organization_id = $1
+          AND cn.created_at < $4::timestamptz
+        GROUP BY cn.invoice_id
+      ),
+      historical_invoices AS (
         SELECT
           i.id AS invoice_id,
           i.number_prefix || LPAD(i.number::text, 4, '0') AS invoice_number,
           i.customer_id,
           c.name AS customer_name,
-          i.status,
-          COALESCE(i.sent_at, i.created_at) AS issued_at,
+          i.sent_at AS issued_at,
           i.due_date,
           i.total_amount,
+          COALESCE(cn.total_credited, 0) AS credited_amount,
           COALESCE(pp.net_paid, 0) AS paid_amount,
-          GREATEST(0, i.total_amount - COALESCE(pp.net_paid, 0)) AS outstanding_amount,
+          GREATEST(0, i.total_amount - COALESCE(cn.total_credited, 0) - COALESCE(pp.net_paid, 0)) AS outstanding_amount,
+          CASE
+            WHEN GREATEST(0, i.total_amount - COALESCE(cn.total_credited, 0) - COALESCE(pp.net_paid, 0)) = 0 THEN 'paid'
+            WHEN COALESCE(pp.net_paid, 0) > 0 THEN 'partially_paid'
+            WHEN i.due_date < $3::date THEN 'overdue'
+            ELSE 'sent'
+          END AS status,
           ($3::date - i.due_date) AS days_overdue,
           CASE
             WHEN ($3::date - i.due_date) <= 0 THEN 'not_yet_due'
@@ -921,11 +965,19 @@ export class ReportsRepository {
         FROM invoices i
         INNER JOIN customers c ON c.id = i.customer_id AND c.organization_id = $1
         LEFT JOIN paid_per_invoice pp ON pp.invoice_id = i.id
+        LEFT JOIN credited_per_invoice cn ON cn.invoice_id = i.id
         WHERE i.organization_id = $1
           AND i.currency_code = $2
-          AND i.status IN ('sent', 'partially_paid', 'overdue')
-          AND (i.total_amount - COALESCE(pp.net_paid, 0)) > 0
-          ${extraClause}
+          AND i.sent_at IS NOT NULL
+          AND i.sent_at < $4::timestamptz
+          AND (i.voided_at IS NULL OR i.voided_at >= $4::timestamptz)
+          AND NOT (i.status = 'void' AND i.voided_at IS NULL)
+      ),
+      open_receivables AS (
+        SELECT *
+        FROM historical_invoices
+        WHERE outstanding_amount > 0
+          ${outerFilterClause}
       )`;
 
     return { cte, params };
@@ -934,6 +986,7 @@ export class ReportsRepository {
   async getReceivablesAggregates(
     currencyCode: string,
     asOfDate: string,
+    asOfExclusiveTs: string,
     filters: ReceivablesFilterOptions,
   ): Promise<{
     totalOutstanding: number;
@@ -945,7 +998,7 @@ export class ReportsRepository {
     byBucket: { bucket: AgingBucketKey; invoiceCount: number; outstandingAmount: number }[];
     byCustomer: ReceivableCustomerRow[];
   }> {
-    const { cte, params } = this.buildReceivablesCte(currencyCode, asOfDate, filters);
+    const { cte, params } = this.buildReceivablesCte(currencyCode, asOfDate, asOfExclusiveTs, filters);
 
     const [summaryRow] = await this.query<{
       total_outstanding: string;
@@ -1054,11 +1107,12 @@ export class ReportsRepository {
   async getReceivablesInvoices(
     currencyCode: string,
     asOfDate: string,
+    asOfExclusiveTs: string,
     filters: ReceivablesFilterOptions,
     page: number,
     pageSize: number,
   ): Promise<{ rows: ReceivableInvoiceRow[]; total: number }> {
-    const { cte, params } = this.buildReceivablesCte(currencyCode, asOfDate, filters);
+    const { cte, params } = this.buildReceivablesCte(currencyCode, asOfDate, asOfExclusiveTs, filters);
     const [countRow] = await this.query<{ total: string }>(
       `${cte} SELECT COUNT(*) AS total FROM open_receivables`,
       params,
@@ -1076,6 +1130,7 @@ export class ReportsRepository {
       issued_at: Date | string;
       due_date: string;
       total_amount: string;
+      credited_amount: string;
       paid_amount: string;
       outstanding_amount: string;
       days_overdue: string;
@@ -1091,6 +1146,7 @@ export class ReportsRepository {
          issued_at,
          TO_CHAR(due_date, 'YYYY-MM-DD') AS due_date,
          total_amount,
+         credited_amount,
          paid_amount,
          outstanding_amount,
          days_overdue,
@@ -1112,6 +1168,7 @@ export class ReportsRepository {
         issuedAt: new Date(r.issued_at).toISOString(),
         dueDate: r.due_date,
         totalAmount: Number(r.total_amount),
+        creditedAmount: Number(r.credited_amount),
         paidAmount: Number(r.paid_amount),
         outstandingAmount: Number(r.outstanding_amount),
         daysOverdue: Number(r.days_overdue),
@@ -1125,6 +1182,7 @@ export class ReportsRepository {
     fromTs: string,
     toExclusiveTs: string,
     asOfDate: string,
+    asOfExclusiveTs: string,
     filters: CustomerPerformanceFilterOptions,
     sortBy: CustomerSortBy,
     sortDir: SortDirection,
@@ -1141,7 +1199,14 @@ export class ReportsRepository {
       totalOutstanding: number;
     };
   }> {
-    const params: unknown[] = [this.organizationId, currencyCode, fromTs, toExclusiveTs, asOfDate];
+    const params: unknown[] = [
+      this.organizationId,
+      currencyCode,
+      fromTs,
+      toExclusiveTs,
+      asOfDate,
+      asOfExclusiveTs,
+    ];
     const customerConditions = [`c.organization_id = $1`];
 
     if (filters.customerId) {
@@ -1159,8 +1224,20 @@ export class ReportsRepository {
       WITH paid_per_invoice AS (
         SELECT p.invoice_id, COALESCE(SUM(p.amount), 0) AS net_paid
         FROM payments p
-        WHERE p.organization_id = $1 AND p.status = 'completed'
+        WHERE p.organization_id = $1
+          AND p.paid_at < $6::timestamptz
+          AND (
+            p.status = 'completed'
+            OR (p.status = 'refunded' AND COALESCE(p.refunded_at, p.updated_at) >= $6::timestamptz)
+          )
         GROUP BY p.invoice_id
+      ),
+      credited_per_invoice AS (
+        SELECT cn.invoice_id, COALESCE(SUM(cn.amount), 0) AS total_credited
+        FROM credit_notes cn
+        WHERE cn.organization_id = $1
+          AND cn.created_at < $6::timestamptz
+        GROUP BY cn.invoice_id
       ),
       invoiced_in_period AS (
         SELECT
@@ -1192,13 +1269,17 @@ export class ReportsRepository {
       open_balances AS (
         SELECT
           i.customer_id,
-          COALESCE(SUM(GREATEST(0, i.total_amount - COALESCE(pp.net_paid, 0))), 0) AS outstanding_balance,
-          COALESCE(SUM(CASE WHEN i.due_date < $5::date THEN GREATEST(0, i.total_amount - COALESCE(pp.net_paid, 0)) ELSE 0 END), 0) AS overdue_balance
+          COALESCE(SUM(GREATEST(0, i.total_amount - COALESCE(cn.total_credited, 0) - COALESCE(pp.net_paid, 0))), 0) AS outstanding_balance,
+          COALESCE(SUM(CASE WHEN i.due_date < $5::date THEN GREATEST(0, i.total_amount - COALESCE(cn.total_credited, 0) - COALESCE(pp.net_paid, 0)) ELSE 0 END), 0) AS overdue_balance
         FROM invoices i
         LEFT JOIN paid_per_invoice pp ON pp.invoice_id = i.id
+        LEFT JOIN credited_per_invoice cn ON cn.invoice_id = i.id
         WHERE i.organization_id = $1
           AND i.currency_code = $2
-          AND i.status IN ('sent', 'partially_paid', 'overdue')
+          AND i.sent_at IS NOT NULL
+          AND i.sent_at < $6::timestamptz
+          AND (i.voided_at IS NULL OR i.voided_at >= $6::timestamptz)
+          AND NOT (i.status = 'void' AND i.voided_at IS NULL)
         GROUP BY i.customer_id
       ),
       customer_metrics AS (

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { MetricStrip } from '../components/MetricStrip.tsx'
 import { PageHeader } from '../components/PageHeader.tsx'
+import { QueryErrorBanner } from '../components/QueryErrorBanner.tsx'
 import { StatusBadge, type StatusTone } from '../components/StatusBadge.tsx'
 import { fromPriceAmount } from '../features/catalog/schemas.ts'
 import { listCustomers, listLeads } from '../features/crm/api.ts'
@@ -33,32 +34,32 @@ export function OverviewPage() {
   const navigate = useNavigate()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
 
-  const { data: organization } = useQuery({
+  const organizationQuery = useQuery({
     queryKey: ['organizations', 'current', currentOrganizationId],
     queryFn: getCurrentOrganization,
     enabled: currentOrganizationId !== null,
   })
-  const { data: invoices } = useQuery({
+  const invoicesQuery = useQuery({
     queryKey: ['invoices', currentOrganizationId],
     queryFn: listInvoices,
     enabled: currentOrganizationId !== null,
   })
-  const { data: quotations } = useQuery({
+  const quotationsQuery = useQuery({
     queryKey: ['quotations', currentOrganizationId],
     queryFn: listQuotations,
     enabled: currentOrganizationId !== null,
   })
-  const { data: leads } = useQuery({
+  const leadsQuery = useQuery({
     queryKey: ['crm', 'leads', currentOrganizationId],
     queryFn: listLeads,
     enabled: currentOrganizationId !== null,
   })
-  const { data: customers } = useQuery({
+  const customersQuery = useQuery({
     queryKey: ['crm', 'customers', currentOrganizationId],
     queryFn: listCustomers,
     enabled: currentOrganizationId !== null,
   })
-  const { data: payments } = useQuery({
+  const paymentsQuery = useQuery({
     queryKey: ['payments', currentOrganizationId],
     queryFn: listPayments,
     enabled: currentOrganizationId !== null,
@@ -75,33 +76,72 @@ export function OverviewPage() {
     )
   }
 
-  const allInvoices = invoices ?? []
-  const allQuotations = quotations ?? []
-  const allLeads = leads ?? []
-  const allCustomers = customers ?? []
-  const allPayments = payments ?? []
+  const queries = [
+    organizationQuery,
+    invoicesQuery,
+    quotationsQuery,
+    leadsQuery,
+    customersQuery,
+    paymentsQuery,
+  ]
+  const failedQuery = queries.find((q) => q.isError)
+  const isInitialLoading = queries.some((q) => q.isLoading)
+
+  const retryFailed = () => {
+    for (const q of queries) {
+      if (q.isError) {
+        void q.refetch()
+      }
+    }
+  }
+
+  if (isInitialLoading) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow="Dashboard"
+          title="Operational Dashboard"
+          description="Real-time financial position across billing, quotations, and active pipeline."
+        />
+        <p className="text-sm text-[var(--bf-text-muted)]">Loading dashboard...</p>
+      </div>
+    )
+  }
+
+  if (failedQuery) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow="Dashboard"
+          title="Operational Dashboard"
+          description="Real-time financial position across billing, quotations, and active pipeline."
+        />
+        <QueryErrorBanner
+          title="Could not load dashboard data"
+          error={failedQuery.error}
+          onRetry={retryFailed}
+        />
+      </div>
+    )
+  }
+
+  const organization = organizationQuery.data
+  const allInvoices = invoicesQuery.data ?? []
+  const allQuotations = quotationsQuery.data ?? []
+  const allLeads = leadsQuery.data ?? []
+  const allCustomers = customersQuery.data ?? []
+  const allPayments = paymentsQuery.data ?? []
   const currency = organization?.baseCurrency ?? allInvoices[0]?.currencyCode ?? 'USD'
   const customerNameById = new Map(allCustomers.map((c) => [c.id, c.name]))
 
   const issuedInvoices = allInvoices.filter((i) => i.status !== 'draft' && i.status !== 'void')
   const nonVoidInvoices = allInvoices.filter((i) => i.status !== 'void')
   const completedPayments = allPayments.filter((p) => p.status === 'completed')
-  const completedByInvoice = new Map<string, number>()
-  for (const payment of completedPayments) {
-    completedByInvoice.set(
-      payment.invoiceId,
-      (completedByInvoice.get(payment.invoiceId) ?? 0) + payment.amount,
-    )
-  }
 
   const collectedCents = completedPayments.reduce((sum, p) => sum + p.amount, 0)
   const totalBilledCents = issuedInvoices.reduce((sum, i) => sum + i.totalAmount, 0)
   const nonVoidTotalCents = nonVoidInvoices.reduce((sum, i) => sum + i.totalAmount, 0)
-  const outstandingCents = issuedInvoices.reduce((sum, inv) => {
-    if (inv.status === 'paid') return sum
-    const paidForInvoice = completedByInvoice.get(inv.id) ?? 0
-    return sum + Math.max(0, inv.totalAmount - paidForInvoice)
-  }, 0)
+  const outstandingCents = issuedInvoices.reduce((sum, inv) => sum + inv.balanceDue, 0)
   const overdueInvoices = issuedInvoices.filter((i) => i.status === 'overdue')
   const openQuotesCents = allQuotations
     .filter((q) => q.status === 'draft' || q.status === 'sent')
