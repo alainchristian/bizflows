@@ -9,6 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
+import { DataSource } from 'typeorm';
 import { EMAIL_PROVIDER, type EmailProvider } from '../common/email/email-provider.interface.js';
 import { JwtPayload } from '../common/types/jwt-payload.type.js';
 import { User } from '../users/entities/user.entity.js';
@@ -48,6 +49,7 @@ export class AuthService {
     private readonly configService: ConfigService,
     private readonly authActionTokensService: AuthActionTokensService,
     @Inject(EMAIL_PROVIDER) private readonly emailProvider: EmailProvider,
+    private readonly dataSource: DataSource,
   ) {}
 
   async register(dto: RegisterDto): Promise<AuthResult> {
@@ -127,30 +129,40 @@ export class AuthService {
   }
 
   async resetPassword(dto: ResetPasswordDto): Promise<{ message: string }> {
-    const consumed = await this.authActionTokensService.consumeToken(
-      dto.token,
-      AuthActionTokenPurpose.PASSWORD_RESET,
-    );
-    if (!consumed) {
-      throw new BadRequestException(INVALID_RESET_TOKEN_MESSAGE);
-    }
-
     const passwordHash = await bcrypt.hash(dto.password, PASSWORD_SALT_ROUNDS);
-    await this.usersService.applyPasswordReset(consumed.userId, passwordHash);
+
+    // Consume token and apply password reset atomically in one transaction so a
+    // failure updating the user never burns the reset link.
+    await this.dataSource.transaction(async (manager) => {
+      const consumed = await this.authActionTokensService.consumeToken(
+        dto.token,
+        AuthActionTokenPurpose.PASSWORD_RESET,
+        manager,
+      );
+      if (!consumed) {
+        throw new BadRequestException(INVALID_RESET_TOKEN_MESSAGE);
+      }
+
+      await this.usersService.applyPasswordReset(consumed.userId, passwordHash, manager);
+    });
 
     return { message: 'Your password has been reset. You can now log in.' };
   }
 
   async verifyEmail(token: string): Promise<{ message: string }> {
-    const consumed = await this.authActionTokensService.consumeToken(
-      token,
-      AuthActionTokenPurpose.EMAIL_VERIFICATION,
-    );
-    if (!consumed) {
-      throw new BadRequestException(INVALID_VERIFICATION_TOKEN_MESSAGE);
-    }
+    await this.dataSource.transaction(async (manager) => {
+      const consumed = await this.authActionTokensService.consumeToken(
+        token,
+        AuthActionTokenPurpose.EMAIL_VERIFICATION,
+        manager,
+      );
+      if (!consumed) {
+        throw new BadRequestException(INVALID_VERIFICATION_TOKEN_MESSAGE);
+      }
 
-    await this.usersService.markEmailVerified(consumed.userId);
+      await this.usersService.markEmailVerified(consumed.userId, manager);
+    });
+
     return { message: 'Your email address has been verified.' };
   }
 

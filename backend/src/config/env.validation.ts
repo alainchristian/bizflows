@@ -6,6 +6,8 @@ export const envValidationSchema = Joi.object({
     .default('development'),
   PORT: Joi.number().default(3000),
   DATABASE_URL: Joi.string().uri().required(),
+  DB_POOL_MAX: Joi.number().integer().min(1).max(100).default(10),
+  DB_POOL_CONNECTION_TIMEOUT_MS: Joi.number().integer().min(500).default(5_000),
   // A second Postgres role, distinct from DATABASE_URL's `bizflow_app`:
   // BYPASSRLS, used ONLY by background/scheduled-job code that must
   // legitimately operate across every organization at once (there is no

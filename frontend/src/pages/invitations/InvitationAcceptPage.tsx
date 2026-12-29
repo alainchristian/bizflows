@@ -1,9 +1,10 @@
 import { Button, Callout } from '@radix-ui/themes'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { resendVerificationRequest } from '../../features/auth/api.ts'
 import { listMyOrganizations } from '../../features/organizations/api.ts'
 import { acceptInvitation } from '../../features/team/api.ts'
-import { ApiError } from '../../lib/api.ts'
+import { ApiError, EMAIL_NOT_VERIFIED_CODE } from '../../lib/api.ts'
 import { useAuthStore } from '../../stores/auth-store.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
@@ -31,6 +32,15 @@ export function InvitationAcceptPage() {
       navigate('/account')
     },
   })
+
+  const resendMutation = useMutation({
+    mutationFn: resendVerificationRequest,
+  })
+
+  const isEmailNotVerifiedError =
+    mutation.isError &&
+    mutation.error instanceof ApiError &&
+    mutation.error.code === EMAIL_NOT_VERIFIED_CODE
 
   if (!isAuthenticated) {
     return (
@@ -74,7 +84,30 @@ export function InvitationAcceptPage() {
         Accept below to join this organization and switch your active workspace.
       </p>
 
-      {mutation.isError && (
+      {isEmailNotVerifiedError ? (
+        <Callout.Root color="amber" className="mt-4">
+          <Callout.Text>
+            Please verify your email address before accepting this invitation. Check your inbox, or
+            click below to resend the verification email, then reopen this invitation link after
+            verifying.
+            {resendMutation.isSuccess ? ' Verification email sent.' : ''}
+            {resendMutation.isError
+              ? ' Could not resend verification email. Please try again.'
+              : ''}
+          </Callout.Text>
+          <div className="mt-2">
+            <Button
+              type="button"
+              size="1"
+              variant="soft"
+              disabled={resendMutation.isPending}
+              onClick={() => resendMutation.mutate()}
+            >
+              {resendMutation.isPending ? 'Sending...' : 'Resend verification email'}
+            </Button>
+          </div>
+        </Callout.Root>
+      ) : mutation.isError ? (
         <Callout.Root color="red" className="mt-4">
           <Callout.Text>
             {mutation.error instanceof ApiError
@@ -82,7 +115,7 @@ export function InvitationAcceptPage() {
               : 'Something went wrong. Please try again.'}
           </Callout.Text>
         </Callout.Root>
-      )}
+      ) : null}
 
       <Button
         size="3"

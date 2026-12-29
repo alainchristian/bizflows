@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { OrgSwitcher } from '../../components/OrgSwitcher.tsx'
+import { ApiError, EMAIL_NOT_VERIFIED_CODE } from '../../lib/api.ts'
 import { useAuthStore } from '../../stores/auth-store.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 import { InvitationAcceptPage } from './InvitationAcceptPage.tsx'
@@ -17,6 +18,11 @@ vi.mock('../../features/organizations/api.ts', () => ({
   listMyOrganizations: vi.fn(),
 }))
 
+vi.mock('../../features/auth/api.ts', () => ({
+  resendVerificationRequest: vi.fn(),
+}))
+
+import { resendVerificationRequest } from '../../features/auth/api.ts'
 import { listMyOrganizations } from '../../features/organizations/api.ts'
 import { acceptInvitation } from '../../features/team/api.ts'
 
@@ -89,5 +95,40 @@ describe('InvitationAcceptPage (A2)', () => {
       expect(useOrganizationStore.getState().currentOrganizationId).toBe('org-2')
     })
     expect(await screen.findByText('Invited Org')).toBeInTheDocument()
+  })
+
+  it('F3: shows a Resend verification email button and instructions to reopen the invitation when EMAIL_NOT_VERIFIED is returned', async () => {
+    vi.mocked(acceptInvitation).mockRejectedValueOnce(
+      new ApiError('Please verify your email address', 403, EMAIL_NOT_VERIFIED_CODE),
+    )
+    vi.mocked(resendVerificationRequest).mockResolvedValueOnce({
+      message: 'Verification email sent.',
+    })
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+
+    render(
+      <Theme>
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/invitations/inv-123/accept']}>
+            <Routes>
+              <Route path="/invitations/:id/accept" element={<InvitationAcceptPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </Theme>,
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: /accept invitation/i }))
+
+    expect(
+      await screen.findByText(/reopen this invitation link after verifying/i),
+    ).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: /resend verification email/i }))
+    expect(await screen.findByText(/Verification email sent\./i)).toBeInTheDocument()
+    expect(resendVerificationRequest).toHaveBeenCalledTimes(1)
   })
 })

@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { Injectable, Optional } from '@nestjs/common';
+import { DataSource, EntityManager } from 'typeorm';
+import { TenantContextStore } from '../common/tenant-context/tenant-context.store.js';
 import { AuthActionToken, AuthActionTokenPurpose } from './entities/auth-action-token.entity.js';
 
 const TOKEN_TTL_MS: Record<AuthActionTokenPurpose, number> = {
@@ -14,21 +15,27 @@ export function hashAuthActionToken(rawToken: string): string {
 
 @Injectable()
 export class AuthActionTokensService {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    @Optional() private readonly tenantContext?: TenantContextStore,
+  ) {}
 
   /**
    * Generates a fresh 32-byte random token, stores only its SHA-256 hash,
    * and cancels all previously unused tokens for the same user and purpose.
+   * Reuses the active request transaction when present so a request never
+   * acquires a second pooled connection.
    */
   async issueToken(
     userId: string,
     purpose: AuthActionTokenPurpose,
+    explicitManager?: EntityManager,
   ): Promise<{ rawToken: string; expiresAt: Date }> {
     const rawToken = randomBytes(32).toString('base64url');
     const tokenHash = hashAuthActionToken(rawToken);
     const expiresAt = new Date(Date.now() + TOKEN_TTL_MS[purpose]);
 
-    await this.dataSource.transaction(async (manager) => {
+    const runWithManager = async (manager: EntityManager) => {
       await manager.query(
         `UPDATE "auth_action_tokens"
          SET "used_at" = now()
@@ -46,7 +53,14 @@ export class AuthActionTokensService {
         usedAt: null,
       });
       await manager.save(entity);
-    });
+    };
+
+    const existingManager = explicitManager ?? this.tenantContext?.getActiveManager();
+    if (existingManager) {
+      await runWithManager(existingManager);
+    } else {
+      await this.dataSource.transaction(runWithManager);
+    }
 
     return { rawToken, expiresAt };
   }
@@ -58,14 +72,16 @@ export class AuthActionTokensService {
   async consumeToken(
     rawToken: string,
     purpose: AuthActionTokenPurpose,
+    explicitManager?: EntityManager,
   ): Promise<{ id: string; userId: string } | null> {
     if (!rawToken || rawToken.length > 256) {
       return null;
     }
     const tokenHash = hashAuthActionToken(rawToken);
+    const manager = explicitManager ?? this.tenantContext?.getActiveManager() ?? this.dataSource.manager;
 
     // TypeORM's Postgres driver returns `[rows, affectedCount]` for `UPDATE ... RETURNING`.
-    const [rows] = (await this.dataSource.query(
+    const [rows] = (await manager.query(
       `UPDATE "auth_action_tokens"
        SET "used_at" = now()
        WHERE "token_hash" = $1

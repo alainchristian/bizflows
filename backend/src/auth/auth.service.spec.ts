@@ -55,6 +55,9 @@ describe('AuthService', () => {
       consumeToken: vi.fn(),
     };
     emailProvider = { send: vi.fn().mockResolvedValue(undefined) };
+    const dataSource = {
+      transaction: vi.fn((cb: (manager: unknown) => Promise<unknown>) => cb({})),
+    };
     const configService = { get: (key: string) => CONFIG[key] } as ConfigService;
     const jwtService = new JwtService({});
 
@@ -64,6 +67,7 @@ describe('AuthService', () => {
       configService,
       authActionTokensService as never,
       emailProvider as never,
+      dataSource as never,
     );
   });
 

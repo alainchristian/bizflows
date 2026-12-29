@@ -156,3 +156,55 @@ Get-ChildItem d:\projects\bizflows\backend\.local-mail\*.eml | Sort-Object LastW
 Get-Content (Get-ChildItem d:\projects\bizflows\backend\.local-mail\*.eml | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
 ```
 Copy the `http://localhost:5173/verify-email#...` or `http://localhost:5173/reset-password#...` link from the `.eml` file into your browser to complete verification or password reset.
+
+---
+
+## Rework 1 (`REVIEW-009.md` — F1 to F4)
+
+### Fixes Applied (No new dependencies, no migration edits, Part A untouched)
+- **F1 (Unknown paths / wrong methods leaking connections):**
+  - Changed `TenantContextMiddleware` and `TenantContextStore` (`backend/src/common/tenant-context/`) to establish the AsyncLocalStorage context **lazily** without eagerly acquiring a database connection. A single `QueryRunner` transaction is opened on first use (`setUserId`, `setOrganizationId`, or `ensureTransaction`), so unmatched paths (404), wrong HTTP methods, rate-limited requests (429), and unauthenticated 401s acquire zero DB connections.
+  - Added a `res.once('finish', ...)` safety-net rollback/release in `TenantContextMiddleware` (only fires after the HTTP response has finished, never while a handler is still executing).
+  - Excluded public auth routes (`POST /api/v1/auth/forgot-password`, `POST /api/v1/auth/reset-password`, `POST /api/v1/auth/verify-email`) from `TenantContextMiddleware` in `backend/src/app.module.ts`.
+- **F2 (Single DB connection per request + pool config):**
+  - Added `TenantContextStore.getActiveManager()` and updated `UsersService`, `EmailVerifiedGuard`, and `AuthActionTokensService` to reuse the active request transaction whenever present instead of taking a second pooled connection.
+  - Added `DB_POOL_MAX` (default `10`) and `DB_POOL_CONNECTION_TIMEOUT_MS` (default `5000`) to `backend/src/config/env.validation.ts` and wired them into TypeORM's `extra` pool options in `backend/src/app.module.ts` so pool exhaustion fails fast instead of hanging forever.
+- **F3 (Invited newcomer dead end):**
+  - Updated `frontend/src/pages/invitations/InvitationAcceptPage.tsx` so when `acceptInvitation` returns `EMAIL_NOT_VERIFIED`, it displays a clear message instructing the user to verify their email and reopen the invitation link, along with a working `"Resend verification email"` button directly on the invitation page.
+  - Added test coverage in `frontend/src/pages/invitations/InvitationAcceptPage.test.tsx`.
+- **F4 (Transactional password reset):**
+  - Updated `AuthService.resetPassword` (and `verifyEmail`) in `backend/src/auth/auth.service.ts` to run `consumeToken` and `applyPasswordReset` (or `markEmailVerified`) inside **one** `dataSource.transaction(async (manager) => ...)`, so a failure updating the user rolls back and never burns the token.
+
+### Tests Added
+- `backend/test/connection-pool.e2e-spec.ts` (3 tests):
+  - **F1:** Sends 12 requests to unknown paths and 12 requests with wrong method (`DELETE /api/v1/auth/me`), then verifies `GET /api/v1/health` and signed-in `GET /api/v1/auth/me` both return `200`, and `pg_stat_activity` shows `0` `bizflow_app` connections `"idle in transaction"`.
+  - **F2:** Sends 20 simultaneous requests to each of `POST /auth/reset-password`, `POST /auth/verify-email`, `GET /auth/me`, `POST /invoicing/invoices/:id/send`, and `POST /sales/quotations/:id/send`, asserting all complete without deadlock and `0` connections remain `"idle in transaction"`.
+  - **F4:** Simulates a DB error inside `applyPasswordReset` during `POST /auth/reset-password` and verifies the token was rolled back (not burned) and succeeds on retry.
+- `frontend/src/pages/invitations/InvitationAcceptPage.test.tsx` (+1 test, 2 total): verifies `EMAIL_NOT_VERIFIED` renders the reopen-invitation guidance and `"Resend verification email"` button.
+
+### Verification Output
+
+#### 1. Entire Backend E2E Suite with `DB_POOL_MAX=1`
+```text
+$env:DB_POOL_MAX="1"; npm run test:e2e -- --maxWorkers=2
+
+ Test Files  20 passed (20)
+      Tests  191 passed (191)
+   Duration  64.52s
+```
+*(Every single E2E test file — 20/20 files, 191/191 tests — passed with `DB_POOL_MAX=1`; no test required a second connection.)*
+
+#### 2. Backend (`d:\projects\bizflows\backend`)
+- `npm run lint`: `Found 0 warnings and 0 errors. Finished in 21ms on 275 files with 96 rules using 8 threads.`
+- `npx tsc --noEmit`: Exited with code `0`.
+- `npm run test`: `Test Files 24 passed (24) | Tests 197 passed (197) | Duration 4.36s`
+- `npm run test:e2e -- --maxWorkers=2` (2 additional runs at default pool size, 3 total clean runs):
+  - **Run 1 (`DB_POOL_MAX=1`):** `Test Files 20 passed (20) | Tests 191 passed (191) | Duration 64.52s`
+  - **Run 2 (default pool):** `Test Files 20 passed (20) | Tests 191 passed (191) | Duration 69.46s`
+  - **Run 3 (default pool):** `Test Files 20 passed (20) | Tests 191 passed (191) | Duration 69.92s`
+- `npm run build`: `nest build` exited with code `0`.
+
+#### 3. Frontend (`d:\projects\bizflows\frontend`)
+- `npm run lint`: `Found 5 warnings and 0 errors.` (pre-existing warnings in untouched files)
+- `npx vitest run --pool=threads --maxWorkers=2`: `Test Files 33 passed (33) | Tests 117 passed (117) | Duration 53.28s`
+- `npm run build`: `tsc -b && vite build` passed in `963ms`.

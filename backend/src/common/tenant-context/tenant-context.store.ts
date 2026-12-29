@@ -2,8 +2,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { Injectable } from '@nestjs/common';
 import { EntityManager, EntityTarget, ObjectLiteral, QueryRunner, Repository } from 'typeorm';
 
-interface TenantContext {
-  queryRunner: QueryRunner;
+export interface TenantContext {
+  createQueryRunner: () => QueryRunner;
+  queryRunner: QueryRunner | null;
   userId: string | null;
   organizationId: string | null;
 }
@@ -11,30 +12,33 @@ interface TenantContext {
 /**
  * Per-request tenant context, backed by AsyncLocalStorage.
  *
- * `TenantContextMiddleware` opens one database transaction per request
- * (via a single `QueryRunner`, pinned to one connection for the request's
- * duration) and establishes the store for its lifetime.
- * `TenantTransactionInterceptor` commits it once the handler succeeds --
- * *before* the response is allowed to reach the client, not after (see
- * that file for why the ordering matters) -- and
- * `TenantTransactionExceptionFilter` rolls it back on any thrown
- * exception, from a guard, pipe, or the controller itself.
+ * `TenantContextMiddleware` establishes the store lazily (without acquiring a
+ * database connection yet, so unknown paths, wrong HTTP methods, rate-limited
+ * requests, and unauthenticated 401s never touch the connection pool).
  *
- * `JwtAuthGuard` and `OrganizationContextGuard` populate
- * `userId`/`organizationId` on it (after verifying them), which also
- * pushes the equivalent `app.current_user_id` / `app.current_org_id`
- * Postgres session variables that the RLS policies key off. Everything
- * downstream (guards, services, repositories) must read the database
- * through `manager`/`getRepository` here rather than an
- * `@InjectRepository`-bound one, or it runs on a different connection
- * where those session variables were never set.
+ * The first call that requires a transaction (`setUserId`, `setOrganizationId`,
+ * or `ensureTransaction`) acquires a single `QueryRunner` pinned to one
+ * connection for the rest of the request. Everything downstream (guards,
+ * services, repositories) must run through `manager`/`getRepository`/
+ * `getActiveManager()` so a request never acquires a second connection while
+ * holding one.
  */
 @Injectable()
 export class TenantContextStore {
   private readonly als = new AsyncLocalStorage<TenantContext>();
 
-  run<T>(queryRunner: QueryRunner, callback: () => Promise<T>): Promise<T> {
-    return this.als.run({ queryRunner, userId: null, organizationId: null }, callback);
+  run<T>(
+    queryRunnerOrFactory: QueryRunner | (() => QueryRunner),
+    callback: () => Promise<T>,
+  ): Promise<T> {
+    const isFactory = typeof queryRunnerOrFactory === 'function';
+    const context: TenantContext = {
+      createQueryRunner: isFactory ? queryRunnerOrFactory : () => queryRunnerOrFactory,
+      queryRunner: isFactory ? null : queryRunnerOrFactory,
+      userId: null,
+      organizationId: null,
+    };
+    return this.als.run(context, callback);
   }
 
   private get context(): TenantContext {
@@ -47,8 +51,31 @@ export class TenantContextStore {
     return context;
   }
 
+  async ensureTransaction(): Promise<QueryRunner> {
+    const ctx = this.context;
+    if (ctx.queryRunner) {
+      return ctx.queryRunner;
+    }
+    const qr = ctx.createQueryRunner();
+    try {
+      await qr.connect();
+      await qr.startTransaction();
+    } catch (error) {
+      await qr.release().catch(() => {});
+      throw error;
+    }
+    ctx.queryRunner = qr;
+    return qr;
+  }
+
   get manager(): EntityManager {
-    return this.context.queryRunner.manager;
+    const qr = this.context.queryRunner;
+    if (!qr) {
+      throw new Error(
+        'No active transaction in TenantContextStore. Ensure JwtAuthGuard or ensureTransaction() ran first.',
+      );
+    }
+    return qr.manager;
   }
 
   getRepository<T extends ObjectLiteral>(entity: EntityTarget<T>): Repository<T> {
@@ -64,6 +91,7 @@ export class TenantContextStore {
   }
 
   async setUserId(userId: string): Promise<void> {
+    await this.ensureTransaction();
     this.context.userId = userId;
     await this.manager.query('SELECT set_config($1, $2, true)', [
       'app.current_user_id',
@@ -72,6 +100,7 @@ export class TenantContextStore {
   }
 
   async setOrganizationId(organizationId: string): Promise<void> {
+    await this.ensureTransaction();
     this.context.organizationId = organizationId;
     await this.manager.query('SELECT set_config($1, $2, true)', [
       'app.current_org_id',
@@ -80,13 +109,26 @@ export class TenantContextStore {
   }
 
   /**
-   * Non-throwing, unlike everything above -- `TenantTransactionInterceptor`
-   * and `TenantTransactionExceptionFilter` are global, so they also run for
-   * routes `TenantContextMiddleware` deliberately excludes (health, public
-   * auth endpoints), where there is legitimately no active transaction to
-   * commit or roll back.
+   * Non-throwing accessor for the active request's QueryRunner (returns
+   * undefined for excluded public routes or unmatched routes that never
+   * opened a transaction).
    */
   getActiveQueryRunner(): QueryRunner | undefined {
-    return this.als.getStore()?.queryRunner;
+    return this.als.getStore()?.queryRunner ?? undefined;
+  }
+
+  /**
+   * Non-throwing accessor for the active request's transactional EntityManager.
+   * Services that can be called both inside and outside a tenant transaction
+   * (e.g. `UsersService`, `EmailVerifiedGuard`, `AuthActionTokensService`)
+   * use this so they reuse the single pinned connection instead of taking a
+   * second connection from the pool.
+   */
+  getActiveManager(): EntityManager | undefined {
+    const qr = this.als.getStore()?.queryRunner;
+    if (!qr || qr.isReleased) {
+      return undefined;
+    }
+    return qr.manager;
   }
 }

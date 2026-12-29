@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
+import { TenantContextStore } from '../common/tenant-context/tenant-context.store.js';
 import { User } from './entities/user.entity.js';
 
 export interface CreateUserInput {
@@ -14,37 +15,52 @@ export class UsersService {
   constructor(
     @InjectRepository(User)
     private readonly usersRepository: Repository<User>,
+    @Optional() private readonly tenantContext?: TenantContextStore,
   ) {}
 
-  findByEmail(email: string): Promise<User | null> {
-    return this.usersRepository.findOne({ where: { email: email.trim().toLowerCase() } });
+  private getRepository(manager?: EntityManager): Repository<User> {
+    if (manager) {
+      return manager.getRepository(User);
+    }
+    return this.tenantContext?.getActiveManager()?.getRepository(User) ?? this.usersRepository;
   }
 
-  findById(id: string): Promise<User | null> {
-    return this.usersRepository.findOne({ where: { id } });
+  findByEmail(email: string, manager?: EntityManager): Promise<User | null> {
+    return this.getRepository(manager).findOne({
+      where: { email: email.trim().toLowerCase() },
+    });
   }
 
-  findByIds(ids: string[]): Promise<User[]> {
+  findById(id: string, manager?: EntityManager): Promise<User | null> {
+    return this.getRepository(manager).findOne({ where: { id } });
+  }
+
+  findByIds(ids: string[], manager?: EntityManager): Promise<User[]> {
     if (ids.length === 0) {
       return Promise.resolve([]);
     }
-    return this.usersRepository.find({ where: { id: In(ids) } });
+    return this.getRepository(manager).find({ where: { id: In(ids) } });
   }
 
-  async create(input: CreateUserInput): Promise<User> {
-    const user = this.usersRepository.create({
+  async create(input: CreateUserInput, manager?: EntityManager): Promise<User> {
+    const repo = this.getRepository(manager);
+    const user = repo.create({
       ...input,
       email: input.email.trim().toLowerCase(),
     });
-    return this.usersRepository.save(user);
+    return repo.save(user);
   }
 
   /**
    * Atomically sets a new password hash, increments token_version (invalidating
    * all earlier refresh tokens), and marks email_verified_at if not already set.
    */
-  async applyPasswordReset(userId: string, passwordHash: string): Promise<void> {
-    await this.usersRepository.query(
+  async applyPasswordReset(
+    userId: string,
+    passwordHash: string,
+    manager?: EntityManager,
+  ): Promise<void> {
+    await this.getRepository(manager).query(
       `UPDATE "users"
        SET "password_hash" = $1,
            "token_version" = "token_version" + 1,
@@ -55,8 +71,8 @@ export class UsersService {
     );
   }
 
-  async markEmailVerified(userId: string): Promise<void> {
-    await this.usersRepository.query(
+  async markEmailVerified(userId: string, manager?: EntityManager): Promise<void> {
+    await this.getRepository(manager).query(
       `UPDATE "users"
        SET "email_verified_at" = COALESCE("email_verified_at", now()),
            "updated_at" = now()

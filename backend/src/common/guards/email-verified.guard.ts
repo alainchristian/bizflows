@@ -5,6 +5,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { TenantContextStore } from '../tenant-context/tenant-context.store.js';
 import type { AuthenticatedRequest } from '../types/authenticated-request.type.js';
 
 export const EMAIL_NOT_VERIFIED_CODE = 'EMAIL_NOT_VERIFIED';
@@ -14,12 +15,15 @@ export const EMAIL_NOT_VERIFIED_MESSAGE =
 /**
  * Refuses sensitive actions (accepting an invitation, sending an invoice or
  * quotation to a customer) until the signed-in user has verified their email
- * address. Runs after JwtAuthGuard and before any service logic, so no status
- * change, PDF generation, or membership creation ever occurs when refused.
+ * address. Reuses the active request's transactional connection from
+ * `TenantContextStore` so it never acquires a second pooled connection.
  */
 @Injectable()
 export class EmailVerifiedGuard implements CanActivate {
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly tenantContext: TenantContextStore,
+  ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
@@ -32,7 +36,8 @@ export class EmailVerifiedGuard implements CanActivate {
       });
     }
 
-    const rows = (await this.dataSource.query(
+    const manager = this.tenantContext.getActiveManager() ?? this.dataSource.manager;
+    const rows = (await manager.query(
       `SELECT "email_verified_at" FROM "users" WHERE "id" = $1`,
       [userId],
     )) as Array<{ email_verified_at: Date | null }>;
