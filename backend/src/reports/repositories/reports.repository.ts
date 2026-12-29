@@ -166,8 +166,8 @@ export class ReportsRepository {
            GREATEST(0, i.total_amount - COALESCE(cn.total_credited, 0) - COALESCE(pp.net_paid, 0)) AS outstanding,
            CASE
              WHEN GREATEST(0, i.total_amount - COALESCE(cn.total_credited, 0) - COALESCE(pp.net_paid, 0)) = 0 THEN 'paid'
-             WHEN COALESCE(pp.net_paid, 0) > 0 THEN 'partially_paid'
              WHEN i.due_date < $3::date THEN 'overdue'
+             WHEN COALESCE(pp.net_paid, 0) > 0 THEN 'partially_paid'
              ELSE 'sent'
            END AS derived_status
          FROM invoices i
@@ -950,8 +950,8 @@ export class ReportsRepository {
           GREATEST(0, i.total_amount - COALESCE(cn.total_credited, 0) - COALESCE(pp.net_paid, 0)) AS outstanding_amount,
           CASE
             WHEN GREATEST(0, i.total_amount - COALESCE(cn.total_credited, 0) - COALESCE(pp.net_paid, 0)) = 0 THEN 'paid'
-            WHEN COALESCE(pp.net_paid, 0) > 0 THEN 'partially_paid'
             WHEN i.due_date < $3::date THEN 'overdue'
+            WHEN COALESCE(pp.net_paid, 0) > 0 THEN 'partially_paid'
             ELSE 'sent'
           END AS status,
           ($3::date - i.due_date) AS days_overdue,

@@ -38,7 +38,7 @@ export class OverdueInvoicesService {
       // instances" mechanism the blueprint (Section 36) calls for.
       const eligible: EligibleInvoiceRow[] = await query(
         `SELECT id, organization_id, status FROM invoices
-         WHERE status IN ('sent', 'partially_paid') AND due_date < CURRENT_DATE
+         WHERE status IN ('sent', 'partially_paid') AND due_date < (now() AT TIME ZONE 'UTC')::date
          FOR UPDATE SKIP LOCKED`,
       );
 

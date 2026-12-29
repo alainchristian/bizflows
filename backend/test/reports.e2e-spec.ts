@@ -661,4 +661,121 @@ describe('Reports (e2e)', () => {
     expect(afterFinalPay.body.summary.outstandingReceivables).toBe(0);
     expect(afterFinalPay.body.summary.paidInvoicesCount).toBe(1);
   });
+
+  it('keeps a past-due part-paid invoice overdue across payment, credit note, refund, and receivables filter, while not-yet-due stays partially_paid (R1)', async () => {
+    const owner = await createOrganizationWithOwner(app);
+    const customer = await createCustomer(app, owner, { name: 'Overdue Precedence Client' });
+    const item = await createCatalogItem(app, owner, { priceAmount: 10000 });
+
+    // Past-due invoice (due 10 days ago)
+    const pastDueDate = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const pastDueInv = await createAndSendInvoice(owner, {
+      customerId: customer.id,
+      catalogItemId: item.id,
+      dueDate: pastDueDate,
+    });
+
+    // Not-yet-due invoice (due 30 days ahead)
+    const futureDueDate = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const notYetDueInv = await createAndSendInvoice(owner, {
+      customerId: customer.id,
+      catalogItemId: item.id,
+      dueDate: futureDueDate,
+    });
+
+    // 1. Part payment on past-due invoice -> status must be 'overdue' (not 'partially_paid')
+    const p1 = await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ invoiceId: pastDueInv.id, amount: 2000, method: 'bank_transfer' })
+      .expect(201);
+    const p2 = await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ invoiceId: pastDueInv.id, amount: 1000, method: 'card' })
+      .expect(201);
+
+    // Part payment on not-yet-due invoice -> status must remain 'partially_paid'
+    await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ invoiceId: notYetDueInv.id, amount: 2000, method: 'bank_transfer' })
+      .expect(201);
+
+    const pastDueAfterPay = await request(app.getHttpServer())
+      .get(`/api/v1/invoicing/invoices/${pastDueInv.id}`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(pastDueAfterPay.body.status).toBe('overdue');
+
+    const notYetDueAfterPay = await request(app.getHttpServer())
+      .get(`/api/v1/invoicing/invoices/${notYetDueInv.id}`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(notYetDueAfterPay.body.status).toBe('partially_paid');
+
+    // 2. Credit note on past-due part-paid invoice -> stays 'overdue'
+    await request(app.getHttpServer())
+      .post(`/api/v1/invoicing/invoices/${pastDueInv.id}/credit-notes`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ amount: 1000, reason: 'Partial credit on overdue invoice' })
+      .expect(201);
+
+    const pastDueAfterCredit = await request(app.getHttpServer())
+      .get(`/api/v1/invoicing/invoices/${pastDueInv.id}`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(pastDueAfterCredit.body).toMatchObject({
+      status: 'overdue',
+      creditedAmount: 1000,
+      paidAmount: 3000,
+      balanceDue: 6000,
+    });
+
+    // 3. Refund one of the payments (p2, leaving p1=2000 still paid) -> stays 'overdue'
+    await request(app.getHttpServer())
+      .post(`/api/v1/payments/${p2.body.id}/refund`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({ reason: 'Partial refund on overdue invoice' })
+      .expect(201);
+
+    const pastDueAfterRefund = await request(app.getHttpServer())
+      .get(`/api/v1/invoicing/invoices/${pastDueInv.id}`)
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(pastDueAfterRefund.body).toMatchObject({
+      status: 'overdue',
+      creditedAmount: 1000,
+      paidAmount: 2000,
+      balanceDue: 7000,
+    });
+    expect(p1.body.id).toBeDefined();
+
+    // 4. Receivables report shows 'overdue' for pastDueInv, 'partially_paid' for notYetDueInv,
+    //    and status=overdue filter includes pastDueInv (and excludes notYetDueInv)
+    const overdueFilter = await request(app.getHttpServer())
+      .get('/api/v1/reports/receivables?status=overdue')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(overdueFilter.body.items.data).toHaveLength(1);
+    expect(overdueFilter.body.items.data[0]).toMatchObject({
+      invoiceId: pastDueInv.id,
+      status: 'overdue',
+      paidAmount: 2000,
+      creditedAmount: 1000,
+      outstandingAmount: 7000,
+    });
+
+    const partialFilter = await request(app.getHttpServer())
+      .get('/api/v1/reports/receivables?status=partially_paid')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    expect(partialFilter.body.items.data).toHaveLength(1);
+    expect(partialFilter.body.items.data[0]).toMatchObject({
+      invoiceId: notYetDueInv.id,
+      status: 'partially_paid',
+      paidAmount: 2000,
+      outstandingAmount: 8000,
+    });
+  });
 });

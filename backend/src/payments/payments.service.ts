@@ -26,6 +26,8 @@ export interface InvoicePaymentSummary {
   payments: Payment[];
 }
 
+const MAX_FUTURE_PAID_AT_MS = 5 * 60 * 1000;
+
 @Injectable()
 export class PaymentsService {
   constructor(
@@ -74,6 +76,11 @@ export class PaymentsService {
     actorUserId: string,
     headerIdempotencyKey?: string,
   ): Promise<Payment> {
+    const paidAt = dto.paidAt ? new Date(dto.paidAt) : new Date();
+    if (dto.paidAt && paidAt.getTime() > Date.now() + MAX_FUTURE_PAID_AT_MS) {
+      throw new BadRequestException('Payment date cannot be in the future');
+    }
+
     const idempotencyKey = (headerIdempotencyKey ?? dto.idempotencyKey)?.trim() || null;
 
     // Acquire a row lock on the invoice first so concurrent payment requests
@@ -131,7 +138,7 @@ export class PaymentsService {
         provider: 'manual',
         providerReference: dto.providerReference?.trim() || null,
         idempotencyKey,
-        paidAt: dto.paidAt ? new Date(dto.paidAt) : new Date(),
+        paidAt,
         notes: dto.notes?.trim() || null,
         refundedAt: null,
         refundReason: null,

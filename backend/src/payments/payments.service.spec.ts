@@ -233,4 +233,22 @@ describe('PaymentsService', () => {
     paymentsRepository.findOne.mockResolvedValue(null);
     await expect(service.findById('missing')).rejects.toThrow(NotFoundException);
   });
+
+  it('rejects a payment with paidAt more than 5 minutes in the future and allows past dates (R2)', async () => {
+    const futureDate = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    await expect(
+      service.record(
+        { invoiceId: 'inv-1', amount: 1000, method: PaymentMethod.BANK_TRANSFER, paidAt: futureDate },
+        'user-1',
+      ),
+    ).rejects.toThrow('Payment date cannot be in the future');
+    expect(paymentsRepository.create).not.toHaveBeenCalled();
+
+    const pastDate = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const pastPayment = await service.record(
+      { invoiceId: 'inv-1', amount: 1000, method: PaymentMethod.BANK_TRANSFER, paidAt: pastDate },
+      'user-1',
+    );
+    expect(pastPayment.amount).toBe(1000);
+  });
 });

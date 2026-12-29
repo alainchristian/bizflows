@@ -39,10 +39,15 @@ export function deriveReconciledInvoiceStatus(params: {
   if (balanceDue === 0) {
     return InvoiceStatus.PAID;
   }
+
+  const todayIso = params.todayIso ?? new Date().toISOString().slice(0, 10);
+  if (dueDate < todayIso) {
+    return InvoiceStatus.OVERDUE;
+  }
+
   if (paidAmount > 0) {
     return InvoiceStatus.PARTIALLY_PAID;
   }
 
-  const todayIso = params.todayIso ?? new Date().toISOString().slice(0, 10);
-  return dueDate < todayIso ? InvoiceStatus.OVERDUE : InvoiceStatus.SENT;
+  return InvoiceStatus.SENT;
 }

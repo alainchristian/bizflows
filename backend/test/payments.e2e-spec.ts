@@ -455,4 +455,35 @@ describe('Payments (e2e)', () => {
       .expect(200);
     expect(voidedInvoice.body.status).toBe('void');
   });
+
+  it('refuses a future paidAt (>5 min ahead) with 400 and accepts a past paidAt (R2)', async () => {
+    const owner = await createOrganizationWithOwner(app);
+    const invoice = await createSentInvoice(owner);
+
+    const futurePaidAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    const rejected = await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({
+        invoiceId: invoice.id,
+        amount: 2000,
+        method: 'bank_transfer',
+        paidAt: futurePaidAt,
+      })
+      .expect(400);
+    expect(rejected.body.message).toMatch(/future/i);
+
+    const pastPaidAt = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+    const accepted = await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({
+        invoiceId: invoice.id,
+        amount: 2000,
+        method: 'bank_transfer',
+        paidAt: pastPaidAt,
+      })
+      .expect(201);
+    expect(accepted.body.amount).toBe(2000);
+  });
 });
