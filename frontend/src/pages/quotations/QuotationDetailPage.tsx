@@ -1,6 +1,7 @@
 import { Button, Callout, Table } from '@radix-ui/themes'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { ApiErrorMessage } from '../../components/ApiErrorMessage.tsx'
 import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
 import { fromPriceAmount } from '../../features/catalog/schemas.ts'
 import { getCustomer } from '../../features/crm/api.ts'
@@ -15,7 +16,6 @@ import {
   type QuotationStatus,
 } from '../../features/quotations/api.ts'
 import { fromRateBasisPoints } from '../../features/tax/schemas.ts'
-import { ApiError } from '../../lib/api.ts'
 
 const STATUS_TONE: Record<QuotationStatus, StatusTone> = {
   draft: 'neutral',
@@ -79,9 +79,7 @@ export function QuotationDetailPage() {
       {activeMutation?.isError && (
         <Callout.Root color="red">
           <Callout.Text>
-            {activeMutation.error instanceof ApiError
-              ? activeMutation.error.message
-              : 'Something went wrong. Please try again.'}
+            <ApiErrorMessage error={activeMutation.error} />
           </Callout.Text>
         </Callout.Root>
       )}

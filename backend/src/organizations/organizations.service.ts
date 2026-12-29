@@ -229,7 +229,7 @@ export class OrganizationsService {
       );
     const pendingInvRows: Array<{ count: string | number }> =
       await this.tenantContext.manager.query(
-        `SELECT COUNT(*)::int AS count FROM invitations WHERE organization_id = $1 AND status = 'pending'`,
+        `SELECT COUNT(*)::int AS count FROM invitations WHERE organization_id = $1 AND status = 'pending' AND expires_at > now()`,
         [organizationId],
       );
     const invoiceCountRows: Array<{ count: string | number }> =

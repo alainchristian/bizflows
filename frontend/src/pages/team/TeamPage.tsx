@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { Badge, Button, Callout, Select, Table, TextField } from '@radix-ui/themes'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Controller, useForm } from 'react-hook-form'
+import { ApiErrorMessage } from '../../components/ApiErrorMessage.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
 import {
   inviteMember,
@@ -219,9 +220,7 @@ export function TeamPage() {
               {inviteMutation.isError && (
                 <Callout.Root color="red">
                   <Callout.Text>
-                    {inviteMutation.error instanceof ApiError
-                      ? inviteMutation.error.message
-                      : 'Something went wrong. Please try again.'}
+                    <ApiErrorMessage error={inviteMutation.error} />
                   </Callout.Text>
                 </Callout.Root>
               )}

@@ -115,7 +115,16 @@ export function BillingPage() {
                   Users (members + pending invitations)
                 </div>
                 <div className="mt-1 text-lg font-semibold text-[var(--bf-text)]">
-                  {billing.usage.users} / {formatLimit(billing.limits.maxUsers)}
+                  {billing.state === 'expired' ? (
+                    <>
+                      {billing.usage.users}{' '}
+                      <span className="text-sm font-normal text-[var(--bf-text-muted)]">
+                        (no active plan)
+                      </span>
+                    </>
+                  ) : (
+                    `${billing.usage.users} / ${formatLimit(billing.limits.maxUsers)}`
+                  )}
                 </div>
               </div>
               <div>
@@ -123,8 +132,16 @@ export function BillingPage() {
                   Invoices this month (UTC)
                 </div>
                 <div className="mt-1 text-lg font-semibold text-[var(--bf-text)]">
-                  {billing.usage.invoicesThisMonth} /{' '}
-                  {formatLimit(billing.limits.maxInvoicesPerMonth)}
+                  {billing.state === 'expired' ? (
+                    <>
+                      {billing.usage.invoicesThisMonth}{' '}
+                      <span className="text-sm font-normal text-[var(--bf-text-muted)]">
+                        (no active plan)
+                      </span>
+                    </>
+                  ) : (
+                    `${billing.usage.invoicesThisMonth} / ${formatLimit(billing.limits.maxInvoicesPerMonth)}`
+                  )}
                 </div>
               </div>
             </div>

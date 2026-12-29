@@ -94,6 +94,10 @@ describe('BillingPage (T4)', () => {
     expect(screen.getByText('$15.00')).toBeInTheDocument()
     expect(screen.getAllByText('Price not set').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText(/to pay, contact bizflow/i)).toBeInTheDocument()
+    // R2: Expired business must NOT show "1 / Unlimited" or "3 / Unlimited"
+    expect(screen.getAllByText(/\(no active plan\)/i)).toHaveLength(2)
+    expect(screen.queryByText('1 / Unlimited')).not.toBeInTheDocument()
+    expect(screen.queryByText('3 / Unlimited')).not.toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: /switch to free/i }))
     await waitFor(() => expect(chooseFreePlan).toHaveBeenCalledTimes(1))

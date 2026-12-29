@@ -188,7 +188,12 @@ export class TeamService {
         await this.membershipsService.listForOrganization(invitation.organizationId)
       ).length;
       if (membersCount >= limits.maxUsers) {
-        throw createPlanLimitReachedException('users', limits.maxUsers, membersCount);
+        throw createPlanLimitReachedException(
+          'users',
+          limits.maxUsers,
+          membersCount,
+          `This business has reached its user limit (${limits.maxUsers}). Ask its owner to upgrade the plan.`,
+        );
       }
     }
 

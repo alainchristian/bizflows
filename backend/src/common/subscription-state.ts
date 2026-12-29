@@ -209,6 +209,7 @@ export function createPlanLimitReachedException(
   resource: 'users' | 'invoices',
   limit: number,
   current: number,
+  customMessage?: string,
 ): ForbiddenException {
   const label =
     resource === 'users'
@@ -221,6 +222,6 @@ export function createPlanLimitReachedException(
     resource,
     limit,
     current,
-    message: `${label} Upgrade your plan on the Plan & billing page.`,
+    message: customMessage ?? `${label} Upgrade your plan on the Plan & billing page.`,
   });
 }

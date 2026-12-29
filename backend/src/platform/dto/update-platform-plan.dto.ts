@@ -12,7 +12,7 @@ import {
 } from 'class-validator';
 
 export class UpdatePlatformPlanDto {
-  @IsOptional()
+  @ValidateIf((_, value: unknown) => value !== undefined)
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim() : value,
   )

@@ -555,4 +555,245 @@ describe('Plans, Trial & Subscriptions (e2e)', () => {
       ).rejects.toThrow(/append-only/i);
     });
   });
+
+  describe('Rework 1 (R1, R3, R4, R5, R6)', () => {
+    it('R1: prevents a demoted former owner and a co-owner from getting a second free trial, and locks down user_owner_history', async () => {
+      const historyPrivs: Array<{ grantee: string; privilege_type: string }> =
+        await ownerDataSource.query(
+          `SELECT grantee, privilege_type
+           FROM information_schema.role_table_grants
+           WHERE table_schema = 'public'
+             AND table_name = 'user_owner_history'
+             AND grantee IN ('PUBLIC', 'bizflow_app', 'bizflow_system', 'bizflow_platform')`,
+        );
+      expect(historyPrivs).toEqual([]);
+
+      // User A creates Farm 1 -> trialing
+      const userA = await registerUser('farm-a');
+      const userB = await registerUser('farm-b');
+      const farm1 = await createOrg(userA.accessToken, `Farm1-${randomUUID().slice(0, 6)}`);
+
+      // A invites B as owner, B accepts
+      const inv = await request(app.getHttpServer())
+        .post('/api/v1/organizations/current/invitations')
+        .set('Authorization', `Bearer ${userA.accessToken}`)
+        .set('X-Organization-Id', farm1)
+        .send({ email: userB.email, role: 'owner' })
+        .expect(201);
+
+      await request(app.getHttpServer())
+        .post(`/api/v1/invitations/${inv.body.id}/accept`)
+        .set('Authorization', `Bearer ${userB.accessToken}`)
+        .expect(201);
+
+      // B demotes A to member
+      const membersRes = await request(app.getHttpServer())
+        .get('/api/v1/organizations/current/members')
+        .set('Authorization', `Bearer ${userB.accessToken}`)
+        .set('X-Organization-Id', farm1)
+        .expect(200);
+      const memberA = (
+        membersRes.body as Array<{ membershipId: string; userId: string }>
+      ).find((m) => m.userId === userA.userId)!;
+
+      await request(app.getHttpServer())
+        .patch(`/api/v1/organizations/current/members/${memberA.membershipId}/role`)
+        .set('Authorization', `Bearer ${userB.accessToken}`)
+        .set('X-Organization-Id', farm1)
+        .send({ role: 'member' })
+        .expect(200);
+
+      // A creates Farm 2 -> MUST start expired (not trialing!)
+      const farm2 = await createOrg(userA.accessToken, `Farm2-${randomUUID().slice(0, 6)}`);
+      const farm2Billing = await request(app.getHttpServer())
+        .get('/api/v1/organizations/current/billing')
+        .set('Authorization', `Bearer ${userA.accessToken}`)
+        .set('X-Organization-Id', farm2)
+        .expect(200);
+      expect(farm2Billing.body.state).toBe('expired');
+
+      // Co-owner B (who never created a business) creates Farm 3 -> also starts expired
+      const farm3 = await createOrg(userB.accessToken, `Farm3-${randomUUID().slice(0, 6)}`);
+      const farm3Billing = await request(app.getHttpServer())
+        .get('/api/v1/organizations/current/billing')
+        .set('Authorization', `Bearer ${userB.accessToken}`)
+        .set('X-Organization-Id', farm3)
+        .expect(200);
+      expect(farm3Billing.body.state).toBe('expired');
+    });
+
+    it('R3: excludes expired pending invitations from Plan & billing user count', async () => {
+      const owner = await registerUser('exp-inv-owner');
+      const orgId = await createOrg(owner.accessToken, `ExpInvBiz-${randomUUID().slice(0, 6)}`);
+
+      // Insert 2 already-expired pending invitations
+      for (let i = 0; i < 2; i += 1) {
+        const created = await request(app.getHttpServer())
+          .post('/api/v1/organizations/current/invitations')
+          .set('Authorization', `Bearer ${owner.accessToken}`)
+          .set('X-Organization-Id', orgId)
+          .send({ email: uniqueEmail(`old-inv-${i}`), role: 'member' })
+          .expect(201);
+        await ownerDataSource.query(
+          `UPDATE invitations SET expires_at = now() - interval '1 day' WHERE id = $1`,
+          [created.body.id],
+        );
+      }
+
+      const billing = await request(app.getHttpServer())
+        .get('/api/v1/organizations/current/billing')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .set('X-Organization-Id', orgId)
+        .expect(200);
+      expect(billing.body.usage.members).toBe(1);
+      expect(billing.body.usage.pendingInvitations).toBe(0);
+      expect(billing.body.usage.users).toBe(1);
+    });
+
+    it('R4: rejects PATCH /platform/plans/:code with { name: null } with 400 (never 500)', async () => {
+      await request(app.getHttpServer())
+        .patch('/api/v1/platform/plans/starter')
+        .set('Authorization', `Bearer ${platformToken}`)
+        .send({ name: null })
+        .expect(400);
+    });
+
+    it('R5 & R6: tests invitation acceptance when expired and at user limit, quotation conversion at invoice limit, and non-owner choose-free', async () => {
+      const owner = await registerUser('r6-owner');
+      const admin = await registerUser('r6-admin');
+      const invitee = await registerUser('r6-invitee');
+      const orgId = await createOrg(owner.accessToken, `R6Biz-${randomUUID().slice(0, 6)}`);
+
+      // Add admin while trialing
+      const adminInv = await request(app.getHttpServer())
+        .post('/api/v1/organizations/current/invitations')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .set('X-Organization-Id', orgId)
+        .send({ email: admin.email, role: 'admin' })
+        .expect(201);
+      await request(app.getHttpServer())
+        .post(`/api/v1/invitations/${adminInv.body.id}/accept`)
+        .set('Authorization', `Bearer ${admin.accessToken}`)
+        .expect(201);
+
+      // Send pending invitation to invitee while still trialing
+      const pendingInv = await request(app.getHttpServer())
+        .post('/api/v1/organizations/current/invitations')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .set('X-Organization-Id', orgId)
+        .send({ email: invitee.email, role: 'member' })
+        .expect(201);
+
+      // Expire the org
+      await ownerDataSource.query(
+        `UPDATE subscriptions SET trial_ends_at = now() - interval '1 day' WHERE organization_id = $1`,
+        [orgId],
+      );
+
+      // R6: Invitation acceptance while expired -> 403 SUBSCRIPTION_REQUIRED
+      const expAccept = await request(app.getHttpServer())
+        .post(`/api/v1/invitations/${pendingInv.body.id}/accept`)
+        .set('Authorization', `Bearer ${invitee.accessToken}`)
+        .expect(403);
+      expect(expAccept.body.code).toBe('SUBSCRIPTION_REQUIRED');
+
+      // R6: Non-owner (admin) cannot choose Free -> 403
+      await request(app.getHttpServer())
+        .post('/api/v1/organizations/current/billing/choose-free')
+        .set('Authorization', `Bearer ${admin.accessToken}`)
+        .set('X-Organization-Id', orgId)
+        .expect(403);
+
+      // Owner chooses Free (limit = 1 user, 10 invoices/mo; org currently has 2 members)
+      await request(app.getHttpServer())
+        .post('/api/v1/organizations/current/billing/choose-free')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .set('X-Organization-Id', orgId)
+        .expect(200);
+
+      // R5 & R6: Accepting pending invitation at/over user limit -> 403 PLAN_LIMIT_REACHED with owner-ask message (not Plan & billing)
+      const limitAccept = await request(app.getHttpServer())
+        .post(`/api/v1/invitations/${pendingInv.body.id}/accept`)
+        .set('Authorization', `Bearer ${invitee.accessToken}`)
+        .expect(403);
+      expect(limitAccept.body).toMatchObject({
+        code: 'PLAN_LIMIT_REACHED',
+        resource: 'users',
+        limit: 1,
+        current: 2,
+      });
+      expect(limitAccept.body.message).toMatch(/ask its owner/i);
+      expect(limitAccept.body.message).not.toMatch(/plan & billing/i);
+
+      // R6: Quotation conversion at the Free monthly invoice limit (10) -> 403 PLAN_LIMIT_REACHED
+      const lead = await request(app.getHttpServer())
+        .post('/api/v1/crm/leads')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .set('X-Organization-Id', orgId)
+        .send({ fullName: 'Quotation Customer', email: uniqueEmail('qc') })
+        .expect(201);
+      const customer = await request(app.getHttpServer())
+        .post(`/api/v1/crm/leads/${lead.body.id}/convert`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .set('X-Organization-Id', orgId)
+        .expect(201);
+      const item = await request(app.getHttpServer())
+        .post('/api/v1/sales/catalog-items')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .set('X-Organization-Id', orgId)
+        .send({ name: 'Consulting', type: 'service', priceAmount: 100000, currencyCode: 'RWF' })
+        .expect(201);
+
+      // Create & accept a quotation
+      const quotation = await request(app.getHttpServer())
+        .post('/api/v1/sales/quotations')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .set('X-Organization-Id', orgId)
+        .send({
+          customerId: customer.body.id,
+          currencyCode: 'RWF',
+          items: [{ catalogItemId: item.body.id, quantity: 1 }],
+        })
+        .expect(201);
+      await request(app.getHttpServer())
+        .post(`/api/v1/sales/quotations/${quotation.body.id}/send`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .set('X-Organization-Id', orgId)
+        .expect(201);
+      await request(app.getHttpServer())
+        .post(`/api/v1/sales/quotations/${quotation.body.id}/accept`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .set('X-Organization-Id', orgId)
+        .expect(201);
+
+      // Fill up all 10 Free monthly invoices
+      for (let i = 0; i < 10; i += 1) {
+        await request(app.getHttpServer())
+          .post('/api/v1/invoicing/invoices')
+          .set('Authorization', `Bearer ${owner.accessToken}`)
+          .set('X-Organization-Id', orgId)
+          .send({
+            customerId: customer.body.id,
+            currencyCode: 'RWF',
+            dueDate: '2027-01-15',
+            items: [{ catalogItemId: item.body.id, quantity: 1 }],
+          })
+          .expect(201);
+      }
+
+      // Converting the accepted quotation now hits the 10-invoice limit
+      const convertRes = await request(app.getHttpServer())
+        .post(`/api/v1/invoicing/invoices/from-quotation/${quotation.body.id}`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .set('X-Organization-Id', orgId)
+        .send({})
+        .expect(403);
+      expect(convertRes.body).toMatchObject({
+        code: 'PLAN_LIMIT_REACHED',
+        resource: 'invoices',
+        limit: 10,
+        current: 10,
+      });
+    });
+  });
 });

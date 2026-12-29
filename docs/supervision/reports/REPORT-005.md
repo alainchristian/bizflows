@@ -219,3 +219,127 @@ None.
 
 ## Observations and open questions
 - `public.user_owns_suspended_organization()` (`SECURITY DEFINER`, pinned `search_path`, `PUBLIC` execute revoked) was added so `POST /organizations` can check whether the authenticated user owns any suspended organization before `app.current_org_id` exists, without widening `organization_status`'s RLS policy.
+
+## Rework 1
+
+Addressed **R1–R6** from `docs/supervision/reviews/REVIEW-005.md` only.
+
+### Changes
+- **R1 (Permanent owner history to prevent second free trial):**
+  - Added migration `backend/src/database/migrations/1788600000012-TrackOwnerTrialHistory.ts` (`TrackOwnerTrialHistory1788600000012`) with a working `down()` (left 011 untouched).
+  - Created `user_owner_history` (zero privileges for `PUBLIC`, `bizflow_app`, `bizflow_system`, `bizflow_platform`), backfilled from current owners, added `AFTER INSERT OR UPDATE OF role ON memberships` trigger (`SECURITY DEFINER`, pinned `search_path`, `PUBLIC` execute revoked), and updated `public.create_organization_subscription()` to check `user_owner_history` under the per-user advisory lock.
+  - Added E2E in `backend/test/subscriptions.e2e-spec.ts` verifying the demoted former owner (Farm 1 -> invite B -> B demotes A -> A creates Farm 2 -> `expired`), co-owner B creating Farm 3 -> `expired`, and zero grants on `user_owner_history`.
+- **R2 (Expired business usage display on Plan & billing):**
+  - Updated `frontend/src/pages/billing/BillingPage.tsx` so expired businesses show usage with `(no active plan)` instead of `/ Unlimited`.
+  - Updated `frontend/src/pages/billing/BillingPage.test.tsx` to assert `(no active plan)` and absence of `1 / Unlimited` / `3 / Unlimited`.
+- **R3 (Exclude expired pending invitations from Plan & billing usage):**
+  - Updated `backend/src/organizations/organizations.service.ts` (`getCurrentOrganizationBilling`) to filter `AND expires_at > now()` when counting pending invitations.
+  - Added E2E in `backend/test/subscriptions.e2e-spec.ts`.
+- **R4 (Reject `{"name": null}` on `PATCH /platform/plans/:code` with 400):**
+  - Replaced `@IsOptional()` on `name` with `@ValidateIf((_, value) => value !== undefined)` in `backend/src/platform/dto/update-platform-plan.dto.ts`.
+  - Added E2E in `backend/test/subscriptions.e2e-spec.ts`.
+- **R5 (Plan limit link to Plan & billing & invitee-appropriate acceptance message):**
+  - Added `frontend/src/components/ApiErrorMessage.tsx` (renders `<Link to="/billing">Plan & billing</Link>` for `PLAN_LIMIT_REACHED`) and wired it into `InvoiceBuilderPage.tsx`, `QuotationDetailPage.tsx`, and `TeamPage.tsx`.
+  - Added `frontend/src/components/ApiErrorMessage.test.tsx`.
+  - Updated `TeamService.acceptInvitation` (`backend/src/organizations/team.service.ts` + `backend/src/common/subscription-state.ts`) to tell the invitee `"This business has reached its user limit (N). Ask its owner to upgrade the plan."` instead of pointing them to Plan & billing.
+- **R6 (Additional E2E tests):**
+  - Added E2E coverage in `backend/test/subscriptions.e2e-spec.ts` for invitation acceptance while expired (`403 SUBSCRIPTION_REQUIRED`), invitation acceptance at/over user limit (`403 PLAN_LIMIT_REACHED` with owner-ask message), quotation conversion at the monthly invoice limit (`403 PLAN_LIMIT_REACHED`), and non-owner (admin) attempting `choose-free` (`403`).
+
+### Product Owner PowerShell commands (Rework 1)
+
+Run the new migration 012 against your local dev database:
+
+```powershell
+cd backend
+npm run migration:run
+```
+
+### Command output (Rework 1)
+
+#### Backend migration 012 `up -> down -> up` (`bizflow_test`) and `up` (`bizflow`)
+```text
+=== MIGRATION 012 UP (bizflow_test) ===
+Migration TrackOwnerTrialHistory1788600000012 has been executed successfully.
+query: COMMIT
+
+=== MIGRATION 012 DOWN (bizflow_test) ===
+Migration TrackOwnerTrialHistory1788600000012 has been reverted successfully.
+query: COMMIT
+
+=== MIGRATION 012 UP AGAIN (bizflow_test) ===
+Migration TrackOwnerTrialHistory1788600000012 has been executed successfully.
+query: COMMIT
+
+=== MIGRATION 012 UP (dev bizflow) ===
+Migration TrackOwnerTrialHistory1788600000012 has been executed successfully.
+query: COMMIT
+```
+
+#### Backend `lint`, `tsc --noEmit`, `test`, `build`
+```text
+> backend@0.0.1 lint
+> oxlint src/ test/
+
+Found 0 warnings and 0 errors.
+Finished in 148ms on 258 files with 96 rules using 8 threads.
+
+(npx tsc --noEmit exited with code 0, no output)
+
+> backend@0.0.1 test
+> vitest run
+
+ Test Files  22 passed (22)
+      Tests  190 passed (190)
+   Duration  4.75s
+
+> backend@0.0.1 build
+> nest build
+(exited with code 0)
+```
+
+#### Backend `test:e2e` (3 consecutive runs)
+```text
+=== E2E RUN 1/3 ===
+ ✓ test/subscriptions.e2e-spec.ts (8 tests) 10796ms
+ Test Files  16 passed (16)
+      Tests  176 passed (176)
+   Duration  31.10s
+
+=== E2E RUN 2/3 ===
+ ✓ test/subscriptions.e2e-spec.ts (8 tests) 10387ms
+ Test Files  16 passed (16)
+      Tests  176 passed (176)
+   Duration  31.77s
+
+=== E2E RUN 3/3 ===
+ ✓ test/subscriptions.e2e-spec.ts (8 tests) 10743ms
+ Test Files  16 passed (16)
+      Tests  176 passed (176)
+   Duration  31.55s
+```
+
+#### Frontend `lint`, `test` (`npx vitest run --maxWorkers=2`), and `build`
+```text
+> frontend@0.0.0 lint
+> oxlint
+
+Found 5 warnings and 0 errors.
+Finished in 77ms on 114 files with 116 rules using 8 threads.
+
+ RUN  v5.0.0 D:/projects/bizflows/frontend
+
+ ✓ src/pages/billing/BillingPage.test.tsx (2 tests) 261ms
+ ✓ src/components/ApiErrorMessage.test.tsx (2 tests) 126ms
+ ... (26 other test files) ...
+
+ Test Files  28 passed (28)
+      Tests  80 passed (80)
+   Duration  63.53s
+
+> frontend@0.0.0 build
+> tsc -b && vite build
+
+dist/assets/ApiErrorMessage-Djvg1F0V.js                   0.46 kB │ gzip:   0.32 kB
+dist/assets/BillingPage-WXQ5TyyL.js                       4.90 kB │ gzip:   1.60 kB
+✓ built in 1.56s
+```

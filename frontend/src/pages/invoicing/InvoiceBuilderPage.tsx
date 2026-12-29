@@ -5,13 +5,13 @@ import { useEffect } from 'react'
 import { Controller, FormProvider, useForm } from 'react-hook-form'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { LineItemTable } from '../../components/LineItemTable.tsx'
+import { ApiErrorMessage } from '../../components/ApiErrorMessage.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
 import { listCatalogItems } from '../../features/catalog/api.ts'
 import { listCustomers } from '../../features/crm/api.ts'
 import { CURRENCY_OPTIONS } from '../../features/organizations/schemas.ts'
 import { createInvoice, getInvoice, updateInvoice } from '../../features/invoicing/api.ts'
 import { invoiceFormSchema, type InvoiceFormValues } from '../../features/invoicing/schemas.ts'
-import { ApiError } from '../../lib/api.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 export function InvoiceBuilderPage() {
@@ -124,9 +124,7 @@ export function InvoiceBuilderPage() {
           {mutation.isError && (
             <Callout.Root color="red">
               <Callout.Text>
-                {mutation.error instanceof ApiError
-                  ? mutation.error.message
-                  : 'Something went wrong. Please try again.'}
+                <ApiErrorMessage error={mutation.error} />
               </Callout.Text>
             </Callout.Root>
           )}
