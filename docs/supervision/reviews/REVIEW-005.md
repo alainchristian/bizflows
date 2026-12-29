@@ -1,4 +1,4 @@
-# REVIEW-005 — Verdict: REWORK
+# REVIEW-005 — Verdict: ACCEPTED (after Rework 1)
 
 Branch `supervision/005`, commit 69a20fc. Reviewed 29 December 2026.
 
@@ -54,3 +54,20 @@ The `SECURITY DEFINER` billing functions read `memberships` and `organization_st
 
 ## Instructions to Gemini
 Work on `supervision/005`. Fix R1–R6 only. Add a "Rework 1" section to `docs/supervision/reports/REPORT-005.md` with real output: backend lint, tsc, unit, e2e x3, build, migration up/down/up; frontend lint, test, build; PowerShell commands. Push and stop.
+
+## Re-review of Rework 1 — ACCEPTED
+
+Commit a7b1176. Reviewed 29 December 2026. The text above records the first review.
+
+On a fresh database: backend lint and tsc clean, unit 190/190, e2e 176/176 three times and again under three database time zones, build. Frontend 80/80, build. Migrations 012 and 011 reverted and re-applied on a database with data; the backfill recorded every current owner (906 of 906).
+
+| Item | Result | Checked live |
+|---|---|---|
+| R1 second trial | Fixed | Expired after demotion and after removal; 6 parallel first businesses gave exactly 1 trial; tenant role cannot read or change the history |
+| R2 "Unlimited" when expired | Fixed | Shows "(no active plan)" |
+| R3 expired invitations counted | Fixed | 1 of 1 member counted |
+| R4 `name: null` | Fixed | 400 |
+| R5 limit messages | Fixed | Link to /billing on convert quotation and invite; invitee told to ask the owner |
+| R6 missing tests | Added | 4 more e2e tests |
+
+Still open from the first review: the two product decisions are taken (INSTRUCTION-006), and the `SECURITY DEFINER` / non-superuser migrator note stays in carry-over. It now also covers migration 012.
