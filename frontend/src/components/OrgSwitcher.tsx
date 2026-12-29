@@ -11,18 +11,18 @@ export function OrgSwitcher() {
     (state) => state.setCurrentOrganizationId,
   )
 
-  const { data: organizations } = useQuery({
+  const { data: organizations, isFetching } = useQuery({
     queryKey: ['organizations'],
     queryFn: listMyOrganizations,
   })
 
   useEffect(() => {
-    if (!organizations || organizations.length === 0) return
+    if (isFetching || !organizations || organizations.length === 0) return
     const stillValid = organizations.some((org) => org.id === currentOrganizationId)
     if (!stillValid) {
       setCurrentOrganizationId(organizations[0].id)
     }
-  }, [organizations, currentOrganizationId, setCurrentOrganizationId])
+  }, [organizations, isFetching, currentOrganizationId, setCurrentOrganizationId])
 
   if (!organizations) return null
 
