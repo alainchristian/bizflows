@@ -585,4 +585,151 @@ describe('Reports CSV Export (e2e)', () => {
       await limitedApp.close();
     }
   });
+
+  it('Part A: formats invoice numbers 7, 9999, 10000, and 12345 without truncation across every report list and CSV export', async () => {
+    const owner = await createOrganizationWithOwner(app);
+    const customer = await createCustomer(app, owner, { name: 'High Number Customer' });
+
+    const taxRule = (
+      await request(app.getHttpServer())
+        .post('/api/v1/sales/tax-rules')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ name: 'VAT 18%', rateBasisPoints: 1800, isInclusive: false })
+        .expect(201)
+    ).body as { id: string };
+
+    const item = await createCatalogItem(app, owner, {
+      priceAmount: 10000,
+      currencyCode: 'USD',
+      taxRuleId: taxRule.id,
+    });
+
+    const targetNumbers = [7, 9999, 10000, 12345];
+    const expectedLabels = ['INV-0007', 'INV-9999', 'INV-10000', 'INV-12345'];
+    const dataSource = app.get(DataSource);
+
+    for (const num of targetNumbers) {
+      const inv = await createAndSendInvoice(owner, {
+        customerId: customer.id,
+        catalogItemId: item.id,
+        currencyCode: 'USD',
+        dueDate: '2027-06-30',
+      });
+
+      // Update invoice number to the target boundary value
+      const qr = dataSource.createQueryRunner();
+      await qr.connect();
+      try {
+        await qr.query("SELECT set_config('app.current_org_id', $1, false)", [
+          owner.organizationId,
+        ]);
+        await qr.query("SELECT set_config('app.current_user_id', $1, false)", [owner.userId]);
+        await qr.query(`UPDATE invoices SET number = $1, number_prefix = 'INV-' WHERE id = $2`, [
+          num,
+          inv.id,
+        ]);
+      } finally {
+        await qr.release();
+      }
+
+      // Record a partial payment so each invoice appears in collections AND stays open in receivables
+      await request(app.getHttpServer())
+        .post('/api/v1/payments')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({
+          invoiceId: inv.id,
+          amount: 1000,
+          method: 'bank_transfer',
+        })
+        .expect(201);
+    }
+
+    // 1. Overview recentActivity (includes both invoice and payment references)
+    const overviewRes = await request(app.getHttpServer())
+      .get('/api/v1/reports/overview?preset=this_month&currencyCode=USD')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    const overviewRefs = (overviewRes.body.recentActivity as Array<{ reference: string }>).map(
+      (a) => a.reference,
+    );
+    for (const label of expectedLabels) {
+      expect(overviewRefs).toContain(label);
+    }
+
+    // 2. Revenue JSON & CSV
+    const revRes = await request(app.getHttpServer())
+      .get('/api/v1/reports/revenue?preset=this_month&currencyCode=USD')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    const revNums = (revRes.body.items.data as Array<{ invoiceNumber: string }>).map(
+      (r) => r.invoiceNumber,
+    );
+    for (const label of expectedLabels) expect(revNums).toContain(label);
+
+    const revCsv = await request(app.getHttpServer())
+      .get('/api/v1/reports/export?type=revenue&preset=this_month&currencyCode=USD')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    const revCsvNums = parseCsv(revCsv.text)
+      .slice(1)
+      .map((r) => r[0]);
+    for (const label of expectedLabels) expect(revCsvNums).toContain(label);
+
+    // 3. Collections JSON & CSV
+    const colRes = await request(app.getHttpServer())
+      .get('/api/v1/reports/collections?preset=this_month&currencyCode=USD')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    const colNums = (colRes.body.items.data as Array<{ invoiceNumber: string }>).map(
+      (r) => r.invoiceNumber,
+    );
+    for (const label of expectedLabels) expect(colNums).toContain(label);
+
+    const colCsv = await request(app.getHttpServer())
+      .get('/api/v1/reports/export?type=collections&preset=this_month&currencyCode=USD')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    const colCsvNums = parseCsv(colCsv.text)
+      .slice(1)
+      .map((r) => r[0]);
+    for (const label of expectedLabels) expect(colCsvNums).toContain(label);
+
+    // 4. Receivables JSON & CSV
+    const recRes = await request(app.getHttpServer())
+      .get('/api/v1/reports/receivables?currencyCode=USD')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    const recNums = (recRes.body.items.data as Array<{ invoiceNumber: string }>).map(
+      (r) => r.invoiceNumber,
+    );
+    for (const label of expectedLabels) expect(recNums).toContain(label);
+
+    const recCsv = await request(app.getHttpServer())
+      .get('/api/v1/reports/export?type=receivables&currencyCode=USD')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    const recCsvNums = parseCsv(recCsv.text)
+      .slice(1)
+      .map((r) => r[0]);
+    for (const label of expectedLabels) expect(recCsvNums).toContain(label);
+
+    // 5. Taxes JSON & CSV
+    const taxRes = await request(app.getHttpServer())
+      .get('/api/v1/reports/taxes?preset=this_month&currencyCode=USD')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    const taxNums = (taxRes.body.items.data as Array<{ invoiceNumber: string }>).map(
+      (r) => r.invoiceNumber,
+    );
+    for (const label of expectedLabels) expect(taxNums).toContain(label);
+
+    const taxCsv = await request(app.getHttpServer())
+      .get('/api/v1/reports/export?type=taxes&preset=this_month&currencyCode=USD')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+    const taxCsvNums = parseCsv(taxCsv.text)
+      .slice(1)
+      .map((r) => r[0]);
+    for (const label of expectedLabels) expect(taxCsvNums).toContain(label);
+  });
 });
