@@ -4,7 +4,7 @@
   Replicates what the postgres Docker image did via POSTGRES_USER/PASSWORD/DB:
   creates a `bizflow` superuser (password `bizflow`) that owns a `bizflow`
   database. Migrations then run as that user and create the unprivileged
-  `bizflow_app` / `bizflow_system` roles themselves.
+  `bizflow_app`, `bizflow_system`, and `bizflow_platform` roles themselves.
 
   Usage:  .\scripts\setup-db.ps1            (prompts for the postgres password)
           .\scripts\setup-db.ps1 -Port 5432 -SuperUser postgres

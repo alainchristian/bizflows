@@ -48,9 +48,11 @@ jobs:
       MIGRATION_DATABASE_URL: postgres://bizflow:bizflow@localhost:5432/bizflow
       DATABASE_URL: postgres://bizflow_app:bizflow_app_dev_password@localhost:5432/bizflow
       SYSTEM_DATABASE_URL: postgres://bizflow_system:bizflow_system_dev_password@localhost:5432/bizflow
+      PLATFORM_DATABASE_URL: postgres://bizflow_platform:bizflow_platform_dev_password@localhost:5432/bizflow
       REDIS_URL: redis://localhost:6379
       JWT_ACCESS_SECRET: ci-access-secret-change-me-please-0123456789
       JWT_REFRESH_SECRET: ci-refresh-secret-change-me-please-0123456789
+      PLATFORM_JWT_SECRET: ci-platform-secret-distinct-from-tenant-0123456789
     steps:
       - uses: actions/checkout@v4
 

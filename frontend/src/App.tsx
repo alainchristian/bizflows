@@ -124,6 +124,26 @@ const NotFoundPage = lazy(() =>
   import('./pages/NotFoundPage.tsx').then((m) => ({ default: m.NotFoundPage })),
 )
 
+// Isolated platform admin shell -- lazy-loaded and kept completely separate
+// from tenant auth and navigation.
+const PlatformLoginPage = lazy(() =>
+  import('./platform/PlatformLoginPage.tsx').then((m) => ({ default: m.PlatformLoginPage })),
+)
+const RequirePlatformAuth = lazy(() =>
+  import('./platform/RequirePlatformAuth.tsx').then((m) => ({ default: m.RequirePlatformAuth })),
+)
+const PlatformLayout = lazy(() =>
+  import('./platform/PlatformLayout.tsx').then((m) => ({ default: m.PlatformLayout })),
+)
+const PlatformOverviewPage = lazy(() =>
+  import('./platform/PlatformOverviewPage.tsx').then((m) => ({ default: m.PlatformOverviewPage })),
+)
+const PlatformAuditLogsPage = lazy(() =>
+  import('./platform/PlatformAuditLogsPage.tsx').then((m) => ({
+    default: m.PlatformAuditLogsPage,
+  })),
+)
+
 function RouteFallback() {
   return (
     <div className="flex min-h-[240px] items-center justify-center text-sm text-[var(--bf-text-muted)]">
@@ -176,6 +196,14 @@ export function App() {
             <Route path="invoices/:id" element={<InvoiceDetailPage />} />
             <Route path="invoices/:id/edit" element={<InvoiceBuilderPage />} />
             <Route path="payments" element={<PaymentsPage />} />
+          </Route>
+        </Route>
+
+        <Route path="platform/login" element={<PlatformLoginPage />} />
+        <Route path="platform" element={<RequirePlatformAuth />}>
+          <Route element={<PlatformLayout />}>
+            <Route index element={<PlatformOverviewPage />} />
+            <Route path="audit-logs" element={<PlatformAuditLogsPage />} />
           </Route>
         </Route>
 

@@ -486,4 +486,20 @@ describe('Payments (e2e)', () => {
       .expect(201);
     expect(accepted.body.amount).toBe(2000);
   });
+
+  it('returns 400 (never 500) for an unparseable ISO week date in paidAt (T0)', async () => {
+    const owner = await createOrganizationWithOwner(app);
+    const invoice = await createSentInvoice(owner);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send({
+        invoiceId: invoice.id,
+        amount: 1000,
+        method: 'bank_transfer',
+        paidAt: '2027-W10-1',
+      })
+      .expect(400);
+  });
 });

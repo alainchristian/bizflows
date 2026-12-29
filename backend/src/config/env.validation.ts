@@ -13,11 +13,21 @@ export const envValidationSchema = Joi.object({
   // Never inject this connection into request-handling code. See
   // docs/architecture/scheduled-jobs.md.
   SYSTEM_DATABASE_URL: Joi.string().uri().required(),
+  // A third Postgres role, `bizflow_platform`, strictly isolated from tenant
+  // tables: holds ONLY least-privilege grants on `platform_users` and
+  // `platform_audit_logs`, with zero access to any tenant table. Used
+  // exclusively by `PlatformDataSourceService`. See
+  // docs/architecture/platform-boundary.md.
+  PLATFORM_DATABASE_URL: Joi.string().uri().required(),
   REDIS_URL: Joi.string().uri().required(),
   // Standard 5-field cron -- see docs/architecture/scheduled-jobs.md.
   OVERDUE_CHECK_CRON: Joi.string().default('0 * * * *'),
   JWT_ACCESS_SECRET: Joi.string().min(16).required(),
   JWT_REFRESH_SECRET: Joi.string().min(16).required(),
+  PLATFORM_JWT_SECRET: Joi.string()
+    .min(32)
+    .invalid(Joi.ref('JWT_ACCESS_SECRET'), Joi.ref('JWT_REFRESH_SECRET'))
+    .required(),
   JWT_ACCESS_EXPIRES_IN_SECONDS: Joi.number().default(15 * 60),
   JWT_REFRESH_EXPIRES_IN_SECONDS: Joi.number().default(7 * 24 * 60 * 60),
   AUTH_THROTTLE_TTL_MS: Joi.number().integer().positive().default(60_000),

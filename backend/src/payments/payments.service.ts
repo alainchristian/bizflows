@@ -77,6 +77,9 @@ export class PaymentsService {
     headerIdempotencyKey?: string,
   ): Promise<Payment> {
     const paidAt = dto.paidAt ? new Date(dto.paidAt) : new Date();
+    if (Number.isNaN(paidAt.getTime())) {
+      throw new BadRequestException('Invalid payment date');
+    }
     if (dto.paidAt && paidAt.getTime() > Date.now() + MAX_FUTURE_PAID_AT_MS) {
       throw new BadRequestException('Payment date cannot be in the future');
     }
