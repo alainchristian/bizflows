@@ -159,7 +159,7 @@ Product gaps also seen: an invoice cannot be issued if the customer has no email
 - The progress report lists uncommitted changes in `InvoicesPage.tsx` and `QuotationsPage.tsx`
   on the development machine. They are not in the audited code.
 
-## Decisions for the Product Owner
-1. Separate platform accounts (recommended), or one login with a platform flag?
-2. A suspended tenant: read-only with export (recommended), or fully blocked?
-3. Platform work before the reporting screens (recommended), or after?
+## Decisions by the Product Owner (2026-12-29)
+1. Platform staff have separate accounts, not a flag on tenant accounts.
+2. A suspended tenant can view and export its data, but not change it.
+3. Platform work comes before the reporting screens.
