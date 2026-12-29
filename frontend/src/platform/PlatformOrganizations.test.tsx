@@ -63,6 +63,10 @@ const activeOrg = {
   memberCount: 2,
   ownerName: 'Jane Doe',
   ownerEmail: 'jane@acme.test',
+  planCode: 'business' as const,
+  subscriptionState: 'trialing' as const,
+  trialEndsAt: '2026-02-09T10:00:00.000Z',
+  paidUntil: null,
   suspendedReason: null,
   suspendedAt: null,
   members: [
@@ -74,6 +78,7 @@ const activeOrg = {
       createdAt: '2026-01-10T10:00:00.000Z',
     },
   ],
+  subscriptionPayments: [],
 }
 
 describe('Platform Businesses UI (T4)', () => {

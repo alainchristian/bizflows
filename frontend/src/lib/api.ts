@@ -7,16 +7,31 @@ export const RATE_LIMIT_MESSAGE = 'Too many attempts. Please wait a minute and t
 export const ORGANIZATION_SUSPENDED_CODE = 'ORGANIZATION_SUSPENDED'
 export const ORGANIZATION_SUSPENDED_MESSAGE =
   'This business is suspended. You can view and download, but not make changes.'
+export const SUBSCRIPTION_REQUIRED_CODE = 'SUBSCRIPTION_REQUIRED'
+export const SUBSCRIPTION_REQUIRED_MESSAGE =
+  'Your trial or subscription has expired. You can view and download records, or switch to the Free plan.'
+export const PLAN_LIMIT_REACHED_CODE = 'PLAN_LIMIT_REACHED'
 const TRANSIENT_REFRESH_MESSAGE = 'Could not verify your session right now. Please try again.'
 
 export class ApiError extends Error {
   readonly status: number
   readonly code?: string
+  readonly limit?: number
+  readonly current?: number
+  readonly resource?: string
 
-  constructor(message: string, status: number, code?: string) {
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    details?: { limit?: number; current?: number; resource?: string },
+  ) {
     super(message)
     this.status = status
     this.code = code
+    this.limit = details?.limit
+    this.current = details?.current
+    this.resource = details?.resource
   }
 }
 
@@ -132,8 +147,14 @@ export async function apiRequest<T>(
         ? RATE_LIMIT_MESSAGE
         : code === ORGANIZATION_SUSPENDED_CODE
           ? ORGANIZATION_SUSPENDED_MESSAGE
-          : (payload?.message ?? response.statusText)
-    throw new ApiError(message, response.status, code)
+          : code === SUBSCRIPTION_REQUIRED_CODE
+            ? SUBSCRIPTION_REQUIRED_MESSAGE
+            : (payload?.message ?? response.statusText)
+    throw new ApiError(message, response.status, code, {
+      limit: typeof payload?.limit === 'number' ? payload.limit : undefined,
+      current: typeof payload?.current === 'number' ? payload.current : undefined,
+      resource: typeof payload?.resource === 'string' ? payload.resource : undefined,
+    })
   }
 
   return payload as T

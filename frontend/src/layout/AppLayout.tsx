@@ -60,6 +60,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
     items: [
       { to: '/tax-rules', label: 'Tax rules', icon: IconTax },
       { to: '/team', label: 'Team', icon: IconTeam },
+      { to: '/billing', label: 'Plan & billing', icon: IconPayments },
       { to: '/account', label: 'Account', icon: IconAccount },
     ],
   },
@@ -77,6 +78,7 @@ function buildBreadcrumb(pathname: string): { section: string; page: string } {
   if (pathname.startsWith('/catalog')) return { section: 'Sales', page: 'Catalog' }
   if (pathname.startsWith('/tax-rules')) return { section: 'Settings', page: 'Tax Rules' }
   if (pathname.startsWith('/team')) return { section: 'Settings', page: 'Team' }
+  if (pathname.startsWith('/billing')) return { section: 'Settings', page: 'Plan & billing' }
   if (pathname.startsWith('/organizations/new')) return { section: 'Workspace', page: 'New Organization' }
   if (pathname.startsWith('/account')) return { section: 'Settings', page: 'Account' }
   return { section: 'Workspace', page: 'BizFlow' }
@@ -99,6 +101,16 @@ export function AppLayout() {
     retry: false,
   })
   const isSuspended = currentOrgQuery.data?.status === 'suspended'
+  const subscription = currentOrgQuery.data?.subscription
+  const isExpired = !isSuspended && subscription?.state === 'expired'
+  const isExpiringSoon =
+    !isSuspended &&
+    !isExpired &&
+    subscription !== undefined &&
+    (subscription.inGracePeriod ||
+      ((subscription.state === 'trialing' || subscription.state === 'active') &&
+        subscription.daysLeft !== null &&
+        subscription.daysLeft <= 7))
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -315,6 +327,35 @@ export function AppLayout() {
             className="border-b border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-950 sm:px-6"
           >
             {ORGANIZATION_SUSPENDED_MESSAGE}
+          </div>
+        ) : isExpired ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-950 sm:px-6"
+          >
+            <span>
+              Your trial or subscription has expired. You can view and download records, or switch
+              to the Free plan.
+            </span>
+            <Link to="/billing" className="underline">
+              Plan &amp; billing
+            </Link>
+          </div>
+        ) : isExpiringSoon && subscription ? (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-200 bg-blue-50 px-4 py-2.5 text-sm text-blue-950 sm:px-6"
+          >
+            <span>
+              {subscription.inGracePeriod
+                ? `Your paid period has ended. You are in the grace period (${subscription.daysLeft ?? 0} day(s) left).`
+                : subscription.state === 'trialing'
+                  ? `Your trial ends in ${subscription.daysLeft ?? 0} day(s).`
+                  : `Your subscription ends in ${subscription.daysLeft ?? 0} day(s).`}
+            </span>
+            <Link to="/billing" className="font-medium underline">
+              Plan &amp; billing
+            </Link>
           </div>
         ) : null}
 

@@ -15,6 +15,7 @@ import type { Request } from 'express';
 import { CurrentPlatformUser } from './decorators/current-platform-user.decorator.js';
 import { RequirePlatformPermission } from './decorators/require-platform-permission.decorator.js';
 import { PlatformOrganizationsQueryDto } from './dto/platform-organizations-query.dto.js';
+import { RecordSubscriptionPaymentDto } from './dto/record-subscription-payment.dto.js';
 import { SuspendOrganizationDto } from './dto/suspend-organization.dto.js';
 import type { PlatformUser } from './entities/platform-user.entity.js';
 import { PlatformAuthGuard } from './guards/platform-auth.guard.js';
@@ -67,5 +68,17 @@ export class PlatformOrganizationsController {
     @Req() req: Request,
   ) {
     return this.platformOrganizationsService.reactivate(id, user.id, req.ip ?? null);
+  }
+
+  @RequirePlatformPermission(PlatformPermission.PLATFORM_BILLING_RECORD)
+  @Post(':id/payments')
+  @HttpCode(HttpStatus.CREATED)
+  recordPayment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RecordSubscriptionPaymentDto,
+    @CurrentPlatformUser() user: PlatformUser,
+    @Req() req: Request,
+  ) {
+    return this.platformOrganizationsService.recordPayment(id, dto, user.id, req.ip ?? null);
   }
 }

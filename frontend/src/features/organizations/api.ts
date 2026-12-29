@@ -18,6 +18,19 @@ export interface OrganizationSettings {
   logoUrl: string | null
 }
 
+export type PlanCode = 'free' | 'starter' | 'business'
+export type SubscriptionState = 'trialing' | 'active' | 'free' | 'expired'
+
+export interface CurrentOrganizationSubscription {
+  state: SubscriptionState
+  planCode: PlanCode
+  daysLeft: number | null
+  trialEndsAt: string | null
+  paidUntil: string | null
+  graceEndsAt: string | null
+  inGracePeriod: boolean
+}
+
 export interface CurrentOrganization {
   id: string
   name: string
@@ -26,7 +39,38 @@ export interface CurrentOrganization {
   timezone: string
   industry: string | null
   status?: 'active' | 'suspended'
+  subscription?: CurrentOrganizationSubscription
   settings: OrganizationSettings
+}
+
+export interface TenantPlanInfo {
+  code: PlanCode
+  name: string
+  monthlyPriceRwf: number | null
+  monthlyPriceUsd: number | null
+  maxUsers: number | null
+  maxInvoicesPerMonth: number | null
+}
+
+export interface OrganizationBillingInfo {
+  planCode: PlanCode
+  planName: string
+  state: SubscriptionState
+  daysLeft: number | null
+  inGracePeriod: boolean
+  trialEndsAt: string | null
+  paidUntil: string | null
+  graceEndsAt: string | null
+  freeChosenAt: string | null
+  isOwner: boolean
+  limits: { maxUsers: number | null; maxInvoicesPerMonth: number | null }
+  usage: {
+    users: number
+    members: number
+    pendingInvitations: number
+    invoicesThisMonth: number
+  }
+  plans: TenantPlanInfo[]
 }
 
 export function createOrganization(input: {
@@ -60,6 +104,21 @@ export function updateOrganizationSettings(input: {
   return apiRequest<OrganizationSettings>('/organizations/current/settings', {
     method: 'PATCH',
     body: input,
+    auth: true,
+    org: true,
+  })
+}
+
+export function getCurrentOrganizationBilling() {
+  return apiRequest<OrganizationBillingInfo>('/organizations/current/billing', {
+    auth: true,
+    org: true,
+  })
+}
+
+export function chooseFreePlan() {
+  return apiRequest<OrganizationBillingInfo>('/organizations/current/billing/choose-free', {
+    method: 'POST',
     auth: true,
     org: true,
   })

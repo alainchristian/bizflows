@@ -107,6 +107,7 @@ export function PlatformOrganizationsPage() {
                   <tr>
                     <th className="px-4 py-3">Business</th>
                     <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Plan / Billing</th>
                     <th className="px-4 py-3">Country / Currency</th>
                     <th className="px-4 py-3">Members</th>
                     <th className="px-4 py-3">Owner</th>
@@ -134,6 +135,21 @@ export function PlatformOrganizationsPage() {
                         >
                           {org.status === 'suspended' ? 'Suspended' : 'Active'}
                         </span>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-slate-700">
+                        <div className="capitalize">
+                          <span className="font-medium text-slate-900">{org.planCode}</span>{' '}
+                          <span className="text-xs text-slate-500">({org.subscriptionState})</span>
+                        </div>
+                        {org.paidUntil ? (
+                          <div className="text-xs text-slate-500">
+                            Paid until {formatDate(org.paidUntil)}
+                          </div>
+                        ) : org.trialEndsAt ? (
+                          <div className="text-xs text-slate-500">
+                            Trial ends {formatDate(org.trialEndsAt)}
+                          </div>
+                        ) : null}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-slate-600">
                         {org.countryCode} · {org.baseCurrency}

@@ -94,4 +94,31 @@ describe('apiRequest refresh and 429 handling (R2)', () => {
       message: RATE_LIMIT_MESSAGE,
     })
   })
+
+  it('preserves PLAN_LIMIT_REACHED limit, current, and Plan & billing message', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          code: 'PLAN_LIMIT_REACHED',
+          resource: 'invoices',
+          limit: 10,
+          current: 10,
+          message:
+            'Your current plan allows up to 10 invoices per month (currently 10). Upgrade your plan on the Plan & billing page.',
+        }),
+        { status: 403 },
+      ),
+    )
+
+    await expect(
+      apiRequest('/invoicing/invoices', { method: 'POST', body: {}, auth: true, org: true }),
+    ).rejects.toMatchObject({
+      status: 403,
+      code: 'PLAN_LIMIT_REACHED',
+      resource: 'invoices',
+      limit: 10,
+      current: 10,
+      message: expect.stringMatching(/Plan & billing/i),
+    })
+  })
 })

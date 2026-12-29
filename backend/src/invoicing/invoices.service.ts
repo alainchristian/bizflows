@@ -123,6 +123,7 @@ export class InvoicesService {
 
     const { lineInputs, snapshots } = await this.resolveLineItems(dto.items, dto.currencyCode);
     const calculation = this.taxCalculationService.calculate(lineInputs);
+    await this.organizationsService.assertCanCreateInvoice();
     const { number, prefix } = await this.organizationsService.reserveNextInvoiceNumber();
 
     const invoice = await this.invoicesRepository.create({
@@ -173,6 +174,7 @@ export class InvoicesService {
       throw new BadRequestException('Only an accepted quotation can be converted to an invoice');
     }
 
+    await this.organizationsService.assertCanCreateInvoice();
     const { number, prefix } = await this.organizationsService.reserveNextInvoiceNumber();
     const dueDate = dto.dueDate ?? defaultDueDate();
 

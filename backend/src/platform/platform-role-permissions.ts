@@ -10,6 +10,8 @@ export const PLATFORM_ROLE_PERMISSIONS: Record<
     PlatformPermission.PLATFORM_AUDIT_LOGS_VIEW,
     PlatformPermission.PLATFORM_ORGANIZATIONS_READ,
     PlatformPermission.PLATFORM_ORGANIZATIONS_MANAGE,
+    PlatformPermission.PLATFORM_PLANS_MANAGE,
+    PlatformPermission.PLATFORM_BILLING_RECORD,
   ]),
 };
 

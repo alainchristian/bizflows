@@ -1,10 +1,11 @@
-import { Body, Controller, Get, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Patch, Post, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { RequirePermission } from '../common/decorators/require-permission.decorator.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { OrganizationContextGuard } from '../common/guards/organization-context.guard.js';
 import { PermissionGuard } from '../common/guards/permission.guard.js';
 import { Permission } from '../common/permissions/permission.enum.js';
+import { AllowWhenExpired } from '../common/subscription-state.js';
 import type { JwtPayload } from '../common/types/jwt-payload.type.js';
 import { CreateOrganizationDto } from './dto/create-organization.dto.js';
 import { UpdateOrganizationSettingsDto } from './dto/update-organization-settings.dto.js';
@@ -40,5 +41,19 @@ export class OrganizationsController {
   @Patch('current/settings')
   updateCurrentOrganizationSettings(@Body() dto: UpdateOrganizationSettingsDto) {
     return this.organizationsService.updateCurrentOrganizationSettings(dto);
+  }
+
+  @UseGuards(JwtAuthGuard, OrganizationContextGuard)
+  @Get('current/billing')
+  getCurrentOrganizationBilling(@CurrentUser() user: JwtPayload) {
+    return this.organizationsService.getCurrentOrganizationBilling(user.sub);
+  }
+
+  @UseGuards(JwtAuthGuard, OrganizationContextGuard)
+  @AllowWhenExpired()
+  @Post('current/billing/choose-free')
+  @HttpCode(HttpStatus.OK)
+  chooseFreePlan(@CurrentUser() user: JwtPayload) {
+    return this.organizationsService.chooseFreePlan(user.sub);
   }
 }

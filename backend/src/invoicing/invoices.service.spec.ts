@@ -61,6 +61,7 @@ describe('InvoicesService', () => {
   let organizationsService: {
     getCurrentOrganization: ReturnType<typeof vi.fn>;
     reserveNextInvoiceNumber: ReturnType<typeof vi.fn>;
+    assertCanCreateInvoice: ReturnType<typeof vi.fn>;
   };
   let auditService: { record: ReturnType<typeof vi.fn> };
   let pdfService: { generate: ReturnType<typeof vi.fn> };
@@ -104,6 +105,7 @@ describe('InvoicesService', () => {
     organizationsService = {
       getCurrentOrganization: vi.fn().mockResolvedValue({ name: 'Test Org' }),
       reserveNextInvoiceNumber: vi.fn().mockResolvedValue({ number: 1, prefix: 'INV-' }),
+      assertCanCreateInvoice: vi.fn().mockResolvedValue(undefined),
     };
     auditService = { record: vi.fn().mockResolvedValue(undefined) };
     pdfService = { generate: vi.fn().mockResolvedValue(Buffer.from('pdf-bytes')) };

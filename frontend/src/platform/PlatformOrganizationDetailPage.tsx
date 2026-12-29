@@ -4,10 +4,17 @@ import { Button, Callout } from '@radix-ui/themes'
 import { Link, useParams } from 'react-router-dom'
 import { QueryErrorBanner } from '../components/QueryErrorBanner.tsx'
 import {
+  formatBillingMoney,
+  parseBillingInputToMinor,
+  type BillingCurrency,
+} from '../lib/billing-money.ts'
+import {
   getPlatformOrganization,
   PlatformApiError,
   reactivatePlatformOrganization,
+  recordPlatformSubscriptionPayment,
   suspendPlatformOrganization,
+  type SubscriptionPaymentMethod,
 } from './api.ts'
 
 function formatDateTime(iso: string | null): string {
@@ -26,6 +33,16 @@ export function PlatformOrganizationDetailPage() {
   const [suspendValidationError, setSuspendValidationError] = useState<string | null>(null)
   const [reactivateDialogOpen, setReactivateDialogOpen] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
+
+  // Record subscription payment form state
+  const [payPlan, setPayPlan] = useState<'starter' | 'business'>('starter')
+  const [payCurrency, setPayCurrency] = useState<BillingCurrency>('RWF')
+  const [payMonths, setPayMonths] = useState('1')
+  const [payMethod, setPayMethod] = useState<SubscriptionPaymentMethod>('mobile_money')
+  const [payReference, setPayReference] = useState('')
+  const [payAmount, setPayAmount] = useState('')
+  const [payError, setPayError] = useState<string | null>(null)
+  const [paySuccess, setPaySuccess] = useState(false)
 
   const orgQuery = useQuery({
     queryKey: ['platform', 'organizations', id],
@@ -72,6 +89,34 @@ export function PlatformOrganizationDetailPage() {
     },
   })
 
+  const paymentMutation = useMutation({
+    mutationFn: (payload: {
+      planCode: 'starter' | 'business'
+      currency: BillingCurrency
+      months: number
+      method: SubscriptionPaymentMethod
+      reference: string
+      amount: number
+    }) => recordPlatformSubscriptionPayment(id!, payload),
+    onSuccess: ({ organization }) => {
+      queryClient.setQueryData(['platform', 'organizations', id], organization)
+      void queryClient.invalidateQueries({
+        queryKey: ['platform', 'organizations'],
+        predicate: (query) => query.queryKey[2] !== id,
+      })
+      setPayReference('')
+      setPayAmount('')
+      setPayError(null)
+      setPaySuccess(true)
+    },
+    onError: (err) => {
+      setPaySuccess(false)
+      setPayError(
+        err instanceof PlatformApiError ? err.message : 'Failed to record payment.',
+      )
+    },
+  })
+
   const handleSuspendSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const trimmed = suspendReason.trim()
@@ -82,6 +127,44 @@ export function PlatformOrganizationDetailPage() {
     setSuspendValidationError(null)
     setActionError(null)
     suspendMutation.mutate(trimmed)
+  }
+
+  const handlePaymentSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    setPayError(null)
+    setPaySuccess(false)
+
+    const monthsNum = Number(payMonths)
+    if (!Number.isInteger(monthsNum) || monthsNum < 1 || monthsNum > 24) {
+      setPayError('Months must be a whole number between 1 and 24.')
+      return
+    }
+    const trimmedRef = payReference.trim()
+    if (!trimmedRef) {
+      setPayError('Payment reference is required.')
+      return
+    }
+
+    let minorAmount: number | null
+    try {
+      minorAmount = parseBillingInputToMinor(payAmount, payCurrency)
+    } catch (parseErr) {
+      setPayError(parseErr instanceof Error ? parseErr.message : 'Invalid amount.')
+      return
+    }
+    if (minorAmount === null || minorAmount <= 0) {
+      setPayError('Payment amount must be greater than zero.')
+      return
+    }
+
+    paymentMutation.mutate({
+      planCode: payPlan,
+      currency: payCurrency,
+      months: monthsNum,
+      method: payMethod,
+      reference: trimmedRef,
+      amount: minorAmount,
+    })
   }
 
   const org = orgQuery.data
@@ -133,6 +216,14 @@ export function PlatformOrganizationDetailPage() {
                 {org.countryCode} · {org.baseCurrency} · {org.timezone}
                 {org.industry ? ` · ${org.industry}` : ''}
               </p>
+              <p className="text-sm text-slate-700">
+                Plan: <span className="font-medium capitalize">{org.planCode}</span> (
+                {org.subscriptionState})
+                {org.paidUntil ? ` · Paid until ${formatDateTime(org.paidUntil)}` : ''}
+                {!org.paidUntil && org.trialEndsAt
+                  ? ` · Trial ends ${formatDateTime(org.trialEndsAt)}`
+                  : ''}
+              </p>
               <p className="text-xs text-slate-500">Created {formatDateTime(org.createdAt)}</p>
             </div>
 
@@ -179,6 +270,196 @@ export function PlatformOrganizationDetailPage() {
               </p>
             </div>
           ) : null}
+
+          {/* Record Subscription Payment */}
+          <form
+            onSubmit={handlePaymentSubmit}
+            className="rounded-lg border border-slate-200 bg-white p-6 shadow-sm"
+          >
+            <h2 className="text-base font-semibold text-slate-900">Record subscription payment</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Enter RWF as whole francs (e.g. 10000) or USD with two decimals (e.g. 25.00).
+            </p>
+
+            {payError ? (
+              <div className="mt-3">
+                <Callout.Root color="red" role="alert">
+                  <Callout.Text>{payError}</Callout.Text>
+                </Callout.Root>
+              </div>
+            ) : null}
+
+            {paySuccess ? (
+              <div className="mt-3">
+                <Callout.Root color="green" role="status">
+                  <Callout.Text>Subscription payment recorded.</Callout.Text>
+                </Callout.Root>
+              </div>
+            ) : null}
+
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div>
+                <label htmlFor="pay-plan" className="mb-1 block text-xs font-medium text-slate-700">
+                  Plan
+                </label>
+                <select
+                  id="pay-plan"
+                  value={payPlan}
+                  onChange={(e) => setPayPlan(e.target.value as 'starter' | 'business')}
+                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900"
+                >
+                  <option value="starter">Starter</option>
+                  <option value="business">Business</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="pay-currency"
+                  className="mb-1 block text-xs font-medium text-slate-700"
+                >
+                  Currency
+                </label>
+                <select
+                  id="pay-currency"
+                  value={payCurrency}
+                  onChange={(e) => setPayCurrency(e.target.value as BillingCurrency)}
+                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900"
+                >
+                  <option value="RWF">RWF</option>
+                  <option value="USD">USD</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="pay-months"
+                  className="mb-1 block text-xs font-medium text-slate-700"
+                >
+                  Months (1–24)
+                </label>
+                <input
+                  id="pay-months"
+                  type="number"
+                  min={1}
+                  max={24}
+                  value={payMonths}
+                  onChange={(e) => setPayMonths(e.target.value)}
+                  className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="pay-method"
+                  className="mb-1 block text-xs font-medium text-slate-700"
+                >
+                  Method
+                </label>
+                <select
+                  id="pay-method"
+                  value={payMethod}
+                  onChange={(e) => setPayMethod(e.target.value as SubscriptionPaymentMethod)}
+                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900"
+                >
+                  <option value="mobile_money">Mobile Money</option>
+                  <option value="bank_transfer">Bank Transfer</option>
+                  <option value="cash">Cash</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="pay-amount"
+                  className="mb-1 block text-xs font-medium text-slate-700"
+                >
+                  Amount ({payCurrency === 'RWF' ? 'whole francs' : 'USD'})
+                </label>
+                <input
+                  id="pay-amount"
+                  type="text"
+                  inputMode={payCurrency === 'RWF' ? 'numeric' : 'decimal'}
+                  value={payAmount}
+                  onChange={(e) => setPayAmount(e.target.value)}
+                  placeholder={payCurrency === 'RWF' ? '10000' : '25.00'}
+                  className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="pay-reference"
+                  className="mb-1 block text-xs font-medium text-slate-700"
+                >
+                  Reference
+                </label>
+                <input
+                  id="pay-reference"
+                  type="text"
+                  value={payReference}
+                  onChange={(e) => setPayReference(e.target.value)}
+                  placeholder="MoMo / bank reference"
+                  className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-900"
+                />
+              </div>
+            </div>
+
+            <div className="mt-4 flex justify-end">
+              <Button type="submit" disabled={paymentMutation.isPending}>
+                {paymentMutation.isPending ? 'Recording...' : 'Record payment'}
+              </Button>
+            </div>
+          </form>
+
+          {/* Subscription Payment History */}
+          <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+            <div className="border-b border-slate-200 px-5 py-4">
+              <h2 className="text-base font-semibold text-slate-900">
+                Subscription payment history ({org.subscriptionPayments?.length ?? 0})
+              </h2>
+            </div>
+            {!org.subscriptionPayments || org.subscriptionPayments.length === 0 ? (
+              <div className="p-6 text-sm text-slate-500">No subscription payments recorded yet.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
+                  <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                    <tr>
+                      <th className="px-4 py-3">Recorded</th>
+                      <th className="px-4 py-3">Plan</th>
+                      <th className="px-4 py-3">Amount</th>
+                      <th className="px-4 py-3">Months</th>
+                      <th className="px-4 py-3">Method</th>
+                      <th className="px-4 py-3">Reference</th>
+                      <th className="px-4 py-3">Period</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 bg-white">
+                    {org.subscriptionPayments.map((p) => (
+                      <tr key={p.id}>
+                        <td className="whitespace-nowrap px-4 py-3 text-slate-600">
+                          {formatDateTime(p.recordedAt)}
+                        </td>
+                        <td className="px-4 py-3 capitalize font-medium text-slate-900">
+                          {p.planCode}
+                        </td>
+                        <td className="whitespace-nowrap px-4 py-3 text-slate-900">
+                          {formatBillingMoney(p.amount, p.currency)}
+                        </td>
+                        <td className="px-4 py-3 text-slate-700">{p.months}</td>
+                        <td className="px-4 py-3 text-slate-600">{p.method.replace('_', ' ')}</td>
+                        <td className="px-4 py-3 font-mono text-xs text-slate-700">{p.reference}</td>
+                        <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-600">
+                          {formatDateTime(p.periodStart)} → {formatDateTime(p.periodEnd)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
 
           <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
             <div className="border-b border-slate-200 px-5 py-4">

@@ -72,7 +72,22 @@ describe('TeamService', () => {
     };
     tenantContext = {
       setOrganizationId: vi.fn().mockResolvedValue(undefined),
-      manager: { query: vi.fn().mockResolvedValue([]) },
+      manager: {
+        query: vi.fn().mockImplementation(async (sql: string) => {
+          if (sql.includes('FROM subscriptions')) {
+            return [
+              {
+                plan_code: 'free',
+                trial_ends_at: new Date(Date.now() + 30 * 86400_000),
+                paid_until: null,
+                free_chosen_at: null,
+                db_now: new Date(),
+              },
+            ];
+          }
+          return [];
+        }),
+      },
     };
 
     service = new TeamService(

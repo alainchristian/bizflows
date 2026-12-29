@@ -1,5 +1,14 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { OrganizationStatusValue } from '../common/organization-status.js';
+import {
+  computeSubscription,
+  type PlanCode,
+  type SubscriptionState,
+} from '../common/subscription-state.js';
+import type {
+  RecordSubscriptionPaymentDto,
+  SubscriptionPaymentMethod,
+} from './dto/record-subscription-payment.dto.js';
 import { PlatformDataSourceService } from './platform-data-source.service.js';
 
 export interface PlatformOrganizationListItem {
@@ -14,6 +23,10 @@ export interface PlatformOrganizationListItem {
   memberCount: number;
   ownerName: string | null;
   ownerEmail: string | null;
+  planCode: PlanCode;
+  subscriptionState: SubscriptionState;
+  trialEndsAt: string | null;
+  paidUntil: string | null;
 }
 
 export interface PlatformOrganizationMember {
@@ -24,10 +37,26 @@ export interface PlatformOrganizationMember {
   createdAt: string;
 }
 
+export interface PlatformSubscriptionPaymentItem {
+  id: string;
+  organizationId: string;
+  planCode: PlanCode;
+  currency: 'RWF' | 'USD';
+  amount: number;
+  months: number;
+  method: SubscriptionPaymentMethod;
+  reference: string;
+  periodStart: string;
+  periodEnd: string;
+  recordedByPlatformUserId: string;
+  recordedAt: string;
+}
+
 export interface PlatformOrganizationDetail extends PlatformOrganizationListItem {
   suspendedReason: string | null;
   suspendedAt: string | null;
   members: PlatformOrganizationMember[];
+  subscriptionPayments: PlatformSubscriptionPaymentItem[];
 }
 
 interface RawOrgListRow {
@@ -42,6 +71,11 @@ interface RawOrgListRow {
   member_count: string | number;
   owner_name: string | null;
   owner_email: string | null;
+  sub_plan_code: PlanCode | null;
+  sub_trial_ends_at: Date | string | null;
+  sub_paid_until: Date | string | null;
+  sub_free_chosen_at: Date | string | null;
+  db_now: Date | string;
 }
 
 interface RawOrgDetailRow extends RawOrgListRow {
@@ -57,12 +91,35 @@ interface RawMemberRow {
   created_at: Date | string;
 }
 
+interface RawPaymentRow {
+  id: string;
+  organization_id: string;
+  plan_code: PlanCode;
+  currency: 'RWF' | 'USD';
+  amount: number;
+  months: number;
+  method: SubscriptionPaymentMethod;
+  reference: string;
+  period_start: Date | string;
+  period_end: Date | string;
+  recorded_by_platform_user_id: string;
+  recorded_at: Date | string;
+}
+
 function toIso(value: Date | string | null): string | null {
   if (!value) return null;
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
 
 function mapListRow(row: RawOrgListRow): PlatformOrganizationListItem {
+  const computed = computeSubscription({
+    planCode: row.sub_plan_code ?? 'free',
+    trialEndsAt: row.sub_trial_ends_at,
+    paidUntil: row.sub_paid_until,
+    freeChosenAt: row.sub_free_chosen_at,
+    now: row.db_now,
+  });
+
   return {
     id: row.id,
     name: row.name,
@@ -75,6 +132,27 @@ function mapListRow(row: RawOrgListRow): PlatformOrganizationListItem {
     memberCount: Number(row.member_count),
     ownerName: row.owner_name,
     ownerEmail: row.owner_email,
+    planCode: computed.effectivePlanCode ?? computed.storedPlanCode,
+    subscriptionState: computed.state,
+    trialEndsAt: computed.trialEndsAt?.toISOString() ?? null,
+    paidUntil: computed.paidUntil?.toISOString() ?? null,
+  };
+}
+
+function mapPaymentRow(row: RawPaymentRow): PlatformSubscriptionPaymentItem {
+  return {
+    id: row.id,
+    organizationId: row.organization_id,
+    planCode: row.plan_code,
+    currency: row.currency,
+    amount: Number(row.amount),
+    months: Number(row.months),
+    method: row.method,
+    reference: row.reference,
+    periodStart: toIso(row.period_start)!,
+    periodEnd: toIso(row.period_end)!,
+    recordedByPlatformUserId: row.recorded_by_platform_user_id,
+    recordedAt: toIso(row.recorded_at)!,
   };
 }
 
@@ -142,9 +220,15 @@ export class PlatformOrganizationsService {
          COALESCE(os.status::text, 'active') AS status,
          (SELECT COUNT(*) FROM memberships m WHERE m.organization_id = o.id) AS member_count,
          owner_info.full_name AS owner_name,
-         owner_info.email AS owner_email
+         owner_info.email AS owner_email,
+         sub.plan_code AS sub_plan_code,
+         sub.trial_ends_at AS sub_trial_ends_at,
+         sub.paid_until AS sub_paid_until,
+         sub.free_chosen_at AS sub_free_chosen_at,
+         now() AS db_now
        FROM organizations o
        LEFT JOIN organization_status os ON os.organization_id = o.id
+       LEFT JOIN subscriptions sub ON sub.organization_id = o.id
        LEFT JOIN LATERAL (
          SELECT u.full_name, u.email
          FROM memberships m
@@ -189,9 +273,15 @@ export class PlatformOrganizationsService {
          CASE WHEN os.status = 'suspended' THEN os.changed_at ELSE NULL END AS suspended_at,
          (SELECT COUNT(*) FROM memberships m WHERE m.organization_id = o.id) AS member_count,
          owner_info.full_name AS owner_name,
-         owner_info.email AS owner_email
+         owner_info.email AS owner_email,
+         sub.plan_code AS sub_plan_code,
+         sub.trial_ends_at AS sub_trial_ends_at,
+         sub.paid_until AS sub_paid_until,
+         sub.free_chosen_at AS sub_free_chosen_at,
+         now() AS db_now
        FROM organizations o
        LEFT JOIN organization_status os ON os.organization_id = o.id
+       LEFT JOIN subscriptions sub ON sub.organization_id = o.id
        LEFT JOIN LATERAL (
          SELECT u.full_name, u.email
          FROM memberships m
@@ -219,6 +309,15 @@ export class PlatformOrganizationsService {
       [organizationId],
     );
 
+    const paymentRows = await this.platformDataSource.query<RawPaymentRow[]>(
+      `SELECT id, organization_id, plan_code, currency, amount, months, method, reference,
+              period_start, period_end, recorded_by_platform_user_id, recorded_at
+       FROM subscription_payments
+       WHERE organization_id = $1
+       ORDER BY recorded_at DESC, id DESC`,
+      [organizationId],
+    );
+
     const base = mapListRow(rows[0]);
     return {
       ...base,
@@ -231,6 +330,7 @@ export class PlatformOrganizationsService {
         role: m.role,
         createdAt: toIso(m.created_at)!,
       })),
+      subscriptionPayments: paymentRows.map(mapPaymentRow),
     };
   }
 
@@ -249,10 +349,6 @@ export class PlatformOrganizationsService {
         throw new NotFoundException('Organization not found');
       }
 
-      // Atomic conditional upsert: PostgreSQL's unique PK speculative lock
-      // serializes concurrent first-time suspends on the same organization_id,
-      // and WHERE organization_status.status <> 'suspended' ensures at most
-      // one request transitions the row; all others receive 0 rows -> 409.
       const updated: Array<{ organization_id: string }> = await manager.query(
         `INSERT INTO organization_status
            (organization_id, status, reason, changed_at, changed_by_platform_user_id)
@@ -312,7 +408,7 @@ export class PlatformOrganizationsService {
         throw new ConflictException('Organization is already active');
       }
 
-      const updated: Array<{ organization_id: string }> = await manager.query(
+      const [updatedRows]: [Array<{ organization_id: string }>, number] = await manager.query(
         `UPDATE organization_status
          SET status = 'active',
              reason = NULL,
@@ -323,7 +419,7 @@ export class PlatformOrganizationsService {
          RETURNING organization_id`,
         [organizationId, actorPlatformUserId],
       );
-      if (updated.length === 0) {
+      if (updatedRows.length === 0) {
         throw new ConflictException('Organization is already active');
       }
 
@@ -346,5 +442,153 @@ export class PlatformOrganizationsService {
     });
 
     return this.findById(organizationId);
+  }
+
+  async recordPayment(
+    organizationId: string,
+    dto: RecordSubscriptionPaymentDto,
+    actorPlatformUserId: string,
+    ip: string | null,
+  ): Promise<{ payment: PlatformSubscriptionPaymentItem; organization: PlatformOrganizationDetail }> {
+    const payment = await this.platformDataSource.transaction(async (manager) => {
+      const orgRows: Array<{ id: string; name: string }> = await manager.query(
+        'SELECT id, name FROM organizations WHERE id = $1',
+        [organizationId],
+      );
+      if (orgRows.length === 0) {
+        throw new NotFoundException('Organization not found');
+      }
+
+      const planRows: Array<{
+        code: PlanCode;
+        monthly_price_rwf: number | null;
+        monthly_price_usd: number | null;
+      }> = await manager.query(
+        'SELECT code, monthly_price_rwf, monthly_price_usd FROM plans WHERE code = $1',
+        [dto.planCode],
+      );
+      if (planRows.length === 0) {
+        throw new NotFoundException('Plan not found');
+      }
+
+      const unitPrice =
+        dto.currency === 'RWF'
+          ? planRows[0].monthly_price_rwf
+          : planRows[0].monthly_price_usd;
+      if (unitPrice === null) {
+        throw new ConflictException(
+          `The ${dto.planCode} plan does not have a ${dto.currency} price configured`,
+        );
+      }
+
+      // Lock the subscription row to serialize concurrent payments for this org.
+      const subRows: Array<{
+        plan_code: PlanCode;
+        paid_until: Date | string | null;
+        db_now: Date | string;
+      }> = await manager.query(
+        `SELECT plan_code, paid_until, now() AS db_now
+         FROM subscriptions
+         WHERE organization_id = $1
+         FOR UPDATE`,
+        [organizationId],
+      );
+      if (subRows.length === 0) {
+        throw new NotFoundException('Organization subscription not found');
+      }
+
+      // Extend from the later of now() and current paid_until.
+      const periodRows: Array<{ period_start: Date | string; period_end: Date | string }> =
+        await manager.query(
+          `SELECT
+             GREATEST(now(), COALESCE($1::timestamptz, now())) AS period_start,
+             GREATEST(now(), COALESCE($1::timestamptz, now())) + make_interval(months => $2) AS period_end`,
+          [subRows[0].paid_until, dto.months],
+        );
+      const periodStart = periodRows[0].period_start;
+      const periodEnd = periodRows[0].period_end;
+
+      let insertedRows: RawPaymentRow[];
+      try {
+        insertedRows = await manager.query(
+          `INSERT INTO subscription_payments
+             (organization_id, plan_code, currency, amount, months, method, reference,
+              period_start, period_end, recorded_by_platform_user_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           RETURNING id, organization_id, plan_code, currency, amount, months, method, reference,
+                     period_start, period_end, recorded_by_platform_user_id, recorded_at`,
+          [
+            organizationId,
+            dto.planCode,
+            dto.currency,
+            dto.amount,
+            dto.months,
+            dto.method,
+            dto.reference,
+            periodStart,
+            periodEnd,
+            actorPlatformUserId,
+          ],
+        );
+      } catch (err: unknown) {
+        const pgCode =
+          typeof err === 'object' && err !== null && 'code' in err
+            ? (err as { code?: string }).code
+            : undefined;
+        if (pgCode === '23505') {
+          throw new ConflictException(
+            'A payment with this reference has already been recorded for this organization',
+          );
+        }
+        throw err;
+      }
+
+      // Plan change applies at once, no proration.
+      await manager.query(
+        `UPDATE subscriptions
+         SET plan_code = $2,
+             paid_until = $3,
+             free_chosen_at = NULL,
+             updated_at = now()
+         WHERE organization_id = $1`,
+        [organizationId, dto.planCode, periodEnd],
+      );
+
+      const expectedAmount = unitPrice * dto.months;
+      const amountMismatch = dto.amount !== expectedAmount;
+      const recordedPayment = mapPaymentRow(insertedRows[0]);
+
+      await manager.query(
+        `INSERT INTO platform_audit_logs
+           (actor_platform_user_id, action, entity_type, entity_id, metadata, ip)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+        [
+          actorPlatformUserId,
+          'platform.subscription_payment_recorded',
+          'organization',
+          organizationId,
+          JSON.stringify({
+            organizationName: orgRows[0].name,
+            paymentId: recordedPayment.id,
+            planCode: dto.planCode,
+            currency: dto.currency,
+            months: dto.months,
+            method: dto.method,
+            reference: dto.reference,
+            amount: dto.amount,
+            expectedAmount,
+            amountMismatch,
+            periodStart: recordedPayment.periodStart,
+            periodEnd: recordedPayment.periodEnd,
+          }),
+          ip,
+        ],
+      );
+
+      return recordedPayment;
+    });
+
+    const organization = await this.findById(organizationId);
+    return { payment, organization };
   }
 }

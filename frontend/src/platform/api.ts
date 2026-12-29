@@ -111,6 +111,34 @@ export function listPlatformAuditLogs(params: { page?: number; pageSize?: number
 }
 
 export type OrganizationStatusValue = 'active' | 'suspended'
+export type PlatformPlanCode = 'free' | 'starter' | 'business'
+export type PlatformSubscriptionState = 'trialing' | 'active' | 'free' | 'expired'
+export type SubscriptionPaymentMethod = 'mobile_money' | 'bank_transfer' | 'cash' | 'other'
+
+export interface PlatformPlanItem {
+  code: PlatformPlanCode
+  name: string
+  monthlyPriceRwf: number | null
+  monthlyPriceUsd: number | null
+  maxUsers: number | null
+  maxInvoicesPerMonth: number | null
+  updatedAt: string
+}
+
+export interface PlatformSubscriptionPaymentItem {
+  id: string
+  organizationId: string
+  planCode: PlatformPlanCode
+  currency: 'RWF' | 'USD'
+  amount: number
+  months: number
+  method: SubscriptionPaymentMethod
+  reference: string
+  periodStart: string
+  periodEnd: string
+  recordedByPlatformUserId: string
+  recordedAt: string
+}
 
 export interface PlatformOrganizationItem {
   id: string
@@ -124,6 +152,10 @@ export interface PlatformOrganizationItem {
   memberCount: number
   ownerName: string | null
   ownerEmail: string | null
+  planCode: PlatformPlanCode
+  subscriptionState: PlatformSubscriptionState
+  trialEndsAt: string | null
+  paidUntil: string | null
 }
 
 export interface PlatformOrganizationMember {
@@ -138,6 +170,7 @@ export interface PlatformOrganizationDetail extends PlatformOrganizationItem {
   suspendedReason: string | null
   suspendedAt: string | null
   members: PlatformOrganizationMember[]
+  subscriptionPayments: PlatformSubscriptionPaymentItem[]
 }
 
 export interface PlatformOrganizationsResponse {
@@ -203,4 +236,49 @@ export function reactivatePlatformOrganization(id: string) {
       auth: true,
     },
   )
+}
+
+export function listPlatformPlans() {
+  return platformApiRequest<PlatformPlanItem[]>('/platform/plans', {
+    method: 'GET',
+    auth: true,
+  })
+}
+
+export function updatePlatformPlan(
+  code: PlatformPlanCode,
+  body: {
+    name?: string
+    monthlyPriceRwf?: number | null
+    monthlyPriceUsd?: number | null
+    maxUsers?: number | null
+    maxInvoicesPerMonth?: number | null
+  },
+) {
+  return platformApiRequest<PlatformPlanItem>(`/platform/plans/${code}`, {
+    method: 'PATCH',
+    body,
+    auth: true,
+  })
+}
+
+export function recordPlatformSubscriptionPayment(
+  organizationId: string,
+  body: {
+    planCode: 'starter' | 'business'
+    currency: 'RWF' | 'USD'
+    months: number
+    method: SubscriptionPaymentMethod
+    reference: string
+    amount: number
+  },
+) {
+  return platformApiRequest<{
+    payment: PlatformSubscriptionPaymentItem
+    organization: PlatformOrganizationDetail
+  }>(`/platform/organizations/${organizationId}/payments`, {
+    method: 'POST',
+    body,
+    auth: true,
+  })
 }
