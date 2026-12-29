@@ -62,6 +62,9 @@ export interface OrganizationBillingInfo {
   paidUntil: string | null
   graceEndsAt: string | null
   freeChosenAt: string | null
+  upcomingPlanCode?: PlanCode | null
+  upcomingPlanName?: string | null
+  upcomingPlanStartsAt?: string | null
   isOwner: boolean
   limits: { maxUsers: number | null; maxInvoicesPerMonth: number | null }
   usage: {

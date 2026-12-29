@@ -103,9 +103,12 @@ export function AppLayout() {
   const isSuspended = currentOrgQuery.data?.status === 'suspended'
   const subscription = currentOrgQuery.data?.subscription
   const isExpired = !isSuspended && subscription?.state === 'expired'
+  const hasPrepaidTrial =
+    subscription?.state === 'trialing' && Boolean(subscription.paidUntil)
   const isExpiringSoon =
     !isSuspended &&
     !isExpired &&
+    !hasPrepaidTrial &&
     subscription !== undefined &&
     (subscription.inGracePeriod ||
       ((subscription.state === 'trialing' || subscription.state === 'active') &&

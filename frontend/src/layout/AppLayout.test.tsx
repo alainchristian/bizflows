@@ -150,4 +150,39 @@ describe('AppLayout suspension banner (T4)', () => {
 
     expect(await screen.findByRole('status')).toHaveTextContent(/trial ends in 5 day/i)
   })
+
+  it('does not show the trial-ends warning when a payment was already recorded during the trial', async () => {
+    vi.mocked(getCurrentOrganization).mockResolvedValue({
+      id: 'org-1',
+      name: 'Acme Studio',
+      countryCode: 'US',
+      baseCurrency: 'USD',
+      timezone: 'UTC',
+      industry: null,
+      status: 'active',
+      subscription: {
+        state: 'trialing',
+        planCode: 'business',
+        daysLeft: 3,
+        trialEndsAt: '2027-01-01T00:00:00.000Z',
+        paidUntil: '2027-03-01T00:00:00.000Z',
+        graceEndsAt: '2027-03-08T00:00:00.000Z',
+        inGracePeriod: false,
+      },
+      settings: {
+        id: 's-1',
+        organizationId: 'org-1',
+        dateFormat: 'YYYY-MM-DD',
+        invoiceNumberPrefix: 'INV-',
+        invoiceNumberNext: 1,
+        taxInclusivePricing: false,
+        logoUrl: null,
+      },
+    })
+
+    renderLayout()
+
+    expect(await screen.findByText('Overview Content')).toBeInTheDocument()
+    expect(screen.queryByText(/trial ends/i)).not.toBeInTheDocument()
+  })
 })

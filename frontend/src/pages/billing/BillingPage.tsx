@@ -94,6 +94,14 @@ export function BillingPage() {
                       : `${billing.daysLeft} day(s) remaining.`}
                   </p>
                 ) : null}
+                {billing.state === 'trialing' &&
+                billing.upcomingPlanName &&
+                billing.upcomingPlanStartsAt ? (
+                  <p className="text-sm font-medium text-[var(--bf-text)]">
+                    Your {billing.upcomingPlanName} plan starts on{' '}
+                    {new Date(billing.upcomingPlanStartsAt).toLocaleDateString()}.
+                  </p>
+                ) : null}
                 <p className="pt-1 text-sm text-[var(--bf-text-secondary)]">
                   To pay, contact BizFlow.
                 </p>

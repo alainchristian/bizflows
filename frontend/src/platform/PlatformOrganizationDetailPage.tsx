@@ -111,6 +111,17 @@ export function PlatformOrganizationDetailPage() {
     },
     onError: (err) => {
       setPaySuccess(false)
+      if (
+        err instanceof PlatformApiError &&
+        err.code === 'PLAN_CHANGE_NOT_ALLOWED' &&
+        err.currentPlan &&
+        err.paidUntil
+      ) {
+        setPayError(
+          `Plan changes are only allowed at renewal. Current plan: ${err.currentPlan}, paid until ${formatDateTime(err.paidUntil)}.`,
+        )
+        return
+      }
       setPayError(
         err instanceof PlatformApiError ? err.message : 'Failed to record payment.',
       )
@@ -219,10 +230,8 @@ export function PlatformOrganizationDetailPage() {
               <p className="text-sm text-slate-700">
                 Plan: <span className="font-medium capitalize">{org.planCode}</span> (
                 {org.subscriptionState})
+                {org.trialEndsAt ? ` · Trial ends ${formatDateTime(org.trialEndsAt)}` : ''}
                 {org.paidUntil ? ` · Paid until ${formatDateTime(org.paidUntil)}` : ''}
-                {!org.paidUntil && org.trialEndsAt
-                  ? ` · Trial ends ${formatDateTime(org.trialEndsAt)}`
-                  : ''}
               </p>
               <p className="text-xs text-slate-500">Created {formatDateTime(org.createdAt)}</p>
             </div>

@@ -116,4 +116,25 @@ describe('BillingPage (T4)', () => {
     expect(await screen.findByText('10,000 RWF')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /switch to free/i })).not.toBeInTheDocument()
   })
+
+  it('shows which paid plan starts and on what date for a prepaid trial', async () => {
+    vi.mocked(getCurrentOrganizationBilling).mockResolvedValue({
+      ...expiredOwnerBilling,
+      planCode: 'business',
+      planName: 'Business',
+      state: 'trialing',
+      daysLeft: 12,
+      trialEndsAt: '2027-01-15T00:00:00.000Z',
+      paidUntil: '2027-03-15T00:00:00.000Z',
+      upcomingPlanCode: 'starter',
+      upcomingPlanName: 'Starter',
+      upcomingPlanStartsAt: '2027-01-15T00:00:00.000Z',
+      limits: { maxUsers: 10, maxInvoicesPerMonth: null },
+    })
+
+    renderBilling()
+
+    expect(await screen.findByText(/your starter plan starts on/i)).toBeInTheDocument()
+    expect(screen.getByText(/2027/)).toBeInTheDocument()
+  })
 })

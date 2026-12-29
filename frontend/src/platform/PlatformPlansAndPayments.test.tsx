@@ -24,6 +24,7 @@ vi.mock('./api.ts', async () => {
 import {
   getPlatformOrganization,
   listPlatformPlans,
+  PlatformApiError,
   recordPlatformSubscriptionPayment,
   updatePlatformPlan,
 } from './api.ts'
@@ -176,5 +177,51 @@ describe('Platform Plans & Subscription Payments UI (T4)', () => {
     )
     expect(await screen.findByText('MOMO-999')).toBeInTheDocument()
     expect(screen.getByText('10,000 RWF')).toBeInTheDocument()
+  })
+
+  it('shows both trial end and paid-until dates and displays PLAN_CHANGE_NOT_ALLOWED refusal with date', async () => {
+    vi.mocked(getPlatformOrganization).mockResolvedValue({
+      id: 'org-2',
+      name: 'Prepaid Studio',
+      countryCode: 'RW',
+      baseCurrency: 'RWF',
+      timezone: 'UTC',
+      industry: null,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      status: 'active',
+      memberCount: 1,
+      ownerName: 'Alain',
+      ownerEmail: 'alain@prepaid.test',
+      planCode: 'business',
+      subscriptionState: 'trialing',
+      trialEndsAt: '2027-01-20T00:00:00.000Z',
+      paidUntil: '2027-03-20T00:00:00.000Z',
+      suspendedReason: null,
+      suspendedAt: null,
+      members: [],
+      subscriptionPayments: [],
+    })
+    vi.mocked(recordPlatformSubscriptionPayment).mockRejectedValue(
+      new PlatformApiError('Plan change not allowed', 409, {
+        code: 'PLAN_CHANGE_NOT_ALLOWED',
+        currentPlan: 'starter',
+        paidUntil: '2027-03-20T00:00:00.000Z',
+      }),
+    )
+
+    renderPlatform(['/platform/organizations/org-2'])
+
+    expect(await screen.findByText(/trial ends/i)).toBeInTheDocument()
+    expect(screen.getByText(/paid until/i)).toBeInTheDocument()
+
+    await userEvent.selectOptions(screen.getByLabelText(/^plan$/i), 'business')
+    await userEvent.type(screen.getByLabelText(/amount/i), '25000')
+    await userEvent.type(screen.getByLabelText(/reference/i), 'REF-CHANGE')
+    await userEvent.click(screen.getByRole('button', { name: /record payment/i }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/plan changes are only allowed at renewal/i)
+    expect(alert).toHaveTextContent(/starter/i)
+    expect(alert).toHaveTextContent(/2027/)
   })
 })
