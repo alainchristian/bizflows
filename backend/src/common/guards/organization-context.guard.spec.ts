@@ -5,8 +5,16 @@ import { MembershipsService } from '../memberships/memberships.service.js';
 import { TenantContextStore } from '../tenant-context/tenant-context.store.js';
 import { OrganizationContextGuard } from './organization-context.guard.js';
 
-function buildContext(headers: Record<string, string>, userId?: string): ExecutionContext {
-  const request = { headers, user: userId ? { sub: userId, email: 'x@example.com' } : undefined };
+function buildContext(
+  headers: Record<string, string>,
+  userId?: string,
+  method = 'GET',
+): ExecutionContext {
+  const request = {
+    method,
+    headers,
+    user: userId ? { sub: userId, email: 'x@example.com' } : undefined,
+  };
   return {
     switchToHttp: () => ({
       getRequest: () => request,
@@ -19,12 +27,18 @@ describe('OrganizationContextGuard', () => {
     findMembership: ReturnType<typeof vi.fn>;
     listForUser: ReturnType<typeof vi.fn>;
   };
-  let tenantContext: { setOrganizationId: ReturnType<typeof vi.fn> };
+  let tenantContext: {
+    setOrganizationId: ReturnType<typeof vi.fn>;
+    manager: { query: ReturnType<typeof vi.fn> };
+  };
   let guard: OrganizationContextGuard;
 
   beforeEach(() => {
     membershipsService = { findMembership: vi.fn(), listForUser: vi.fn() };
-    tenantContext = { setOrganizationId: vi.fn() };
+    tenantContext = {
+      setOrganizationId: vi.fn(),
+      manager: { query: vi.fn().mockResolvedValue([]) },
+    };
     guard = new OrganizationContextGuard(
       membershipsService as unknown as MembershipsService,
       tenantContext as unknown as TenantContextStore,
@@ -104,6 +118,34 @@ describe('OrganizationContextGuard', () => {
         'specify one via the X-Organization-Id header',
       );
       expect(tenantContext.setOrganizationId).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('organization suspension enforcement', () => {
+    it('allows GET, HEAD, and OPTIONS on a suspended organization', async () => {
+      membershipsService.listForUser.mockResolvedValue([
+        { organizationId: 'org-1', role: MembershipRole.OWNER },
+      ]);
+      tenantContext.manager.query.mockResolvedValue([{ status: 'suspended' }]);
+
+      for (const method of ['GET', 'HEAD', 'OPTIONS']) {
+        await expect(guard.canActivate(buildContext({}, 'user-1', method))).resolves.toBe(true);
+      }
+    });
+
+    it('rejects POST, PATCH, and DELETE on a suspended organization with ORGANIZATION_SUSPENDED', async () => {
+      membershipsService.listForUser.mockResolvedValue([
+        { organizationId: 'org-1', role: MembershipRole.OWNER },
+      ]);
+      tenantContext.manager.query.mockResolvedValue([{ status: 'suspended' }]);
+
+      for (const method of ['POST', 'PATCH', 'DELETE']) {
+        await expect(guard.canActivate(buildContext({}, 'user-1', method))).rejects.toMatchObject({
+          response: {
+            code: 'ORGANIZATION_SUSPENDED',
+          },
+        });
+      }
     });
   });
 });

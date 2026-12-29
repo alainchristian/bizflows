@@ -4,14 +4,19 @@ import { useOrganizationStore } from '../stores/organization-store.ts'
 const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:3000/api/v1'
 
 export const RATE_LIMIT_MESSAGE = 'Too many attempts. Please wait a minute and try again.'
+export const ORGANIZATION_SUSPENDED_CODE = 'ORGANIZATION_SUSPENDED'
+export const ORGANIZATION_SUSPENDED_MESSAGE =
+  'This business is suspended. You can view and download, but not make changes.'
 const TRANSIENT_REFRESH_MESSAGE = 'Could not verify your session right now. Please try again.'
 
 export class ApiError extends Error {
   readonly status: number
+  readonly code?: string
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: string) {
     super(message)
     this.status = status
+    this.code = code
   }
 }
 
@@ -121,9 +126,14 @@ export async function apiRequest<T>(
   const payload = text ? JSON.parse(text) : undefined
 
   if (!response.ok) {
+    const code = typeof payload?.code === 'string' ? payload.code : undefined
     const message =
-      response.status === 429 ? RATE_LIMIT_MESSAGE : (payload?.message ?? response.statusText)
-    throw new ApiError(message, response.status)
+      response.status === 429
+        ? RATE_LIMIT_MESSAGE
+        : code === ORGANIZATION_SUSPENDED_CODE
+          ? ORGANIZATION_SUSPENDED_MESSAGE
+          : (payload?.message ?? response.statusText)
+    throw new ApiError(message, response.status, code)
   }
 
   return payload as T

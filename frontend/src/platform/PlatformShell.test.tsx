@@ -21,10 +21,16 @@ vi.mock('./api.ts', async () => {
     platformLogin: vi.fn(),
     getPlatformMe: vi.fn(),
     listPlatformAuditLogs: vi.fn(),
+    listPlatformOrganizations: vi.fn(),
   }
 })
 
-import { getPlatformMe, listPlatformAuditLogs, platformLogin } from './api.ts'
+import {
+  getPlatformMe,
+  listPlatformAuditLogs,
+  listPlatformOrganizations,
+  platformLogin,
+} from './api.ts'
 
 function renderPlatformApp(initialEntries: string[]) {
   const queryClient = new QueryClient({
@@ -55,6 +61,12 @@ describe('Platform shell (T4)', () => {
     vi.mocked(platformLogin).mockReset()
     vi.mocked(getPlatformMe).mockReset()
     vi.mocked(listPlatformAuditLogs).mockReset()
+    vi.mocked(listPlatformOrganizations).mockReset()
+    vi.mocked(listPlatformOrganizations).mockResolvedValue({
+      data: [],
+      pagination: { page: 1, pageSize: 1, total: 5, totalPages: 5 },
+      summary: { totalOrganizations: 5, suspendedOrganizations: 1 },
+    })
     usePlatformAuthStore.getState().clearAuth()
     useAuthStore.getState().clearAuth()
     useOrganizationStore.getState().clearCurrentOrganizationId()
@@ -99,7 +111,9 @@ describe('Platform shell (T4)', () => {
     await userEvent.click(screen.getByRole('button', { name: /sign in/i }))
 
     expect(await screen.findByText(/signed in as platform owner/i)).toBeInTheDocument()
-    expect(screen.getByText(/tenant management/i)).toBeInTheDocument()
+    expect(await screen.findByText('Total Businesses')).toBeInTheDocument()
+    expect(screen.getByText('5')).toBeInTheDocument()
+    expect(screen.getByText('1')).toBeInTheDocument()
 
     // Platform session lives in sessionStorage; tenant session stays untouched
     expect(usePlatformAuthStore.getState().accessToken).toBe('platform-jwt')

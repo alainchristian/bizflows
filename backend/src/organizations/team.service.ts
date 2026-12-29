@@ -8,6 +8,7 @@ import {
 import { AuditService } from '../audit/audit.service.js';
 import { MembershipRole } from '../common/memberships/membership-role.enum.js';
 import { MembershipsService } from '../common/memberships/memberships.service.js';
+import { assertOrganizationNotSuspended } from '../common/organization-status.js';
 import { TenantContextStore } from '../common/tenant-context/tenant-context.store.js';
 import { UsersService } from '../users/users.service.js';
 import { InvitationStatus } from './invitations/invitation-status.enum.js';
@@ -144,6 +145,10 @@ export class TeamService {
     // Acquire the per-org advisory lock before reading memberships so a
     // concurrent demotion of the inviter serializes cleanly.
     await this.tenantContext.setOrganizationId(invitation.organizationId);
+    await assertOrganizationNotSuspended(
+      this.tenantContext.manager,
+      invitation.organizationId,
+    );
     await this.membershipsService.lockOrganization(invitation.organizationId);
 
     if (invitation.role === MembershipRole.OWNER) {

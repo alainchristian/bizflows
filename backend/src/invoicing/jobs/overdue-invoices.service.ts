@@ -37,9 +37,16 @@ export class OverdueInvoicesService {
       // is the "database-level locking... safe under multiple worker
       // instances" mechanism the blueprint (Section 36) calls for.
       const eligible: EligibleInvoiceRow[] = await query(
-        `SELECT id, organization_id, status FROM invoices
-         WHERE status IN ('sent', 'partially_paid') AND due_date < (now() AT TIME ZONE 'UTC')::date
-         FOR UPDATE SKIP LOCKED`,
+        `SELECT i.id, i.organization_id, i.status
+         FROM invoices i
+         WHERE i.status IN ('sent', 'partially_paid')
+           AND i.due_date < (now() AT TIME ZONE 'UTC')::date
+           AND NOT EXISTS (
+             SELECT 1 FROM organization_status os
+             WHERE os.organization_id = i.organization_id
+               AND os.status = 'suspended'
+           )
+         FOR UPDATE OF i SKIP LOCKED`,
       );
 
       const ids: string[] = [];

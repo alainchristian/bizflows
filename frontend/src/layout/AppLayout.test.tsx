@@ -1,0 +1,82 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { Theme } from '@radix-ui/themes'
+import { render, screen } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useAuthStore } from '../stores/auth-store.ts'
+import { useOrganizationStore } from '../stores/organization-store.ts'
+import { AppLayout } from './AppLayout.tsx'
+
+vi.mock('../features/organizations/api.ts', () => ({
+  getCurrentOrganization: vi.fn(),
+  listMyOrganizations: vi.fn(),
+}))
+
+import { getCurrentOrganization, listMyOrganizations } from '../features/organizations/api.ts'
+
+function renderLayout() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  return render(
+    <Theme>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/overview']}>
+          <Routes>
+            <Route element={<AppLayout />}>
+              <Route path="/overview" element={<div>Overview Content</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </Theme>,
+  )
+}
+
+describe('AppLayout suspension banner (T4)', () => {
+  beforeEach(() => {
+    vi.mocked(getCurrentOrganization).mockReset()
+    vi.mocked(listMyOrganizations).mockResolvedValue([
+      {
+        id: 'org-1',
+        name: 'Acme Studio',
+        countryCode: 'US',
+        baseCurrency: 'USD',
+        role: 'owner',
+      },
+    ])
+    useAuthStore.getState().setAuth({
+      accessToken: 'tenant-jwt',
+      refreshToken: 'tenant-refresh',
+      user: { id: 'u-1', email: 'jane@acme.test', fullName: 'Jane Doe' },
+    })
+    useOrganizationStore.getState().setCurrentOrganizationId('org-1')
+  })
+
+  it('shows the permanent suspension banner when the current organization is suspended', async () => {
+    vi.mocked(getCurrentOrganization).mockResolvedValue({
+      id: 'org-1',
+      name: 'Acme Studio',
+      countryCode: 'US',
+      baseCurrency: 'USD',
+      timezone: 'UTC',
+      industry: null,
+      status: 'suspended',
+      settings: {
+        id: 's-1',
+        organizationId: 'org-1',
+        dateFormat: 'YYYY-MM-DD',
+        invoiceNumberPrefix: 'INV-',
+        invoiceNumberNext: 1,
+        taxInclusivePricing: false,
+        logoUrl: null,
+      },
+    })
+
+    renderLayout()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'This business is suspended. You can view and download, but not make changes.',
+    )
+  })
+})

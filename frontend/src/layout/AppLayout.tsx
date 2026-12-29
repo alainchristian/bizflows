@@ -1,4 +1,5 @@
 import { DropdownMenu } from '@radix-ui/themes'
+import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState, type ComponentType, type SVGProps } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { BrandMark } from '../components/BrandMark.tsx'
@@ -21,7 +22,10 @@ import {
   IconTeam,
 } from '../components/Icons.tsx'
 import { OrgSwitcher } from '../components/OrgSwitcher.tsx'
+import { getCurrentOrganization } from '../features/organizations/api.ts'
+import { ORGANIZATION_SUSPENDED_MESSAGE } from '../lib/api.ts'
 import { useAuthStore } from '../stores/auth-store.ts'
+import { useOrganizationStore } from '../stores/organization-store.ts'
 import { useThemeStore } from '../stores/theme-store.ts'
 
 interface NavItem {
@@ -82,10 +86,19 @@ export function AppLayout() {
   const location = useLocation()
   const navigate = useNavigate()
   const user = useAuthStore((state) => state.user)
+  const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
   const themeMode = useThemeStore((state) => state.mode)
   const toggleTheme = useThemeStore((state) => state.toggleMode)
   const [collapsed, setCollapsed] = useState(false)
   const [commandOpen, setCommandOpen] = useState(false)
+
+  const currentOrgQuery = useQuery({
+    queryKey: ['organizations', 'current', currentOrganizationId],
+    queryFn: getCurrentOrganization,
+    enabled: Boolean(currentOrganizationId),
+    retry: false,
+  })
+  const isSuspended = currentOrgQuery.data?.status === 'suspended'
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -240,13 +253,13 @@ export function AppLayout() {
                 </button>
               </DropdownMenu.Trigger>
               <DropdownMenu.Content align="end">
-                <DropdownMenu.Item onClick={() => navigate('/invoices/new')}>
+                <DropdownMenu.Item disabled={isSuspended} onClick={() => navigate('/invoices/new')}>
                   New Invoice
                 </DropdownMenu.Item>
-                <DropdownMenu.Item onClick={() => navigate('/quotations/new')}>
+                <DropdownMenu.Item disabled={isSuspended} onClick={() => navigate('/quotations/new')}>
                   New Quotation
                 </DropdownMenu.Item>
-                <DropdownMenu.Item onClick={() => navigate('/crm/leads')}>
+                <DropdownMenu.Item disabled={isSuspended} onClick={() => navigate('/crm/leads')}>
                   New Lead
                 </DropdownMenu.Item>
                 <DropdownMenu.Separator />
@@ -295,6 +308,15 @@ export function AppLayout() {
             ))}
           </nav>
         </div>
+
+        {isSuspended ? (
+          <div
+            role="alert"
+            className="border-b border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-950 sm:px-6"
+          >
+            {ORGANIZATION_SUSPENDED_MESSAGE}
+          </div>
+        ) : null}
 
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-7 sm:py-8">
           <Outlet />

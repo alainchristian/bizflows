@@ -143,6 +143,16 @@ const PlatformAuditLogsPage = lazy(() =>
     default: m.PlatformAuditLogsPage,
   })),
 )
+const PlatformOrganizationsPage = lazy(() =>
+  import('./platform/PlatformOrganizationsPage.tsx').then((m) => ({
+    default: m.PlatformOrganizationsPage,
+  })),
+)
+const PlatformOrganizationDetailPage = lazy(() =>
+  import('./platform/PlatformOrganizationDetailPage.tsx').then((m) => ({
+    default: m.PlatformOrganizationDetailPage,
+  })),
+)
 
 function RouteFallback() {
   return (
@@ -203,6 +213,8 @@ export function App() {
         <Route path="platform" element={<RequirePlatformAuth />}>
           <Route element={<PlatformLayout />}>
             <Route index element={<PlatformOverviewPage />} />
+            <Route path="organizations" element={<PlatformOrganizationsPage />} />
+            <Route path="organizations/:id" element={<PlatformOrganizationDetailPage />} />
             <Route path="audit-logs" element={<PlatformAuditLogsPage />} />
           </Route>
         </Route>

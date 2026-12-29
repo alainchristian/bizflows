@@ -8,6 +8,8 @@ export const PLATFORM_ROLE_PERMISSIONS: Record<
   [PlatformRole.OWNER]: new Set<PlatformPermission>([
     PlatformPermission.PLATFORM_OVERVIEW_VIEW,
     PlatformPermission.PLATFORM_AUDIT_LOGS_VIEW,
+    PlatformPermission.PLATFORM_ORGANIZATIONS_READ,
+    PlatformPermission.PLATFORM_ORGANIZATIONS_MANAGE,
   ]),
 };
 

@@ -37,6 +37,7 @@ describe('TeamService', () => {
   };
   let tenantContext: {
     setOrganizationId: ReturnType<typeof vi.fn>;
+    manager: { query: ReturnType<typeof vi.fn> };
   };
   let service: TeamService;
 
@@ -71,6 +72,7 @@ describe('TeamService', () => {
     };
     tenantContext = {
       setOrganizationId: vi.fn().mockResolvedValue(undefined),
+      manager: { query: vi.fn().mockResolvedValue([]) },
     };
 
     service = new TeamService(

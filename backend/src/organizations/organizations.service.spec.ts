@@ -16,6 +16,7 @@ describe('OrganizationsService', () => {
     organizationId: string | null;
     getRepository: ReturnType<typeof vi.fn>;
     setOrganizationId: ReturnType<typeof vi.fn>;
+    manager: { query: ReturnType<typeof vi.fn> };
   };
   let membershipsService: {
     listForUser: ReturnType<typeof vi.fn>;
@@ -41,6 +42,7 @@ describe('OrganizationsService', () => {
       setOrganizationId: vi.fn(async (id: string) => {
         tenantContext.organizationId = id;
       }),
+      manager: { query: vi.fn().mockResolvedValue([]) },
     };
     membershipsService = {
       listForUser: vi.fn(),
