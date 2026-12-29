@@ -33,3 +33,22 @@ The tests pass because they never send more requests at once than the pool holds
 
 ## Rules
 No new dependency, no edit to existing migrations, no weakened tests, no disabled RLS. Add a "Rework 1" section to `REPORT-009.md` with real command output, commit, push, stop.
+
+---
+
+# Re-review of Rework 1 — commit `80b351b`
+
+**Verdict: ACCEPTED.** F1 to F4 are fixed. Two test defects below go first in the next instruction.
+
+- Fresh database, Node 24: tsc, unit 197, migration revert/re-run, build; frontend 117 tests, build. e2e 191/191 at default pool size and with `DB_POOL_MAX=1`, **only after** working around T1 and T2.
+- F1: unknown paths, wrong method, 401, 400, 403: no connection held.
+- F2: reset, verify, invoice send, `/auth/me` in bursts up to 1,000; 400 mixed requests; 150 requests hung up early: all answered, nothing idle in transaction, no errors logged.
+- F3 in a browser: refused, Resend, new mail, verify, accept. F4: covered by the new test.
+
+## Test defects (not product defects)
+**T1. The new F2 test fails here on every run** (`ECONNRESET`, Linux): 20 parallel supertest requests against a server that is not listening. Adding `await app.listen(0)` after `app.init()` in `connection-pool.e2e-spec.ts` made it pass 3 of 3. It would likely fail in CI too.
+
+**T2. Two overdue-invoice tests fail between 00:00 and 02:00 Kigali time (older, also on `main`).** `invoicing.e2e-spec.ts` builds "yesterday" in local time, the job compares with the UTC date. With `TZ=UTC` they pass. Build the date from the UTC day.
+
+## Note for later
+Invoice send and verification resend send mail while holding a database connection. Set mail timeouts, or send after commit, when a real email service is chosen.
