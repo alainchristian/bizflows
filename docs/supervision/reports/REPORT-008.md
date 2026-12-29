@@ -144,3 +144,63 @@ npm run lint
 npx vitest run --pool=threads --maxWorkers=2
 npm run build
 ```
+
+---
+
+## Rework 1 (`REVIEW-008.md` — E1 to E4)
+
+### Fixes Applied (No new dependencies, no migrations, Part A untouched)
+- **E1 & E2 (Single-query export, 50,000-row limit, `StreamableFile` return, deterministic tie-breaker sort keys):**
+  - Replaced the `LIMIT/OFFSET` chunk loop and manual `res.write` / `once(res, 'drain')` / `res.destroy` streaming in `backend/src/reports/reports-export.service.ts` with a single query (`page = 1`, `limit = maxRows + 1`, default `50_001` via injectable token `REPORTS_EXPORT_MAX_ROWS`).
+  - If more than `maxRows` rows match, throws HTTP `400` (`BadRequestException`) asking for a narrower date range or filter (never truncates, and writes no audit log).
+  - Builds the complete UTF-8 CSV `Buffer` and returns it from `ReportsController.exportCsv` as `StreamableFile` with `@Res({ passthrough: true })`, so `TenantContextInterceptor` commits and releases the PostgreSQL pooled connection immediately when the handler returns (before response bytes are transmitted to the client).
+  - Added unique final tie-breaker sort keys (`i.id ASC`, `p.id ASC`, `invoice_id ASC`, `customer_id ASC`) to every paginated report query (and customer breakdowns) in `backend/src/reports/repositories/reports.repository.ts`.
+- **E3 (CORS `Content-Disposition`):**
+  - Extracted `buildCorsOptions()` in `backend/src/common/config/cors.config.ts` with `exposedHeaders: ['Content-Disposition']` and wired it into `backend/src/main.ts`.
+- **E4 (Negative "Days Overdue" in receivables CSV):**
+  - Clamped `daysOverdue` in `ReportsExportService` (`Math.max(0, r.daysOverdue)`) so invoices not yet due write `0` instead of negative values.
+
+### Tests Added
+- `backend/src/reports/reports-export.service.spec.ts` (2 tests):
+  - Verifies single-query fetch (`page = 1`, `limit = maxRows + 1`), HTTP `400` rejection above injectable `maxRows` (with zero audit log written), and full export at `maxRows`.
+  - Verifies negative `daysOverdue` (`-17`) is written as `0` while positive `daysOverdue` (`12`) is preserved.
+- `backend/test/reports-export.e2e-spec.ts` (4 tests, +2 new):
+  - Bulk-inserts 205 open receivables invoices with identical `due_date` (`2027-12-31`) and `total_amount` (`10000`), verifying:
+    - CORS exposes `Content-Disposition` (`Access-Control-Expose-Headers: Content-Disposition`) with `bizflow-receivables-USD-asof-...csv`.
+    - Export CSV contains all 205 unique invoice numbers exactly once and `Days Overdue === '0'` for every future-due invoice.
+    - On-screen pagination (`page=1..3`, `pageSize=100`) returns all 205 unique `invoiceId`s with zero duplicates and zero missing IDs.
+    - `pg_stat_activity` reports `0` `bizflow_app` connections `"idle in transaction"` after the export handler returns.
+  - Overrides injectable `REPORTS_EXPORT_MAX_ROWS` to `5` and verifies exporting 6 invoices returns JSON HTTP `400` asking for a narrower date range.
+
+### Verification Output (`d:\projects\bizflows\backend`)
+
+#### 1. `npm run lint`
+```text
+> backend@0.0.1 lint
+> oxlint src/ test/
+
+Found 0 warnings and 0 errors.
+Finished in 66ms on 265 files with 96 rules using 8 threads.
+```
+
+#### 2. `npx tsc --noEmit`
+Exited with code `0` (0 errors).
+
+#### 3. `npm run test`
+```text
+ Test Files  24 passed (24)
+      Tests  197 passed (197)
+   Duration  5.32s
+```
+
+#### 4. `npm run test:e2e -- --maxWorkers=2` (3 consecutive runs)
+- **Run 1:** `Test Files 17 passed (17) | Tests 183 passed (183) | Duration 89.31s`
+- **Run 2:** `Test Files 17 passed (17) | Tests 183 passed (183) | Duration 127.33s`
+- **Run 3:** `Test Files 17 passed (17) | Tests 183 passed (183) | Duration 102.88s`
+
+#### 5. `npm run build`
+```text
+> backend@0.0.1 build
+> nest build
+```
+Exited with code `0`.

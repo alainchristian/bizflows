@@ -1,4 +1,4 @@
-import { Controller, Get, Query, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Query, Res, StreamableFile, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { RequirePermission } from '../common/decorators/require-permission.decorator.js';
@@ -64,11 +64,16 @@ export class ReportsController {
 
   @Get('export')
   @RequirePermission(Permission.REPORTS_EXPORT)
-  exportCsv(
+  async exportCsv(
     @Query() query: ReportExportQueryDto,
     @CurrentUser() user: JwtPayload,
-    @Res() res: Response,
-  ) {
-    return this.reportsExportService.streamCsvExport(query, user.sub, res);
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const { buffer, filename } = await this.reportsExportService.buildCsvExport(query, user.sub);
+    res.setHeader('Cache-Control', 'no-store');
+    return new StreamableFile(buffer, {
+      type: 'text/csv; charset=utf-8',
+      disposition: `attachment; filename="${filename}"`,
+    });
   }
 }

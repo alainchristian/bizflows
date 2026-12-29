@@ -1,6 +1,4 @@
-import { Injectable } from '@nestjs/common';
-import { once } from 'node:events';
-import type { Response } from 'express';
+import { BadRequestException, Inject, Injectable, Optional } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
 import {
@@ -17,7 +15,8 @@ import { CustomerSortBy, SortDirection } from './dto/report-query.dto.js';
 import { ReportsService } from './reports.service.js';
 import { ReportsRepository } from './repositories/reports.repository.js';
 
-const EXPORT_CHUNK_SIZE = 200;
+export const REPORTS_EXPORT_MAX_ROWS = 'REPORTS_EXPORT_MAX_ROWS';
+export const DEFAULT_REPORTS_EXPORT_MAX_ROWS = 50_000;
 
 @Injectable()
 export class ReportsExportService {
@@ -26,13 +25,15 @@ export class ReportsExportService {
     private readonly reportsRepository: ReportsRepository,
     private readonly organizationsService: OrganizationsService,
     private readonly auditService: AuditService,
+    @Optional()
+    @Inject(REPORTS_EXPORT_MAX_ROWS)
+    private readonly maxRows: number = DEFAULT_REPORTS_EXPORT_MAX_ROWS,
   ) {}
 
-  async streamCsvExport(
+  async buildCsvExport(
     query: ReportExportQueryDto,
     actorUserId: string,
-    res: Response,
-  ): Promise<void> {
+  ): Promise<{ buffer: Buffer; filename: string }> {
     const org = await this.organizationsService.getCurrentOrganization();
     const currencyCode = query.currencyCode ?? org.baseCurrency;
 
@@ -48,8 +49,7 @@ export class ReportsExportService {
       ? `bizflow-${query.type}-${currencyCode}-asof-${asOfDate}.csv`
       : `bizflow-${query.type}-${currencyCode}-${resolvedWindow!.period.from}_${resolvedWindow!.period.to}.csv`;
 
-    // Build headers + chunk fetcher based on report type (using exact same repository queries as JSON reports)
-    const { headers, fetchChunk } = this.buildExporter(
+    const { headers, lines } = await this.fetchAllRows(
       query,
       currencyCode,
       resolvedWindow,
@@ -57,70 +57,59 @@ export class ReportsExportService {
       asOfExclusiveTs,
     );
 
-    // Fetch the first chunk BEFORE writing headers or first byte so any pre-stream error returns normal JSON.
-    const firstChunk = await fetchChunk(1);
-
     // Record one audit entry per export (who, type, filters -- NEVER search text or row data).
     await this.auditService.record({
       actorUserId,
       action: 'report.exported',
       entityType: 'report_export',
       entityId: org.id,
-      newValue: buildAuditMetadata(query, currencyCode, resolvedWindow?.period, isAsOfReport ? asOfDate : undefined),
+      newValue: buildAuditMetadata(
+        query,
+        currencyCode,
+        resolvedWindow?.period,
+        isAsOfReport ? asOfDate : undefined,
+      ),
     });
 
-    // Headers + BOM + CSV header row
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    res.setHeader('Cache-Control', 'no-store');
+    const csvTextPayload = UTF8_BOM + formatCsvHeaderRow(headers) + lines.join('');
+    return {
+      buffer: Buffer.from(csvTextPayload, 'utf8'),
+      filename,
+    };
+  }
 
-    try {
-      await writeChunk(res, UTF8_BOM + formatCsvHeaderRow(headers));
-
-      let currentRows = firstChunk.lines;
-      let page = 1;
-      const total = firstChunk.total;
-
-      while (true) {
-        if (currentRows.length > 0) {
-          await writeChunk(res, currentRows.join(''));
-        }
-        if (page * EXPORT_CHUNK_SIZE >= total || currentRows.length < EXPORT_CHUNK_SIZE) {
-          break;
-        }
-        page += 1;
-        const nextChunk = await fetchChunk(page);
-        currentRows = nextChunk.lines;
-        if (currentRows.length === 0) {
-          break;
-        }
-      }
-
-      res.end();
-    } catch (err) {
-      // Mid-stream failure: break the download cleanly, never end it as if complete.
-      const error = err instanceof Error ? err : new Error(String(err));
-      res.destroy(error);
+  private assertWithinRowLimit(rowCount: number): void {
+    if (rowCount > this.maxRows) {
+      throw new BadRequestException(
+        `Export exceeds the maximum of ${this.maxRows.toLocaleString('en-US')} rows. Please choose a narrower date range or filter and try again.`,
+      );
     }
   }
 
-  private buildExporter(
+  private async fetchAllRows(
     query: ReportExportQueryDto,
     currencyCode: string,
     resolvedWindow: ReturnType<ReportsService['resolveWindow']> | null,
     asOfDate: string,
     asOfExclusiveTs: string,
-  ): {
-    headers: string[];
-    fetchChunk: (page: number) => Promise<{ lines: string[]; total: number }>;
-  } {
+  ): Promise<{ headers: string[]; lines: string[] }> {
+    const queryLimit = this.maxRows + 1;
+
     switch (query.type) {
       case ReportExportType.REVENUE: {
-        const filters = {
-          customerId: query.customerId,
-          status: query.status,
-          taxRuleId: query.taxRuleId,
-        };
+        const res = await this.reportsRepository.getRevenueByInvoice(
+          currencyCode,
+          resolvedWindow!.fromTs,
+          resolvedWindow!.toExclusiveTs,
+          {
+            customerId: query.customerId,
+            status: query.status,
+            taxRuleId: query.taxRuleId,
+          },
+          1,
+          queryLimit,
+        );
+        this.assertWithinRowLimit(res.rows.length);
         return {
           headers: [
             'Invoice Number',
@@ -133,40 +122,35 @@ export class ReportsExportService {
             'Total',
             'Currency',
           ],
-          fetchChunk: async (page) => {
-            const res = await this.reportsRepository.getRevenueByInvoice(
-              currencyCode,
-              resolvedWindow!.fromTs,
-              resolvedWindow!.toExclusiveTs,
-              filters,
-              page,
-              EXPORT_CHUNK_SIZE,
-            );
-            return {
-              total: res.total,
-              lines: res.rows.map((r) =>
-                formatCsvRow([
-                  csvText(r.invoiceNumber),
-                  csvText(r.customerName),
-                  csvText(r.status),
-                  csvText(formatCsvDate(r.issuedAt)),
-                  csvText(formatCsvDate(r.dueDate)),
-                  csvNumber(formatCsvAmount(r.subtotalAmount)),
-                  csvNumber(formatCsvAmount(r.taxTotalAmount)),
-                  csvNumber(formatCsvAmount(r.totalAmount)),
-                  csvText(currencyCode),
-                ]),
-              ),
-            };
-          },
+          lines: res.rows.map((r) =>
+            formatCsvRow([
+              csvText(r.invoiceNumber),
+              csvText(r.customerName),
+              csvText(r.status),
+              csvText(formatCsvDate(r.issuedAt)),
+              csvText(formatCsvDate(r.dueDate)),
+              csvNumber(formatCsvAmount(r.subtotalAmount)),
+              csvNumber(formatCsvAmount(r.taxTotalAmount)),
+              csvNumber(formatCsvAmount(r.totalAmount)),
+              csvText(currencyCode),
+            ]),
+          ),
         };
       }
 
       case ReportExportType.COLLECTIONS: {
-        const filters = {
-          customerId: query.customerId,
-          method: query.method,
-        };
+        const res = await this.reportsRepository.getCollectionsTransactions(
+          currencyCode,
+          resolvedWindow!.fromTs,
+          resolvedWindow!.toExclusiveTs,
+          {
+            customerId: query.customerId,
+            method: query.method,
+          },
+          1,
+          queryLimit,
+        );
+        this.assertWithinRowLimit(res.rows.length);
         return {
           headers: [
             'Invoice Number',
@@ -179,40 +163,35 @@ export class ReportsExportService {
             'Amount',
             'Currency',
           ],
-          fetchChunk: async (page) => {
-            const res = await this.reportsRepository.getCollectionsTransactions(
-              currencyCode,
-              resolvedWindow!.fromTs,
-              resolvedWindow!.toExclusiveTs,
-              filters,
-              page,
-              EXPORT_CHUNK_SIZE,
-            );
-            return {
-              total: res.total,
-              lines: res.rows.map((r) =>
-                formatCsvRow([
-                  csvText(r.invoiceNumber),
-                  csvText(r.customerName),
-                  csvText(r.method),
-                  csvText(r.status),
-                  csvText(formatCsvDate(r.paidAt)),
-                  csvText(formatCsvDate(r.refundedAt)),
-                  csvText(r.providerReference),
-                  csvNumber(formatCsvAmount(r.amount)),
-                  csvText(currencyCode),
-                ]),
-              ),
-            };
-          },
+          lines: res.rows.map((r) =>
+            formatCsvRow([
+              csvText(r.invoiceNumber),
+              csvText(r.customerName),
+              csvText(r.method),
+              csvText(r.status),
+              csvText(formatCsvDate(r.paidAt)),
+              csvText(formatCsvDate(r.refundedAt)),
+              csvText(r.providerReference),
+              csvNumber(formatCsvAmount(r.amount)),
+              csvText(currencyCode),
+            ]),
+          ),
         };
       }
 
       case ReportExportType.RECEIVABLES: {
-        const filters = {
-          customerId: query.customerId,
-          status: query.status,
-        };
+        const res = await this.reportsRepository.getReceivablesInvoices(
+          currencyCode,
+          asOfDate,
+          asOfExclusiveTs,
+          {
+            customerId: query.customerId,
+            status: query.status,
+          },
+          1,
+          queryLimit,
+        );
+        this.assertWithinRowLimit(res.rows.length);
         return {
           headers: [
             'Invoice Number',
@@ -228,67 +207,61 @@ export class ReportsExportService {
             'Outstanding',
             'Currency',
           ],
-          fetchChunk: async (page) => {
-            const res = await this.reportsRepository.getReceivablesInvoices(
-              currencyCode,
-              asOfDate,
-              asOfExclusiveTs,
-              filters,
-              page,
-              EXPORT_CHUNK_SIZE,
-            );
-            return {
-              total: res.total,
-              lines: res.rows.map((r) =>
-                formatCsvRow([
-                  csvText(r.invoiceNumber),
-                  csvText(r.customerName),
-                  csvText(r.status),
-                  csvText(formatCsvDate(r.issuedAt)),
-                  csvText(formatCsvDate(r.dueDate)),
-                  csvNumber(r.daysOverdue),
-                  csvText(r.agingBucket),
-                  csvNumber(formatCsvAmount(r.totalAmount)),
-                  csvNumber(formatCsvAmount(r.creditedAmount)),
-                  csvNumber(formatCsvAmount(r.paidAmount)),
-                  csvNumber(formatCsvAmount(r.outstandingAmount)),
-                  csvText(currencyCode),
-                ]),
-              ),
-            };
-          },
+          lines: res.rows.map((r) =>
+            formatCsvRow([
+              csvText(r.invoiceNumber),
+              csvText(r.customerName),
+              csvText(r.status),
+              csvText(formatCsvDate(r.issuedAt)),
+              csvText(formatCsvDate(r.dueDate)),
+              csvNumber(Math.max(0, r.daysOverdue)),
+              csvText(r.agingBucket),
+              csvNumber(formatCsvAmount(r.totalAmount)),
+              csvNumber(formatCsvAmount(r.creditedAmount)),
+              csvNumber(formatCsvAmount(r.paidAmount)),
+              csvNumber(formatCsvAmount(r.outstandingAmount)),
+              csvText(currencyCode),
+            ]),
+          ),
         };
       }
 
       case ReportExportType.RECEIVABLES_AGING: {
+        const aging = await this.reportsService.getReceivablesAging(query);
+        this.assertWithinRowLimit(aging.buckets.length);
         return {
           headers: ['Aging Bucket', 'Invoice Count', 'Outstanding', 'Share Percent', 'Currency'],
-          fetchChunk: async (page) => {
-            if (page > 1) return { lines: [], total: 0 };
-            const aging = await this.reportsService.getReceivablesAging(query);
-            return {
-              total: aging.buckets.length,
-              lines: aging.buckets.map((b) =>
-                formatCsvRow([
-                  csvText(b.label),
-                  csvNumber(b.invoiceCount),
-                  csvNumber(formatCsvAmount(b.outstandingAmount)),
-                  csvNumber(b.sharePercent.toFixed(2)),
-                  csvText(currencyCode),
-                ]),
-              ),
-            };
-          },
+          lines: aging.buckets.map((b) =>
+            formatCsvRow([
+              csvText(b.label),
+              csvNumber(b.invoiceCount),
+              csvNumber(formatCsvAmount(b.outstandingAmount)),
+              csvNumber(b.sharePercent.toFixed(2)),
+              csvText(currencyCode),
+            ]),
+          ),
         };
       }
 
       case ReportExportType.CUSTOMERS: {
-        const filters = {
-          search: query.search,
-          customerId: query.customerId,
-        };
         const sortBy = query.sortBy ?? CustomerSortBy.TOTAL_INVOICED;
         const sortDir = query.sortDir ?? SortDirection.DESC;
+        const res = await this.reportsRepository.getCustomerPerformance(
+          currencyCode,
+          resolvedWindow!.fromTs,
+          resolvedWindow!.toExclusiveTs,
+          asOfDate,
+          asOfExclusiveTs,
+          {
+            search: query.search,
+            customerId: query.customerId,
+          },
+          sortBy,
+          sortDir,
+          1,
+          queryLimit,
+        );
+        this.assertWithinRowLimit(res.rows.length);
         return {
           headers: [
             'Customer',
@@ -302,45 +275,36 @@ export class ReportsExportService {
             'Last Transaction Date (UTC)',
             'Currency',
           ],
-          fetchChunk: async (page) => {
-            const res = await this.reportsRepository.getCustomerPerformance(
-              currencyCode,
-              resolvedWindow!.fromTs,
-              resolvedWindow!.toExclusiveTs,
-              asOfDate,
-              asOfExclusiveTs,
-              filters,
-              sortBy,
-              sortDir,
-              page,
-              EXPORT_CHUNK_SIZE,
-            );
-            return {
-              total: res.total,
-              lines: res.rows.map((r) =>
-                formatCsvRow([
-                  csvText(r.customerName),
-                  csvText(r.customerEmail),
-                  csvNumber(r.invoiceCount),
-                  csvNumber(formatCsvAmount(r.totalInvoiced)),
-                  csvNumber(formatCsvAmount(r.totalCollected)),
-                  csvNumber(formatCsvAmount(r.outstandingBalance)),
-                  csvNumber(formatCsvAmount(r.overdueBalance)),
-                  csvNumber(formatCsvAmount(r.averageInvoiceValue)),
-                  csvText(formatCsvDate(r.lastTransactionDate)),
-                  csvText(currencyCode),
-                ]),
-              ),
-            };
-          },
+          lines: res.rows.map((r) =>
+            formatCsvRow([
+              csvText(r.customerName),
+              csvText(r.customerEmail),
+              csvNumber(r.invoiceCount),
+              csvNumber(formatCsvAmount(r.totalInvoiced)),
+              csvNumber(formatCsvAmount(r.totalCollected)),
+              csvNumber(formatCsvAmount(r.outstandingBalance)),
+              csvNumber(formatCsvAmount(r.overdueBalance)),
+              csvNumber(formatCsvAmount(r.averageInvoiceValue)),
+              csvText(formatCsvDate(r.lastTransactionDate)),
+              csvText(currencyCode),
+            ]),
+          ),
         };
       }
 
       case ReportExportType.TAXES: {
-        const filters = {
-          customerId: query.customerId,
-          taxRuleId: query.taxRuleId,
-        };
+        const res = await this.reportsRepository.getTaxByInvoice(
+          currencyCode,
+          resolvedWindow!.fromTs,
+          resolvedWindow!.toExclusiveTs,
+          {
+            customerId: query.customerId,
+            taxRuleId: query.taxRuleId,
+          },
+          1,
+          queryLimit,
+        );
+        this.assertWithinRowLimit(res.rows.length);
         return {
           headers: [
             'Invoice Number',
@@ -352,40 +316,21 @@ export class ReportsExportService {
             'Gross Amount',
             'Currency',
           ],
-          fetchChunk: async (page) => {
-            const res = await this.reportsRepository.getTaxByInvoice(
-              currencyCode,
-              resolvedWindow!.fromTs,
-              resolvedWindow!.toExclusiveTs,
-              filters,
-              page,
-              EXPORT_CHUNK_SIZE,
-            );
-            return {
-              total: res.total,
-              lines: res.rows.map((r) =>
-                formatCsvRow([
-                  csvText(r.invoiceNumber),
-                  csvText(r.customerName),
-                  csvText(r.status),
-                  csvText(formatCsvDate(r.issuedAt)),
-                  csvNumber(formatCsvAmount(r.taxableAmount)),
-                  csvNumber(formatCsvAmount(r.taxAmount)),
-                  csvNumber(formatCsvAmount(r.grossAmount)),
-                  csvText(currencyCode),
-                ]),
-              ),
-            };
-          },
+          lines: res.rows.map((r) =>
+            formatCsvRow([
+              csvText(r.invoiceNumber),
+              csvText(r.customerName),
+              csvText(r.status),
+              csvText(formatCsvDate(r.issuedAt)),
+              csvNumber(formatCsvAmount(r.taxableAmount)),
+              csvNumber(formatCsvAmount(r.taxAmount)),
+              csvNumber(formatCsvAmount(r.grossAmount)),
+              csvText(currencyCode),
+            ]),
+          ),
         };
       }
     }
-  }
-}
-
-async function writeChunk(res: Response, chunk: string): Promise<void> {
-  if (!res.write(chunk, 'utf8')) {
-    await once(res, 'drain');
   }
 }
 

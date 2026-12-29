@@ -5,8 +5,10 @@ import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module.js';
+import { buildCorsOptions } from '../src/common/config/cors.config.js';
 import { MembershipRole } from '../src/common/memberships/membership-role.enum.js';
 import { PlatformDataSourceService } from '../src/platform/platform-data-source.service.js';
+import { REPORTS_EXPORT_MAX_ROWS } from '../src/reports/reports-export.service.js';
 import { createCatalogItem, createCustomer } from './utils/sales-fixtures.js';
 import { createOrganizationWithOwner, inviteAndAcceptMember } from './utils/tenant-fixtures.js';
 
@@ -70,6 +72,7 @@ describe('Reports CSV Export (e2e)', () => {
 
     app = moduleFixture.createNestApplication();
     app.setGlobalPrefix('api/v1');
+    app.enableCors(buildCorsOptions());
     app.useGlobalPipes(
       new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
     );
@@ -89,8 +92,9 @@ describe('Reports CSV Export (e2e)', () => {
       dueDate?: string;
       currencyCode?: string;
     },
+    targetApp: INestApplication<App> = app,
   ) {
-    const created = await request(app.getHttpServer())
+    const created = await request(targetApp.getHttpServer())
       .post('/api/v1/invoicing/invoices')
       .set('Authorization', `Bearer ${owner.accessToken}`)
       .send({
@@ -101,7 +105,7 @@ describe('Reports CSV Export (e2e)', () => {
       })
       .expect(201);
 
-    await request(app.getHttpServer())
+    await request(targetApp.getHttpServer())
       .post(`/api/v1/invoicing/invoices/${created.body.id}/send`)
       .set('Authorization', `Bearer ${owner.accessToken}`)
       .expect(201);
@@ -458,5 +462,127 @@ describe('Reports CSV Export (e2e)', () => {
       .expect(200);
     const colRows = parseCsv(colCsv.text);
     expect(colRows[1][6]).toBe('\'=HYPERLINK("http://evil")');
+  });
+
+  it('E1, E2, E3, E4: exposes Content-Disposition via CORS, writes 0 for future daysOverdue, deduplicates >200 tied rows across export & pages, and holds no DB connection after handler returns', async () => {
+    const owner = await createOrganizationWithOwner(app);
+    const customer = await createCustomer(app, owner, { name: 'Tied Sort Customer' });
+
+    // Bulk-insert 205 open invoices with IDENTICAL due_date (future: 2027-12-31) and IDENTICAL total_amount (10000)
+    const dataSource = app.get(DataSource);
+    const qr = dataSource.createQueryRunner();
+    await qr.connect();
+    const expectedIds: string[] = [];
+    try {
+      await qr.query("SELECT set_config('app.current_org_id', $1, false)", [owner.organizationId]);
+      await qr.query("SELECT set_config('app.current_user_id', $1, false)", [owner.userId]);
+      const inserted = (await qr.query(
+        `INSERT INTO invoices (
+           organization_id, customer_id, number_prefix, number, status, currency_code,
+           subtotal_amount, tax_total_amount, total_amount, due_date, sent_at
+         )
+         SELECT
+           $1::uuid, $2::uuid, 'INV-', gs, 'sent', 'USD',
+           10000, 0, 10000, DATE '2027-12-31', NOW()
+         FROM generate_series(1, 205) AS gs
+         RETURNING id, number`,
+        [owner.organizationId, customer.id],
+      )) as Array<{ id: string; number: number }>;
+      for (const r of inserted) expectedIds.push(r.id);
+    } finally {
+      await qr.release();
+    }
+    expect(expectedIds).toHaveLength(205);
+
+    // E3: CORS exposes Content-Disposition to the browser
+    const recCsvRes = await request(app.getHttpServer())
+      .get('/api/v1/reports/export?type=receivables&currencyCode=USD')
+      .set('Origin', 'http://localhost:5173')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .expect(200);
+
+    expect(recCsvRes.headers['access-control-expose-headers']).toContain('Content-Disposition');
+    expect(recCsvRes.headers['content-disposition']).toMatch(
+      /^attachment; filename="bizflow-receivables-USD-asof-\d{4}-\d{2}-\d{2}\.csv"$/,
+    );
+
+    // E2 & E4: Export contains all 205 unique invoice numbers exactly once, and future daysOverdue is 0 (never negative)
+    const csvRows = parseCsv(recCsvRes.text).slice(1);
+    expect(csvRows).toHaveLength(205);
+    const exportedNumbers = new Set(csvRows.map((r) => r[0]));
+    expect(exportedNumbers.size).toBe(205);
+    for (const row of csvRows) {
+      expect(row[5]).toBe('0');
+    }
+
+    // E2: On-screen pagination across pages 1..3 returns every invoiceId exactly once (zero duplicates, zero missing)
+    const pagedIds: string[] = [];
+    for (const page of [1, 2, 3]) {
+      const pageRes = await request(app.getHttpServer())
+        .get(`/api/v1/reports/receivables?currencyCode=USD&page=${page}&pageSize=100`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(200);
+      for (const item of pageRes.body.items.data as Array<{ invoiceId: string }>) {
+        pagedIds.push(item.invoiceId);
+      }
+    }
+    expect(pagedIds).toHaveLength(205);
+    expect(new Set(pagedIds).size).toBe(205);
+    for (const id of expectedIds) {
+      expect(pagedIds).toContain(id);
+    }
+
+    // E1: No bizflow_app DB connections left idle in transaction after the export handler returns
+    const platformDb = app.get(PlatformDataSourceService);
+    const [activity] = (await platformDb.query(
+      `SELECT COUNT(*)::int AS idle_in_tx
+       FROM pg_stat_activity
+       WHERE usename = 'bizflow_app' AND state = 'idle in transaction'`,
+    )) as Array<{ idle_in_tx: number }>;
+    expect(activity.idle_in_tx).toBe(0);
+  });
+
+  it('E1 & E2: returns 400 asking for a narrower range when rows exceed injectable REPORTS_EXPORT_MAX_ROWS', async () => {
+    const limitedModule = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(REPORTS_EXPORT_MAX_ROWS)
+      .useValue(5)
+      .compile();
+
+    const limitedApp = limitedModule.createNestApplication();
+    limitedApp.setGlobalPrefix('api/v1');
+    limitedApp.useGlobalPipes(
+      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
+    );
+    await limitedApp.init();
+
+    try {
+      const owner = await createOrganizationWithOwner(limitedApp);
+      const customer = await createCustomer(limitedApp, owner, { name: 'Limit Co' });
+      const item = await createCatalogItem(limitedApp, owner, { priceAmount: 5000 });
+
+      for (let i = 0; i < 6; i += 1) {
+        await createAndSendInvoice(
+          owner,
+          {
+            customerId: customer.id,
+            catalogItemId: item.id,
+            currencyCode: 'USD',
+          },
+          limitedApp,
+        );
+      }
+
+      const res = await request(limitedApp.getHttpServer())
+        .get('/api/v1/reports/export?type=revenue&preset=this_month&currencyCode=USD')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(400);
+
+      expect(res.headers['content-type']).toMatch(/application\/json/);
+      expect(String(res.body.message)).toMatch(/narrower date range/i);
+    } finally {
+      await limitedApp.close();
+    }
   });
 });
