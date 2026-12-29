@@ -1,0 +1,28 @@
+import { Module } from '@nestjs/common';
+import { JwtModule } from '@nestjs/jwt';
+import { PlatformAuthGuard } from './guards/platform-auth.guard.js';
+import { PlatformPermissionGuard } from './guards/platform-permission.guard.js';
+import { PlatformAuditController } from './platform-audit.controller.js';
+import { PlatformAuditService } from './platform-audit.service.js';
+import { PlatformAuthController } from './platform-auth.controller.js';
+import { PlatformAuthService } from './platform-auth.service.js';
+import { PlatformDataSourceService } from './platform-data-source.service.js';
+
+/**
+ * Isolated platform-administration module.
+ *
+ * Imports NO tenant business modules and uses its own `PlatformDataSourceService`
+ * (`PLATFORM_DATABASE_URL` / `bizflow_platform`) and its own JWT secret + audience.
+ */
+@Module({
+  imports: [JwtModule.register({})],
+  controllers: [PlatformAuthController, PlatformAuditController],
+  providers: [
+    PlatformDataSourceService,
+    PlatformAuditService,
+    PlatformAuthService,
+    PlatformAuthGuard,
+    PlatformPermissionGuard,
+  ],
+})
+export class PlatformModule {}

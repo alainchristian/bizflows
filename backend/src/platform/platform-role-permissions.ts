@@ -1,0 +1,19 @@
+import { PlatformPermission } from './platform-permission.enum.js';
+import { PlatformRole } from './platform-role.enum.js';
+
+export const PLATFORM_ROLE_PERMISSIONS: Record<
+  PlatformRole,
+  ReadonlySet<PlatformPermission>
+> = {
+  [PlatformRole.OWNER]: new Set<PlatformPermission>([
+    PlatformPermission.PLATFORM_OVERVIEW_VIEW,
+    PlatformPermission.PLATFORM_AUDIT_LOGS_VIEW,
+  ]),
+};
+
+export function platformRoleHasPermission(
+  role: PlatformRole,
+  permission: PlatformPermission,
+): boolean {
+  return PLATFORM_ROLE_PERMISSIONS[role]?.has(permission) ?? false;
+}

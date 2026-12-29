@@ -27,6 +27,7 @@ import { Invoice } from './invoicing/entities/invoice.entity.js';
 import { InvoicingModule } from './invoicing/invoicing.module.js';
 import { Payment } from './payments/entities/payment.entity.js';
 import { PaymentsModule } from './payments/payments.module.js';
+import { PlatformModule } from './platform/platform.module.js';
 import { ReportsModule } from './reports/reports.module.js';
 import { OrganizationSettings } from './organizations/entities/organization-settings.entity.js';
 import { Organization } from './organizations/entities/organization.entity.js';
@@ -102,6 +103,7 @@ import { UsersModule } from './users/users.module.js';
     InvoicingModule,
     PaymentsModule,
     ReportsModule,
+    PlatformModule,
   ],
   controllers: [AppController],
   providers: [AppService],
@@ -125,6 +127,10 @@ export class AppModule implements NestModule {
         // Signed local-storage download links (STORAGE_DRIVER=local) --
         // authorized by their HMAC signature, like a presigned S3 URL.
         { path: 'api/v1/files/local', method: RequestMethod.GET },
+        // Platform admin API -- completely isolated from tenant context and
+        // uses its own `bizflow_platform` database connection.
+        { path: 'api/v1/platform', method: RequestMethod.ALL },
+        { path: 'api/v1/platform/{*path}', method: RequestMethod.ALL },
       )
       .forRoutes('{*path}');
   }

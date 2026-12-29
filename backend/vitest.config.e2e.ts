@@ -17,6 +17,16 @@ const e2eSystemDatabaseUrl =
     ? process.env.SYSTEM_DATABASE_URL
     : 'postgres://bizflow_system:bizflow_system_dev_password@localhost:5432/bizflow_test');
 
+const e2ePlatformDatabaseUrl =
+  process.env.E2E_PLATFORM_DATABASE_URL ??
+  (process.env.CI
+    ? process.env.PLATFORM_DATABASE_URL
+    : 'postgres://bizflow_platform:bizflow_platform_dev_password@localhost:5432/bizflow_test');
+
+const e2ePlatformJwtSecret =
+  process.env.PLATFORM_JWT_SECRET ??
+  'e2e-platform-jwt-secret-distinct-from-tenant-secrets-0123456789';
+
 export default defineConfig({
   plugins: [tsconfigPaths()],
   test: {
@@ -33,6 +43,8 @@ export default defineConfig({
       EMAIL_DRIVER: 'memory',
       ...(e2eDatabaseUrl ? { DATABASE_URL: e2eDatabaseUrl } : {}),
       ...(e2eSystemDatabaseUrl ? { SYSTEM_DATABASE_URL: e2eSystemDatabaseUrl } : {}),
+      ...(e2ePlatformDatabaseUrl ? { PLATFORM_DATABASE_URL: e2ePlatformDatabaseUrl } : {}),
+      PLATFORM_JWT_SECRET: e2ePlatformJwtSecret,
       // Disable background cron ticks during E2E runs (the overdue-job E2E
       // test invokes OverdueInvoicesService directly).
       OVERDUE_CHECK_CRON: '0 0 1 1 *',
