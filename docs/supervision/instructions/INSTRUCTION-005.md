@@ -65,7 +65,7 @@ The state is computed on each request from the database, never stored by a job, 
 
 - Platform: "Plans" page; payment form and payment history on the business page.
 - Tenant: a "Plan & billing" page (current plan, state, days left, usage against limits, the three plans with prices in RWF and USD or "Price not set", a "Switch to Free" button when expired, and "To pay, contact BizFlow"). A banner when expired, or in the last 7 days of trial or paid period. Limit errors show the limit and point to this page. Only the owner can switch to Free.
-- Use the existing money formatting and respect each currency's decimals (RWF has none).
+- Money follows the existing convention: stored as hundredths for **every** currency, RWF included (10,000 RWF is stored as 1000000). On the new screens RWF is entered and shown as whole francs, USD with two decimals. Test both conversions. Do not change existing screens or PDFs.
 
 **Accept:** component tests for each banner, the billing page, the limit message, the payment form and the plans page.
 
