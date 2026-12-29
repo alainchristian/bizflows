@@ -168,3 +168,112 @@ Finished in 445ms on 94 files with 116 rules using 8 threads.
 ## Observations and open questions
 - `PaymentsPage` and `InvoiceDetailPage` could also adopt `QueryErrorBanner` in a future pass for full consistency across all screens (left untouched here to stay strictly within T3's named pages).
 - All 5 pre-existing `oxlint` warnings in `frontend/` remain unchanged; 0 warnings in files touched by this branch.
+
+---
+
+## Rework 1
+
+Rework implementation commit: `31cc332ce774e50e67f6a00c92150cc8ac5c9d57` (on `supervision/002`, after `970511c`)
+
+### R1. Past-due invoice with part payment stays `overdue`
+- **Status:** done
+- **Files changed:**
+  - `backend/src/invoicing/invoice-balance.ts`
+  - `backend/src/invoicing/jobs/overdue-invoices.service.ts`
+  - `backend/src/reports/repositories/reports.repository.ts`
+  - `backend/test/reports.e2e-spec.ts`
+- **How verified:**
+  - Updated `deriveReconciledInvoiceStatus` and both SQL `CASE` expressions in `ReportsRepository` (`getOverviewSnapshot` and `buildReceivablesCte`) to apply the exact rule: (1) `balanceDue === 0` -> `paid`; (2) else `due_date < UTC date` -> `overdue` regardless of partial payments; (3) else `paid > 0` -> `partially_paid`; (4) else `sent`.
+  - Verified `ALLOWED_TRANSITIONS` in `invoice-status.state-machine.ts` already allows every transition produced by this rule (`SENT`/`PARTIALLY_PAID`/`PAID` -> `OVERDUE`, `OVERDUE` -> `PAID`/`PARTIALLY_PAID`/`VOID`, and no-op when already `OVERDUE`).
+  - Replaced `CURRENT_DATE` with `(now() AT TIME ZONE 'UTC')::date` in `OverdueInvoicesService.run()` so the scheduled job, status reconciliation, and reports all use the same UTC day.
+  - Added E2E test in `backend/test/reports.e2e-spec.ts` verifying a past-due, part-paid invoice stays `overdue` after a payment, after a credit note, and after a refund, appears as `overdue` in `/reports/receivables` and `/reports/receivables?status=overdue`, while a not-yet-due, part-paid invoice stays `partially_paid`.
+  - Existing expectations changed: **none** (0 existing expectations needed changes).
+
+### R2. Refuse future `paidAt` dates
+- **Status:** done
+- **Files changed:**
+  - `backend/src/payments/payments.service.ts`
+  - `backend/src/payments/payments.service.spec.ts`
+  - `backend/test/payments.e2e-spec.ts`
+- **How verified:**
+  - In `PaymentsService.record`, rejected any `paidAt` more than 5 minutes after `Date.now()` with `400 BadRequestException('Payment date cannot be in the future')`; past dates and dates within 5 minutes remain allowed.
+  - Verified with unit test in `payments.service.spec.ts` and E2E test in `payments.e2e-spec.ts` (30 days in the future returns 400; 7 days in the past returns 201).
+- **Dev database check (read-only, no rows modified):**
+  - Payments with `paid_at > now()`: `0` (`[]`).
+
+### Rework 1 command output
+
+#### Backend: lint, tsc --noEmit, test, build
+```text
+=== BACKEND LINT ===
+
+> backend@0.0.1 lint
+> oxlint src/ test/
+
+Found 0 warnings and 0 errors.
+Finished in 148ms on 222 files with 96 rules using 8 threads.
+=== BACKEND TSC ===
+(exit 0, no output)
+=== BACKEND UNIT ===
+
+> backend@0.0.1 test
+> vitest run
+
+ Test Files  21 passed (21)
+      Tests  184 passed (184)
+   Start at  13:09:08
+   Duration  14.83s
+
+=== BACKEND BUILD ===
+
+> backend@0.0.1 build
+> nest build
+(exit 0)
+```
+
+#### Backend: test:e2e (3 consecutive runs, connecting as `bizflow_app`)
+```text
+=== E2E RUN 1 / 3 ===
+ Test Files  13 passed (13)
+      Tests  152 passed (152)
+   Duration  56.99s
+
+=== E2E RUN 2 / 3 ===
+ Test Files  13 passed (13)
+      Tests  152 passed (152)
+   Duration  44.56s
+
+=== E2E RUN 3 / 3 ===
+ Test Files  13 passed (13)
+      Tests  152 passed (152)
+   Duration  61.76s
+
+ALL 3 E2E RUNS PASSED
+```
+
+#### Frontend: lint, test, build
+```text
+=== FRONTEND LINT ===
+
+> frontend@0.0.0 lint
+> oxlint
+
+Found 5 warnings and 0 errors.
+Finished in 317ms on 94 files with 116 rules using 8 threads.
+
+=== FRONTEND TEST ===
+
+> npx vitest run --maxWorkers=2
+
+ Test Files  21 passed (21)
+      Tests  63 passed (63)
+   Start at  13:11:54
+   Duration  83.97s
+
+=== FRONTEND BUILD ===
+
+> frontend@0.0.0 build
+> tsc -b && vite build
+
+✓ built in 4.11s
+```
