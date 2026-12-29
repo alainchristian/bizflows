@@ -1,4 +1,4 @@
-# REVIEW-004 — verdict: REWORK
+# REVIEW-004 — verdict: ACCEPTED after Rework 1 (first pass: REWORK)
 
 Branch `supervision/004`, commit `4348597`. Date: 2026-12-29. Three small fixes; the design is sound.
 
@@ -30,3 +30,14 @@ Same branch. Add a "Rework 1" section to `REPORT-004.md` with the real command o
 - A suspended owner can still create another business. Decide with plans and billing.
 - Page-level create buttons stay enabled while suspended; the server refuses and the message is clear.
 - Naive timestamp columns across the tenant tables must become `timestamptz` before real data.
+
+## Re-review of Rework 1 — ACCEPTED
+
+Commit `0fec6d5`. Date: 2026-12-29.
+
+- Fresh database: unit 190/190, frontend 69/69, `tsc` clean, builds OK, migration down and up. E2e 168/168 in five runs; the first run had one failure (below).
+- R1 fixed: parallel suspends and reactivates on a running server gave exactly one 200 and one audit entry (10 businesses before the sign-up rate limit stopped my script).
+- R2 fixed: with database UTC and server UTC+2, `createdAt` for business and member is correct to the second.
+- R3 fixed: NUL in search or reason returns 400.
+
+**To fix in the next instruction (T0): the new R1 e2e is flaky.** It failed with `ECONNRESET` in 3 of 14 runs of its file. Parallel supertest requests hit a server that is not listening. Adding `await app.listen(0);` after `await app.init();` in `platform-organizations.e2e-spec.ts` gave 0 failures in 20 runs (tried locally, not committed). The application is not affected.
