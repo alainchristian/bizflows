@@ -67,3 +67,29 @@ Run all checks from INSTRUCTION-001, add a "Rework 1" section to `docs/supervisi
 - Rate-limit counters are held in memory, per server instance.
 - The email migration updates `invitations`, which has forced row-level security. A migration role that is not a superuser would silently update no rows there.
 - Database role passwords are still hard-coded in migrations.
+
+---
+
+# Review of Rework 1
+
+**Verdict: ACCEPTED.** This replaces the REWORK verdict above. `supervision/001` may be merged into `main`.
+
+- Reviewed: `supervision/001` at `1472e75` (implementation `71c0c06`)
+- Environment: Linux, Node 24.24.0, PostgreSQL 16, Redis, fresh database, CI variables. GitHub CI has not run.
+
+| Check | Result |
+|---|---|
+| Backend lint, `tsc --noEmit`, build | Clean |
+| Backend unit tests | 182/182 |
+| Backend e2e, five runs | 144/144 each time |
+| Frontend tests, lint, build | 58/58; no lint errors |
+| Migrations, dependencies, CI file | Unchanged in this rework |
+| R1 last Owner | 60 live races (remove, demote, 4-Owner ring, 3 Owners demoting themselves): an Owner always remained |
+| R1 tests | With the lock temporarily disabled, all three new concurrency tests failed, so they do detect the bug |
+| R2 throttling | Refresh limited at request 61; user stayed signed in; login shows the plain message |
+| R3 Owner invitations | Admin 403 and no Revoke button; Owner 200 |
+
+## Carried into the next instruction
+- When requests fail, the dashboard shows 0.00 everywhere with no error message. Seen while refresh was throttled. The missing error handling predates this branch: `OverviewPage.tsx` has none, and `CustomersPage`, `QuotationsPage` and `InvoicesPage` have no `isError` check either.
+
+The "Before any deployment" list above still applies.
