@@ -36,3 +36,20 @@ Fix: keep the previous figures, visibly marked as updating, until the new ones a
 ## Rules
 Frontend only. No new dependency. No weakened tests. Add a test for each of R1–R6 and R8.
 Update `REPORT-007.md` with a "Rework 1" section and real command output, commit, push, stop.
+
+---
+
+## Re-review of Rework 1 — commit `202c2a4`
+
+**Verdict: ACCEPTED.**
+
+- Frontend: 105 tests (3 runs), lint (5 warnings, none new), build. No backend or dependency change since `37ac2b6`, so the backend results above still stand.
+- R1–R8 confirmed in a browser: failed business list shows an error with Retry; currency resets on business switch and a same-business link still works; days overdue shows "—"; dates present in all three tables; incomplete custom range sends nothing; old figures are marked "Updating" while new ones load; labels readable; zero rows hidden. 390 px has no sideways scroll.
+- Removed test lines are only replaced imports and the search test, which still checks the search text stays out of the URL.
+
+## Found in this round, older than 007 (not Gemini's change here)
+1. **Rwanda and RWF are not offered in "Create your organization".** A business created on screen cannot use RWF as its base currency. Earlier reviews created businesses through the API and missed this.
+2. **Creating a second business switches back to the first one** (`OrgSwitcher` sees a stale list before it is refetched). The same pattern is likely in invitation acceptance.
+
+## Minor, carried over
+If a dashboard currency change fails, the whole dashboard shows the error and Retry repeats the same currency; leaving the page resets it.
