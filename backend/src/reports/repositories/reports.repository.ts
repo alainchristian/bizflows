@@ -383,7 +383,7 @@ export class ReportsRepository {
        INNER JOIN customers c ON c.id = i.customer_id AND c.organization_id = $1
        WHERE ${clause}
        GROUP BY i.customer_id, c.name
-       ORDER BY total_amount DESC, c.name ASC
+       ORDER BY total_amount DESC, c.name ASC, i.customer_id ASC
        LIMIT $${params.length}`,
       params,
     );
@@ -441,7 +441,7 @@ export class ReportsRepository {
        FROM invoices i
        INNER JOIN customers c ON c.id = i.customer_id AND c.organization_id = $1
        WHERE ${clause}
-       ORDER BY COALESCE(i.sent_at, i.created_at) DESC, i.number DESC
+       ORDER BY COALESCE(i.sent_at, i.created_at) DESC, i.number DESC, i.id ASC
        LIMIT $${pagedParams.length - 1} OFFSET $${pagedParams.length}`,
       pagedParams,
     );
@@ -592,7 +592,7 @@ export class ReportsRepository {
        INNER JOIN customers c ON c.id = i.customer_id AND c.organization_id = $1
        WHERE ${where}
        GROUP BY i.id, i.number_prefix, i.number, i.customer_id, c.name, i.status, i.sent_at, i.created_at
-       ORDER BY COALESCE(i.sent_at, i.created_at) DESC, i.number DESC
+       ORDER BY COALESCE(i.sent_at, i.created_at) DESC, i.number DESC, i.id ASC
        LIMIT $${pagedParams.length - 1} OFFSET $${pagedParams.length}`,
       pagedParams,
     );
@@ -810,7 +810,7 @@ export class ReportsRepository {
        INNER JOIN customers c ON c.id = p.customer_id AND c.organization_id = $1
        WHERE ${clause}
        GROUP BY p.customer_id, c.name
-       ORDER BY net_collected DESC, c.name ASC
+       ORDER BY net_collected DESC, c.name ASC, p.customer_id ASC
        LIMIT $${params.length}`,
       params,
     );
@@ -876,7 +876,7 @@ export class ReportsRepository {
        INNER JOIN invoices i ON i.id = p.invoice_id AND i.organization_id = $1
        INNER JOIN customers c ON c.id = p.customer_id AND c.organization_id = $1
        WHERE ${clause}
-       ORDER BY p.paid_at DESC, p.created_at DESC
+       ORDER BY p.paid_at DESC, p.created_at DESC, p.id ASC
        LIMIT $${pagedParams.length - 1} OFFSET $${pagedParams.length}`,
       pagedParams,
     );
@@ -1069,7 +1069,7 @@ export class ReportsRepository {
          COALESCE(SUM(CASE WHEN aging_bucket = 'days_90_plus' THEN outstanding_amount ELSE 0 END), 0) AS days_90_plus
        FROM open_receivables
        GROUP BY customer_id, customer_name
-       ORDER BY outstanding_amount DESC, customer_name ASC`,
+       ORDER BY outstanding_amount DESC, customer_name ASC, customer_id ASC`,
       params,
     );
 
@@ -1152,7 +1152,7 @@ export class ReportsRepository {
          days_overdue,
          aging_bucket
        FROM open_receivables
-       ORDER BY days_overdue DESC, outstanding_amount DESC
+       ORDER BY days_overdue DESC, outstanding_amount DESC, invoice_id ASC
        LIMIT $${pagedParams.length - 1} OFFSET $${pagedParams.length}`,
       pagedParams,
     );
@@ -1346,7 +1346,7 @@ export class ReportsRepository {
       `${cte}
        SELECT *
        FROM customer_metrics
-       ORDER BY ${sortColumn} ${dir} NULLS LAST, customer_name ASC
+       ORDER BY ${sortColumn} ${dir} NULLS LAST, customer_name ASC, customer_id ASC
        LIMIT $${pagedParams.length - 1} OFFSET $${pagedParams.length}`,
       pagedParams,
     );

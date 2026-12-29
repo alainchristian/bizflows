@@ -1,6 +1,7 @@
 import { Button, Callout } from '@radix-ui/themes'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { listMyOrganizations } from '../../features/organizations/api.ts'
 import { acceptInvitation } from '../../features/team/api.ts'
 import { ApiError } from '../../lib/api.ts'
 import { useAuthStore } from '../../stores/auth-store.ts'
@@ -18,8 +19,15 @@ export function InvitationAcceptPage() {
   const mutation = useMutation({
     mutationFn: () => acceptInvitation(id!),
     onSuccess: async (membership) => {
+      try {
+        await queryClient.fetchQuery({
+          queryKey: ['organizations'],
+          queryFn: listMyOrganizations,
+        })
+      } catch {
+        await queryClient.invalidateQueries({ queryKey: ['organizations'] })
+      }
       setCurrentOrganizationId(membership.organizationId)
-      await queryClient.invalidateQueries({ queryKey: ['organizations'] })
       navigate('/account')
     },
   })

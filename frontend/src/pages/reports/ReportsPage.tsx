@@ -6,6 +6,7 @@ import { PageHeader } from '../../components/PageHeader.tsx'
 import { QueryErrorBanner } from '../../components/QueryErrorBanner.tsx'
 import { useCurrentOrganizationRole } from '../../features/organizations/use-current-org-role.ts'
 import {
+  exportReportCsv,
   getCollectionsReport,
   getCustomerPerformanceReport,
   getReceivablesAgingReport,
@@ -15,6 +16,7 @@ import {
   type CustomerSortBy,
   type PaginationMeta,
   type ReportDatePreset,
+  type ReportExportType,
   type SortDirection,
 } from '../../features/reports/api.ts'
 import { formatReportLabel, formatReportMoney, formatUtcDate } from '../../lib/report-money.ts'
@@ -161,6 +163,8 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
   const [customerSortBy, setCustomerSortBy] = useState<CustomerSortBy>('totalInvoiced')
   const [customerSortDir, setCustomerSortDir] = useState<SortDirection>('desc')
   const [page, setPage] = useState(1)
+  const [exportingType, setExportingType] = useState<ReportExportType | null>(null)
+  const [exportError, setExportError] = useState<string | null>(null)
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -289,13 +293,79 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
 
   const selectedCurrency = currencyCode || activeMeta?.currencyCode || ''
 
+  const handleExport = async (type: ReportExportType) => {
+    setExportingType(type)
+    setExportError(null)
+    try {
+      const params =
+        type === 'receivables' || type === 'receivables_aging'
+          ? {
+              asOf: asOf || undefined,
+              currencyCode: currencyCode || undefined,
+            }
+          : type === 'customers'
+            ? {
+                ...dateParams,
+                currencyCode: currencyCode || undefined,
+                search: customerSearch.trim() || undefined,
+                sortBy: customerSortBy,
+                sortDir: customerSortDir,
+              }
+            : {
+                ...dateParams,
+                currencyCode: currencyCode || undefined,
+              }
+      await exportReportCsv(type, params)
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Could not export CSV')
+    } finally {
+      setExportingType(null)
+    }
+  }
+
   return (
     <div className="min-w-0 space-y-6">
       <PageHeader
         eyebrow="Finance"
         title="Reports"
         description="Revenue, collections, receivables aging, customer performance, and tax summaries. All dates are in UTC."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {activeTab === 'receivables' ? (
+              <>
+                <Button
+                  variant="soft"
+                  disabled={exportingType !== null}
+                  onClick={() => void handleExport('receivables')}
+                >
+                  {exportingType === 'receivables' ? 'Exporting...' : 'Export invoices CSV'}
+                </Button>
+                <Button
+                  variant="soft"
+                  disabled={exportingType !== null}
+                  onClick={() => void handleExport('receivables_aging')}
+                >
+                  {exportingType === 'receivables_aging' ? 'Exporting...' : 'Export aging CSV'}
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="soft"
+                disabled={exportingType !== null || isCustomRangeIncomplete}
+                onClick={() => void handleExport(activeTab)}
+              >
+                {exportingType === activeTab ? 'Exporting...' : 'Export CSV'}
+              </Button>
+            )}
+          </div>
+        }
       />
+
+      {exportError ? (
+        <Callout.Root color="red" role="alert">
+          <Callout.Text>{exportError}</Callout.Text>
+        </Callout.Root>
+      ) : null}
 
       {/* Tabs */}
       <div

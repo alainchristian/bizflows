@@ -8,10 +8,18 @@ export const createOrganizationSchema = z.object({
 
 export type CreateOrganizationValues = z.infer<typeof createOrganizationSchema>
 
-// A small curated list is enough for MVP -- this is not meant to be an
-// exhaustive ISO 3166-1 list, just enough to unblock onboarding without
-// free-text country/currency codes the backend would reject.
+// Curated country list (Rwanda first, then regional East/Central/Southern Africa
+// and international markets). Nothing is preselected in forms.
 export const COUNTRY_OPTIONS = [
+  { code: 'RW', label: 'Rwanda' },
+  { code: 'UG', label: 'Uganda' },
+  { code: 'TZ', label: 'Tanzania' },
+  { code: 'BI', label: 'Burundi' },
+  { code: 'CD', label: 'Democratic Republic of the Congo' },
+  { code: 'SS', label: 'South Sudan' },
+  { code: 'ET', label: 'Ethiopia' },
+  { code: 'ZM', label: 'Zambia' },
+  { code: 'KE', label: 'Kenya' },
   { code: 'US', label: 'United States' },
   { code: 'GB', label: 'United Kingdom' },
   { code: 'CA', label: 'Canada' },
@@ -26,11 +34,19 @@ export const COUNTRY_OPTIONS = [
   { code: 'SG', label: 'Singapore' },
   { code: 'AE', label: 'United Arab Emirates' },
   { code: 'ZA', label: 'South Africa' },
-  { code: 'KE', label: 'Kenya' },
   { code: 'NG', label: 'Nigeria' },
 ]
 
 export const CURRENCY_OPTIONS = [
+  { code: 'RWF', label: 'RWF - Rwandan Franc' },
+  { code: 'UGX', label: 'UGX - Ugandan Shilling' },
+  { code: 'TZS', label: 'TZS - Tanzanian Shilling' },
+  { code: 'BIF', label: 'BIF - Burundian Franc' },
+  { code: 'CDF', label: 'CDF - Congolese Franc' },
+  { code: 'SSP', label: 'SSP - South Sudanese Pound' },
+  { code: 'ETB', label: 'ETB - Ethiopian Birr' },
+  { code: 'ZMW', label: 'ZMW - Zambian Kwacha' },
+  { code: 'KES', label: 'KES - Kenyan Shilling' },
   { code: 'USD', label: 'USD - US Dollar' },
   { code: 'GBP', label: 'GBP - British Pound' },
   { code: 'CAD', label: 'CAD - Canadian Dollar' },
@@ -40,6 +56,5 @@ export const CURRENCY_OPTIONS = [
   { code: 'SGD', label: 'SGD - Singapore Dollar' },
   { code: 'AED', label: 'AED - UAE Dirham' },
   { code: 'ZAR', label: 'ZAR - South African Rand' },
-  { code: 'KES', label: 'KES - Kenyan Shilling' },
   { code: 'NGN', label: 'NGN - Nigerian Naira' },
 ]

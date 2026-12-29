@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Controller, useForm } from 'react-hook-form'
 import { useNavigate } from 'react-router-dom'
 import { PageHeader } from '../../components/PageHeader.tsx'
-import { createOrganization } from '../../features/organizations/api.ts'
+import { createOrganization, type OrganizationSummary } from '../../features/organizations/api.ts'
 import {
   COUNTRY_OPTIONS,
   createOrganizationSchema,
@@ -34,6 +34,10 @@ export function CreateOrganizationPage() {
   const mutation = useMutation({
     mutationFn: createOrganization,
     onSuccess: async (organization) => {
+      queryClient.setQueryData<OrganizationSummary[]>(['organizations'], (prev) => {
+        if (!prev) return [organization]
+        return prev.some((o) => o.id === organization.id) ? prev : [...prev, organization]
+      })
       setCurrentOrganizationId(organization.id)
       await queryClient.invalidateQueries({ queryKey: ['organizations'] })
       navigate('/account')

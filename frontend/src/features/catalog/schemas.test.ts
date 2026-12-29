@@ -11,6 +11,10 @@ describe('toPriceAmount', () => {
   it('rounds away floating-point noise', () => {
     expect(toPriceAmount('19.9')).toBe(1990)
   })
+
+  it('stores RWF major-unit prices as integer hundredths (5000 -> 500000)', () => {
+    expect(toPriceAmount('5000')).toBe(500000)
+  })
 })
 
 describe('fromPriceAmount', () => {
