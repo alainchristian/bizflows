@@ -80,4 +80,13 @@ describe('roleHasPermission', () => {
       true,
     );
   });
+
+  it('grants owner and admin reporting view/export permissions, and denies members', () => {
+    expect(roleHasPermission(MembershipRole.OWNER, Permission.REPORTS_VIEW)).toBe(true);
+    expect(roleHasPermission(MembershipRole.OWNER, Permission.REPORTS_EXPORT)).toBe(true);
+    expect(roleHasPermission(MembershipRole.ADMIN, Permission.REPORTS_VIEW)).toBe(true);
+    expect(roleHasPermission(MembershipRole.ADMIN, Permission.REPORTS_EXPORT)).toBe(true);
+    expect(roleHasPermission(MembershipRole.MEMBER, Permission.REPORTS_VIEW)).toBe(false);
+    expect(roleHasPermission(MembershipRole.MEMBER, Permission.REPORTS_EXPORT)).toBe(false);
+  });
 });

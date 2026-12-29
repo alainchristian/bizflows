@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ReportsCacheService } from '../../common/cache/reports-cache.service.js';
 import { SystemDataSourceService } from '../../common/database/system-data-source.service.js';
 
 interface EligibleInvoiceRow {
@@ -26,9 +27,13 @@ interface EligibleInvoiceRow {
 export class OverdueInvoicesService {
   private readonly logger = new Logger(OverdueInvoicesService.name);
 
-  constructor(private readonly systemDataSource: SystemDataSourceService) {}
+  constructor(
+    private readonly systemDataSource: SystemDataSourceService,
+    @Optional() private readonly reportsCache?: ReportsCacheService,
+  ) {}
 
   async run(): Promise<{ transitionedIds: string[] }> {
+    const affectedOrgIds = new Set<string>();
     const transitionedIds = await this.systemDataSource.transaction(async (query) => {
       // FOR UPDATE SKIP LOCKED: if a second worker (or a second overlapping
       // tick of this same job) runs concurrently, it locks and processes a
@@ -61,12 +66,16 @@ export class OverdueInvoicesService {
           ],
         );
         ids.push(invoice.id);
+        affectedOrgIds.add(invoice.organization_id);
       }
       return ids;
     });
 
     if (transitionedIds.length > 0) {
       this.logger.log(`Transitioned ${transitionedIds.length} invoice(s) to overdue`);
+      await Promise.all(
+        Array.from(affectedOrgIds, (orgId) => this.reportsCache?.invalidateOrganization(orgId)),
+      );
     }
     return { transitionedIds };
   }

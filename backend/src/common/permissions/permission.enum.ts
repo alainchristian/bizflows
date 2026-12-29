@@ -63,4 +63,8 @@ export enum Permission {
   PAYMENTS_PAYMENTS_CREATE = 'payments.payments.create',
   /** Refunding a recorded customer payment is an owner/admin financial control point. */
   PAYMENTS_PAYMENTS_REFUND = 'payments.payments.refund',
+
+  /** Management reporting and financial exports are commercially sensitive (owner/admin only). */
+  REPORTS_VIEW = 'reports.reports.view',
+  REPORTS_EXPORT = 'reports.reports.export',
 }

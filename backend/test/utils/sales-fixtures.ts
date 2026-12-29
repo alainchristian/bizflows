@@ -13,14 +13,14 @@ import { TenantFixture } from './tenant-fixtures.js';
 export async function createCustomer(
   app: INestApplication<App>,
   owner: TenantFixture,
-  overrides: { email?: string } = {},
+  overrides: { email?: string; name?: string } = {},
 ) {
   const lead = await request(app.getHttpServer())
     .post('/api/v1/crm/leads')
     .set('Authorization', `Bearer ${owner.accessToken}`)
     .send({
-      fullName: 'Jane Prospect',
-      companyName: 'Acme Co',
+      fullName: overrides.name ?? 'Jane Prospect',
+      companyName: overrides.name ?? 'Acme Co',
       email: overrides.email ?? `customer-${randomUUID()}@example.com`,
     })
     .expect(201);

@@ -74,6 +74,8 @@ const ROLE_PERMISSIONS: Record<MembershipRole, ReadonlySet<Permission>> = {
     Permission.PAYMENTS_PAYMENTS_VIEW,
     Permission.PAYMENTS_PAYMENTS_CREATE,
     Permission.PAYMENTS_PAYMENTS_REFUND,
+    Permission.REPORTS_VIEW,
+    Permission.REPORTS_EXPORT,
   ]),
   [MembershipRole.MEMBER]: new Set([
     Permission.CRM_LEADS_VIEW,

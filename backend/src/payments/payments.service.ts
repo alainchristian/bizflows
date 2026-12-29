@@ -1,5 +1,6 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
+import { ReportsCacheService } from '../common/cache/reports-cache.service.js';
 import { CustomersService } from '../crm/customers.service.js';
 import { InvoiceStatus } from '../invoicing/invoice-status.enum.js';
 import { InvoicesService } from '../invoicing/invoices.service.js';
@@ -31,6 +32,7 @@ export class PaymentsService {
     private readonly customersService: CustomersService,
     private readonly auditService: AuditService,
     @Inject(PAYMENT_PROVIDER) private readonly paymentProvider: PaymentProvider,
+    @Optional() private readonly reportsCache?: ReportsCacheService,
   ) {}
 
   findAll(): Promise<Payment[]> {
@@ -153,6 +155,7 @@ export class PaymentsService {
 
     const newTotalPaid = alreadyPaid + payment.amount;
     await this.invoicesService.applyPaymentReconciliation(invoice.id, newTotalPaid, actorUserId);
+    await this.reportsCache?.invalidateOrganization(invoice.organizationId);
 
     return payment;
   }
@@ -196,6 +199,7 @@ export class PaymentsService {
       .filter((p) => p.status === PaymentStatus.COMPLETED)
       .reduce((sum, p) => sum + p.amount, 0);
     await this.invoicesService.applyPaymentReconciliation(payment.invoiceId, netPaid, actorUserId);
+    await this.reportsCache?.invalidateOrganization(payment.organizationId);
 
     return updated;
   }
