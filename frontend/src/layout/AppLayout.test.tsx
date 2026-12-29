@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Theme } from '@radix-ui/themes'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '../stores/auth-store.ts'
@@ -12,6 +13,12 @@ vi.mock('../features/organizations/api.ts', () => ({
   listMyOrganizations: vi.fn(),
 }))
 
+vi.mock('../features/auth/api.ts', () => ({
+  meRequest: vi.fn(),
+  resendVerificationRequest: vi.fn(),
+}))
+
+import { meRequest, resendVerificationRequest } from '../features/auth/api.ts'
 import { getCurrentOrganization, listMyOrganizations } from '../features/organizations/api.ts'
 
 function renderLayout() {
@@ -36,6 +43,16 @@ function renderLayout() {
 describe('AppLayout suspension banner (T4)', () => {
   beforeEach(() => {
     vi.mocked(getCurrentOrganization).mockReset()
+    vi.mocked(meRequest).mockResolvedValue({
+      id: 'u-1',
+      email: 'jane@acme.test',
+      fullName: 'Jane Doe',
+      emailVerified: true,
+      emailVerifiedAt: '2026-12-01T00:00:00.000Z',
+    })
+    vi.mocked(resendVerificationRequest).mockResolvedValue({
+      message: 'Verification email sent.',
+    })
     vi.mocked(listMyOrganizations).mockResolvedValue([
       {
         id: 'org-1',
@@ -223,5 +240,42 @@ describe('AppLayout suspension banner (T4)', () => {
     renderLayout()
     expect(await screen.findByText('Overview Content')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'Reports' })).not.toBeInTheDocument()
+  })
+
+  it('shows the email verification banner with Resend when emailVerified is false', async () => {
+    vi.mocked(meRequest).mockResolvedValueOnce({
+      id: 'u-1',
+      email: 'jane@acme.test',
+      fullName: 'Jane Doe',
+      emailVerified: false,
+      emailVerifiedAt: null,
+    })
+    vi.mocked(getCurrentOrganization).mockResolvedValue({
+      id: 'org-1',
+      name: 'Acme Studio',
+      countryCode: 'US',
+      baseCurrency: 'USD',
+      timezone: 'UTC',
+      industry: null,
+      status: 'active',
+      settings: {
+        id: 's-1',
+        organizationId: 'org-1',
+        dateFormat: 'YYYY-MM-DD',
+        invoiceNumberPrefix: 'INV-',
+        invoiceNumberNext: 1,
+        taxInclusivePricing: false,
+        logoUrl: null,
+      },
+    })
+
+    renderLayout()
+
+    expect(
+      await screen.findByText(/Please verify your email address/i),
+    ).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Resend' }))
+    expect(await screen.findByText(/Verification email sent\./i)).toBeInTheDocument()
+    expect(resendVerificationRequest).toHaveBeenCalledTimes(1)
   })
 })

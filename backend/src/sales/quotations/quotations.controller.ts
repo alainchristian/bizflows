@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator.js';
+import { EmailVerifiedGuard } from '../../common/guards/email-verified.guard.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { OrganizationContextGuard } from '../../common/guards/organization-context.guard.js';
 import { PermissionGuard } from '../../common/guards/permission.guard.js';
@@ -43,6 +44,7 @@ export class QuotationsController {
     return this.quotationsService.update(id, dto);
   }
 
+  @UseGuards(EmailVerifiedGuard)
   @RequirePermission(Permission.SALES_QUOTATIONS_SEND)
   @Post(':id/send')
   send(@Param('id', ParseUUIDPipe) id: string) {

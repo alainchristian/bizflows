@@ -10,6 +10,7 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { AppModule } from './../src/app.module.js';
+import { verifyUserEmailThroughApi } from './utils/tenant-fixtures.js';
 import { OrganizationContextGuard } from './../src/common/guards/organization-context.guard.js';
 import { OverdueInvoicesService } from './../src/invoicing/jobs/overdue-invoices.service.js';
 import { PlatformDataSourceService } from './../src/platform/platform-data-source.service.js';
@@ -176,6 +177,7 @@ describe('Platform Tenant Directory & Suspension (e2e)', () => {
       .post('/api/v1/auth/register')
       .send({ email, password, fullName: `${orgName} Owner` })
       .expect(201);
+    await verifyUserEmailThroughApi(app, email);
     const accessToken = reg.body.accessToken as string;
     const refreshToken = reg.body.refreshToken as string;
 
@@ -370,6 +372,7 @@ describe('Platform Tenant Directory & Suspension (e2e)', () => {
         .post('/api/v1/auth/register')
         .send({ email: inviteeEmail, password: 'InviteePassword!1', fullName: 'Invitee User' })
         .expect(201);
+      await verifyUserEmailThroughApi(app, inviteeEmail);
       const inviteeToken = inviteeReg.body.accessToken as string;
 
       const invRes = await request(app.getHttpServer())

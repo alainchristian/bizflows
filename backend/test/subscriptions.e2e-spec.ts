@@ -10,6 +10,7 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { AppModule } from './../src/app.module.js';
+import { verifyUserEmailThroughApi } from './utils/tenant-fixtures.js';
 import { OrganizationContextGuard } from './../src/common/guards/organization-context.guard.js';
 import { ALLOW_WHEN_EXPIRED_KEY } from './../src/common/subscription-state.js';
 
@@ -186,6 +187,7 @@ describe('Plans, Trial & Subscriptions (e2e)', () => {
       .post('/api/v1/auth/register')
       .send({ email, password: 'UserSecretPassword!1', fullName: `${prefix} User` })
       .expect(201);
+    await verifyUserEmailThroughApi(app, email);
     return { email, accessToken: res.body.accessToken as string, userId: res.body.user.id as string };
   }
 

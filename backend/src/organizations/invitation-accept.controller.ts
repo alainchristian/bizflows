@@ -1,5 +1,6 @@
 import { Controller, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
+import { EmailVerifiedGuard } from '../common/guards/email-verified.guard.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import type { JwtPayload } from '../common/types/jwt-payload.type.js';
 import { TeamService } from './team.service.js';
@@ -18,6 +19,7 @@ import { TeamService } from './team.service.js';
 export class InvitationAcceptController {
   constructor(private readonly teamService: TeamService) {}
 
+  @UseGuards(EmailVerifiedGuard)
   @Post(':id/accept')
   accept(@CurrentUser() user: JwtPayload, @Param('id', ParseUUIDPipe) id: string) {
     return this.teamService.acceptInvitation(user.sub, user.email, id);

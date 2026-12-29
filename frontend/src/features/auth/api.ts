@@ -36,3 +36,17 @@ export function resetPasswordRequest(input: { token: string; password: string })
     body: input,
   })
 }
+
+export function verifyEmailRequest(input: { token: string }) {
+  return apiRequest<{ message: string }>('/auth/verify-email', {
+    method: 'POST',
+    body: input,
+  })
+}
+
+export function resendVerificationRequest() {
+  return apiRequest<{ message: string }>('/auth/resend-verification', {
+    method: 'POST',
+    auth: true,
+  })
+}

@@ -120,7 +120,7 @@ describe('Password Reset & Auth Action Tokens (e2e)', () => {
     // Verify only SHA-256 hash is stored in DB (never raw token)
     const dataSource = app.get(DataSource);
     const tokenRows = (await dataSource.query(
-      `SELECT token_hash, purpose, used_at FROM auth_action_tokens WHERE user_id = $1`,
+      `SELECT token_hash, purpose, used_at FROM auth_action_tokens WHERE user_id = $1 AND purpose = 'password_reset'`,
       [userId],
     )) as Array<{ token_hash: string; purpose: string; used_at: Date | null }>;
     expect(tokenRows).toHaveLength(1);

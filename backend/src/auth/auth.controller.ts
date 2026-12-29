@@ -19,6 +19,7 @@ import { LoginDto } from './dto/login.dto.js';
 import { RefreshDto } from './dto/refresh.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
+import { VerifyEmailDto } from './dto/verify-email.dto.js';
 
 @Controller('auth')
 export class AuthController {
@@ -66,6 +67,22 @@ export class AuthController {
     return this.authService.resetPassword(dto);
   }
 
+  @UseGuards(ThrottlerGuard)
+  @SkipThrottle({ refresh: true })
+  @HttpCode(HttpStatus.OK)
+  @Post('verify-email')
+  verifyEmail(@Body() dto: VerifyEmailDto) {
+    return this.authService.verifyEmail(dto.token);
+  }
+
+  @UseGuards(ThrottlerGuard, JwtAuthGuard)
+  @SkipThrottle({ refresh: true })
+  @HttpCode(HttpStatus.OK)
+  @Post('resend-verification')
+  resendVerification(@CurrentUser() user: JwtPayload) {
+    return this.authService.resendVerification(user.sub);
+  }
+
   @UseGuards(JwtAuthGuard)
   @Get('me')
   async me(@CurrentUser() user: JwtPayload) {
@@ -73,6 +90,12 @@ export class AuthController {
     if (!record) {
       throw new UnauthorizedException('User no longer exists');
     }
-    return { id: record.id, email: record.email, fullName: record.fullName };
+    return {
+      id: record.id,
+      email: record.email,
+      fullName: record.fullName,
+      emailVerified: Boolean(record.emailVerifiedAt),
+      emailVerifiedAt: record.emailVerifiedAt ? record.emailVerifiedAt.toISOString() : null,
+    };
   }
 }

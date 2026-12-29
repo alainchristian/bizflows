@@ -1,6 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { JwtConfigModule } from '../jwt-config.module.js';
 import { MembershipsModule } from '../memberships/memberships.module.js';
+import { EmailVerifiedGuard } from './email-verified.guard.js';
 import { JwtAuthGuard } from './jwt-auth.guard.js';
 import { OrganizationContextGuard } from './organization-context.guard.js';
 import { PermissionGuard } from './permission.guard.js';
@@ -17,7 +18,7 @@ import { PermissionGuard } from './permission.guard.js';
 @Global()
 @Module({
   imports: [JwtConfigModule, MembershipsModule],
-  providers: [JwtAuthGuard, OrganizationContextGuard, PermissionGuard],
-  exports: [JwtAuthGuard, OrganizationContextGuard, PermissionGuard],
+  providers: [JwtAuthGuard, OrganizationContextGuard, PermissionGuard, EmailVerifiedGuard],
+  exports: [JwtAuthGuard, OrganizationContextGuard, PermissionGuard, EmailVerifiedGuard],
 })
 export class CommonGuardsModule {}

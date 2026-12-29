@@ -25,7 +25,10 @@ export interface AuthTokens {
 }
 
 export interface AuthResult extends AuthTokens {
-  user: Pick<User, 'id' | 'email' | 'fullName'>;
+  user: Pick<User, 'id' | 'email' | 'fullName'> & {
+    emailVerified: boolean;
+    emailVerifiedAt: string | null;
+  };
 }
 
 const PASSWORD_SALT_ROUNDS = 10;
@@ -33,6 +36,7 @@ const PASSWORD_SALT_ROUNDS = 10;
 export const FORGOT_PASSWORD_RESPONSE_MESSAGE =
   'If an account with that email exists, a password reset link has been sent.';
 export const INVALID_RESET_TOKEN_MESSAGE = 'Invalid or expired password reset link';
+export const INVALID_VERIFICATION_TOKEN_MESSAGE = 'Invalid or expired email verification link';
 
 @Injectable()
 export class AuthService {
@@ -59,6 +63,9 @@ export class AuthService {
       passwordHash,
       fullName: dto.fullName,
     });
+
+    // Send verification email; a mail failure must never fail or undo registration.
+    await this.sendVerificationEmailSafely(user);
 
     return this.buildAuthResult(user);
   }
@@ -134,6 +141,63 @@ export class AuthService {
     return { message: 'Your password has been reset. You can now log in.' };
   }
 
+  async verifyEmail(token: string): Promise<{ message: string }> {
+    const consumed = await this.authActionTokensService.consumeToken(
+      token,
+      AuthActionTokenPurpose.EMAIL_VERIFICATION,
+    );
+    if (!consumed) {
+      throw new BadRequestException(INVALID_VERIFICATION_TOKEN_MESSAGE);
+    }
+
+    await this.usersService.markEmailVerified(consumed.userId);
+    return { message: 'Your email address has been verified.' };
+  }
+
+  async resendVerification(userId: string): Promise<{ message: string }> {
+    const user = await this.usersService.findById(userId);
+    if (!user) {
+      throw new UnauthorizedException('User no longer exists');
+    }
+    if (user.emailVerifiedAt) {
+      return { message: 'Your email address is already verified.' };
+    }
+
+    const { rawToken } = await this.authActionTokensService.issueToken(
+      user.id,
+      AuthActionTokenPurpose.EMAIL_VERIFICATION,
+    );
+    await this.sendVerificationMail(user, rawToken);
+    return { message: 'Verification email sent.' };
+  }
+
+  private async sendVerificationEmailSafely(user: User): Promise<void> {
+    try {
+      const { rawToken } = await this.authActionTokensService.issueToken(
+        user.id,
+        AuthActionTokenPurpose.EMAIL_VERIFICATION,
+      );
+      await this.sendVerificationMail(user, rawToken);
+    } catch (err) {
+      // Never log the verification link or token, and never fail registration.
+      const reason = err instanceof Error ? err.message : 'unknown error';
+      this.logger.error(`Failed to send verification email: ${reason}`);
+    }
+  }
+
+  private async sendVerificationMail(user: User, rawToken: string): Promise<void> {
+    const verifyLink = `${this.getAppBaseUrl()}/verify-email#${rawToken}`;
+    await this.emailProvider.send({
+      to: user.email,
+      subject: 'Verify your BizFlow email address',
+      text:
+        `Hi ${user.fullName},\n\n` +
+        `Please verify your email address within 24 hours using the link below:\n\n` +
+        `${verifyLink}\n\n` +
+        `If you did not create a BizFlow account, you can safely ignore this email.`,
+    });
+  }
+
   private async deliverPasswordResetEmail(email: string): Promise<void> {
     try {
       const user = await this.usersService.findByEmail(email);
@@ -172,7 +236,13 @@ export class AuthService {
     const tokens = await this.issueTokens(user);
     return {
       ...tokens,
-      user: { id: user.id, email: user.email, fullName: user.fullName },
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.fullName,
+        emailVerified: Boolean(user.emailVerifiedAt),
+        emailVerifiedAt: user.emailVerifiedAt ? user.emailVerifiedAt.toISOString() : null,
+      },
     };
   }
 
