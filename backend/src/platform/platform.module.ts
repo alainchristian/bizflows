@@ -7,6 +7,8 @@ import { PlatformAuditService } from './platform-audit.service.js';
 import { PlatformAuthController } from './platform-auth.controller.js';
 import { PlatformAuthService } from './platform-auth.service.js';
 import { PlatformDataSourceService } from './platform-data-source.service.js';
+import { PlatformOrganizationsController } from './platform-organizations.controller.js';
+import { PlatformOrganizationsService } from './platform-organizations.service.js';
 
 /**
  * Isolated platform-administration module.
@@ -16,11 +18,16 @@ import { PlatformDataSourceService } from './platform-data-source.service.js';
  */
 @Module({
   imports: [JwtModule.register({})],
-  controllers: [PlatformAuthController, PlatformAuditController],
+  controllers: [
+    PlatformAuthController,
+    PlatformAuditController,
+    PlatformOrganizationsController,
+  ],
   providers: [
     PlatformDataSourceService,
     PlatformAuditService,
     PlatformAuthService,
+    PlatformOrganizationsService,
     PlatformAuthGuard,
     PlatformPermissionGuard,
   ],

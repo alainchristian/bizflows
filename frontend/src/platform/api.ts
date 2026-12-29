@@ -109,3 +109,98 @@ export function listPlatformAuditLogs(params: { page?: number; pageSize?: number
     },
   )
 }
+
+export type OrganizationStatusValue = 'active' | 'suspended'
+
+export interface PlatformOrganizationItem {
+  id: string
+  name: string
+  countryCode: string
+  baseCurrency: string
+  timezone: string
+  industry: string | null
+  createdAt: string
+  status: OrganizationStatusValue
+  memberCount: number
+  ownerName: string | null
+  ownerEmail: string | null
+}
+
+export interface PlatformOrganizationMember {
+  userId: string
+  fullName: string
+  email: string
+  role: string
+  createdAt: string
+}
+
+export interface PlatformOrganizationDetail extends PlatformOrganizationItem {
+  suspendedReason: string | null
+  suspendedAt: string | null
+  members: PlatformOrganizationMember[]
+}
+
+export interface PlatformOrganizationsResponse {
+  data: PlatformOrganizationItem[]
+  pagination: {
+    page: number
+    pageSize: number
+    total: number
+    totalPages: number
+  }
+  summary: {
+    totalOrganizations: number
+    suspendedOrganizations: number
+  }
+}
+
+export function listPlatformOrganizations(
+  params: {
+    page?: number
+    pageSize?: number
+    search?: string
+    status?: OrganizationStatusValue
+  } = {},
+) {
+  const qs = new URLSearchParams()
+  if (params.page !== undefined) qs.set('page', String(params.page))
+  if (params.pageSize !== undefined) qs.set('pageSize', String(params.pageSize))
+  if (params.search && params.search.trim().length > 0) qs.set('search', params.search.trim())
+  if (params.status) qs.set('status', params.status)
+  const query = qs.toString()
+  return platformApiRequest<PlatformOrganizationsResponse>(
+    `/platform/organizations${query ? `?${query}` : ''}`,
+    {
+      method: 'GET',
+      auth: true,
+    },
+  )
+}
+
+export function getPlatformOrganization(id: string) {
+  return platformApiRequest<PlatformOrganizationDetail>(`/platform/organizations/${id}`, {
+    method: 'GET',
+    auth: true,
+  })
+}
+
+export function suspendPlatformOrganization(id: string, reason: string) {
+  return platformApiRequest<PlatformOrganizationDetail>(
+    `/platform/organizations/${id}/suspend`,
+    {
+      method: 'POST',
+      body: { reason },
+      auth: true,
+    },
+  )
+}
+
+export function reactivatePlatformOrganization(id: string) {
+  return platformApiRequest<PlatformOrganizationDetail>(
+    `/platform/organizations/${id}/reactivate`,
+    {
+      method: 'POST',
+      auth: true,
+    },
+  )
+}

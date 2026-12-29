@@ -3,6 +3,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { In } from 'typeorm';
 import { MembershipRole } from '../common/memberships/membership-role.enum.js';
 import { MembershipsService } from '../common/memberships/memberships.service.js';
+import { getOrganizationStatus } from '../common/organization-status.js';
 import { TenantContextStore } from '../common/tenant-context/tenant-context.store.js';
 import { CreateOrganizationDto } from './dto/create-organization.dto.js';
 import { UpdateOrganizationSettingsDto } from './dto/update-organization-settings.dto.js';
@@ -100,7 +101,11 @@ export class OrganizationsService {
     }
 
     const settings = await this.organizationSettings.findForCurrentOrganization();
-    return { ...organization, settings };
+    const status = await getOrganizationStatus(
+      this.tenantContext.manager,
+      organizationId,
+    );
+    return { ...organization, settings, status };
   }
 
   /** See OrganizationSettingsRepository.reserveNextInvoiceNumber and docs/architecture/invoicing.md. */

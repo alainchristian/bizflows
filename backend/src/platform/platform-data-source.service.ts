@@ -1,6 +1,6 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { DataSource, EntityTarget, ObjectLiteral, Repository } from 'typeorm';
+import { DataSource, EntityManager, EntityTarget, ObjectLiteral, Repository } from 'typeorm';
 import { PlatformAuditLog } from './entities/platform-audit-log.entity.js';
 import { PlatformUser } from './entities/platform-user.entity.js';
 
@@ -42,5 +42,9 @@ export class PlatformDataSourceService implements OnModuleInit, OnModuleDestroy 
 
   query<T = unknown>(sql: string, params?: unknown[]): Promise<T> {
     return this.dataSource.query(sql, params) as Promise<T>;
+  }
+
+  transaction<T>(runInTransaction: (manager: EntityManager) => Promise<T>): Promise<T> {
+    return this.dataSource.transaction(runInTransaction);
   }
 }

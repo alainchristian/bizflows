@@ -25,6 +25,7 @@ export interface CurrentOrganization {
   baseCurrency: string
   timezone: string
   industry: string | null
+  status?: 'active' | 'suspended'
   settings: OrganizationSettings
 }
 

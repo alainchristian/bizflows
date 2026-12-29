@@ -8,6 +8,10 @@ import {
 } from '@nestjs/common';
 import { isUUID } from 'class-validator';
 import { MembershipsService } from '../memberships/memberships.service.js';
+import {
+  assertOrganizationNotSuspended,
+  isReadOnlyHttpMethod,
+} from '../organization-status.js';
 import { TenantContextStore } from '../tenant-context/tenant-context.store.js';
 import { AuthenticatedRequest } from '../types/authenticated-request.type.js';
 
@@ -50,6 +54,11 @@ export class OrganizationContextGuard implements CanActivate {
       : await this.resolveDefault(userId);
 
     await this.tenantContext.setOrganizationId(organizationId);
+
+    if (!isReadOnlyHttpMethod(request.method)) {
+      await assertOrganizationNotSuspended(this.tenantContext.manager, organizationId);
+    }
+
     return true;
   }
 

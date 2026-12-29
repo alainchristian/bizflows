@@ -133,12 +133,15 @@ describe('Platform Identity & Isolation (e2e)', () => {
       expect(columnUpdatePrivs.map((r) => r.column_name)).toEqual(['last_login_at']);
     });
 
-    it('denies bizflow_platform SELECT on tenant tables (invoices, customers, organizations, users)', async () => {
-      for (const table of ['invoices', 'customers', 'organizations', 'users']) {
+    it('denies bizflow_platform SELECT on tenant business tables and sensitive user columns', async () => {
+      for (const table of ['invoices', 'customers', 'payments']) {
         await expect(
           platformDataSource.query(`SELECT 1 FROM "${table}" LIMIT 1`),
         ).rejects.toThrow(/permission denied/i);
       }
+      await expect(
+        platformDataSource.query('SELECT password_hash FROM "users" LIMIT 1'),
+      ).rejects.toThrow(/permission denied/i);
     });
 
     it('rejects UPDATE and DELETE on platform_audit_logs via trigger', async () => {
