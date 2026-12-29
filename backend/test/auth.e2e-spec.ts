@@ -214,7 +214,10 @@ describe('Auth (e2e)', () => {
       })
         .overrideProvider(getOptionsToken())
         .useValue({
-          throttlers: [{ name: 'auth', ttl: 60_000, limit: 3 }],
+          throttlers: [
+            { name: 'auth', ttl: 60_000, limit: 3 },
+            { name: 'refresh', ttl: 60_000, limit: 5 },
+          ],
         })
         .compile();
 
@@ -246,6 +249,22 @@ describe('Auth (e2e)', () => {
       await request(throttledApp.getHttpServer())
         .post('/api/v1/auth/login')
         .send({ email, password: 'wrong-password' })
+        .expect(429);
+    });
+
+    it('applies a separate, higher rate limit to /auth/refresh independent of /auth/login (R2)', async () => {
+      // Even though /auth/login is already throttled above (limit 3), /auth/refresh
+      // has its own bucket and higher limit (5).
+      for (let i = 0; i < 5; i++) {
+        await request(throttledApp.getHttpServer())
+          .post('/api/v1/auth/refresh')
+          .send({ refreshToken: 'not-a-valid-token' })
+          .expect(401);
+      }
+
+      await request(throttledApp.getHttpServer())
+        .post('/api/v1/auth/refresh')
+        .send({ refreshToken: 'not-a-valid-token' })
         .expect(429);
     });
   });

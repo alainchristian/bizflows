@@ -26,6 +26,19 @@ export class MembershipsService {
     return this.tenantContext.getRepository(Membership);
   }
 
+  /**
+   * Acquires a transaction-scoped advisory lock keyed on the organization so
+   * concurrent owner mutations (demote/remove/accept) serialize cleanly and
+   * cannot race past last-owner protection. Released automatically on commit
+   * or rollback.
+   */
+  async lockOrganization(organizationId: string): Promise<void> {
+    await this.tenantContext.manager.query(
+      'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+      [organizationId],
+    );
+  }
+
   findMembership(userId: string, organizationId: string): Promise<Membership | null> {
     return this.repository.findOne({ where: { userId, organizationId } });
   }

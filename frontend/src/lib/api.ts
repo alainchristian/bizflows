@@ -3,6 +3,9 @@ import { useOrganizationStore } from '../stores/organization-store.ts'
 
 const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:3000/api/v1'
 
+export const RATE_LIMIT_MESSAGE = 'Too many attempts. Please wait a minute and try again.'
+const TRANSIENT_REFRESH_MESSAGE = 'Could not verify your session right now. Please try again.'
+
 export class ApiError extends Error {
   readonly status: number
 
@@ -20,14 +23,19 @@ interface RequestOptions {
   org?: boolean
 }
 
-let inflightRefresh: Promise<string | null> | null = null
+type RefreshResult =
+  | { status: 'ok'; accessToken: string }
+  | { status: 'rejected' }
+  | { status: 'transient'; httpStatus: number; message: string }
 
-async function refreshAccessToken(): Promise<string | null> {
+let inflightRefresh: Promise<RefreshResult> | null = null
+
+async function refreshAccessToken(): Promise<RefreshResult> {
   if (inflightRefresh) return inflightRefresh
 
-  inflightRefresh = (async () => {
+  inflightRefresh = (async (): Promise<RefreshResult> => {
     const refreshToken = useAuthStore.getState().refreshToken
-    if (!refreshToken) return null
+    if (!refreshToken) return { status: 'rejected' }
 
     try {
       const res = await fetch(`${API_URL}/auth/refresh`, {
@@ -35,7 +43,15 @@ async function refreshAccessToken(): Promise<string | null> {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refreshToken }),
       })
-      if (!res.ok) return null
+      if (res.status === 400 || res.status === 401 || res.status === 403) {
+        return { status: 'rejected' }
+      }
+      if (res.status === 429) {
+        return { status: 'transient', httpStatus: 429, message: RATE_LIMIT_MESSAGE }
+      }
+      if (!res.ok) {
+        return { status: 'transient', httpStatus: res.status, message: TRANSIENT_REFRESH_MESSAGE }
+      }
       const data = (await res.json()) as {
         user?: AuthUser
         accessToken: string
@@ -43,15 +59,15 @@ async function refreshAccessToken(): Promise<string | null> {
       }
       const existingUser = useAuthStore.getState().user
       const user = data.user ?? existingUser
-      if (!user) return null
+      if (!user) return { status: 'rejected' }
       useAuthStore.getState().setAuth({
         accessToken: data.accessToken,
         refreshToken: data.refreshToken,
         user,
       })
-      return data.accessToken
+      return { status: 'ok', accessToken: data.accessToken }
     } catch {
-      return null
+      return { status: 'transient', httpStatus: 0, message: TRANSIENT_REFRESH_MESSAGE }
     } finally {
       inflightRefresh = null
     }
@@ -87,12 +103,14 @@ export async function apiRequest<T>(
   let response = await execute()
 
   if (response.status === 401 && auth) {
-    const newToken = await refreshAccessToken()
-    if (newToken) {
-      response = await execute(newToken)
-    } else {
+    const refresh = await refreshAccessToken()
+    if (refresh.status === 'ok') {
+      response = await execute(refresh.accessToken)
+    } else if (refresh.status === 'rejected') {
       useAuthStore.getState().clearAuth()
       useOrganizationStore.getState().clearCurrentOrganizationId()
+    } else {
+      throw new ApiError(refresh.message, refresh.httpStatus)
     }
   }
 
@@ -103,7 +121,9 @@ export async function apiRequest<T>(
   const payload = text ? JSON.parse(text) : undefined
 
   if (!response.ok) {
-    throw new ApiError(payload?.message ?? response.statusText, response.status)
+    const message =
+      response.status === 429 ? RATE_LIMIT_MESSAGE : (payload?.message ?? response.statusText)
+    throw new ApiError(message, response.status)
   }
 
   return payload as T

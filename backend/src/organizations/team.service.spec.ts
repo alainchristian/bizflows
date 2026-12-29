@@ -11,6 +11,7 @@ import { TeamService } from './team.service.js';
 
 describe('TeamService', () => {
   let membershipsService: {
+    lockOrganization: ReturnType<typeof vi.fn>;
     findMembership: ReturnType<typeof vi.fn>;
     findInOrganization: ReturnType<typeof vi.fn>;
     countOwners: ReturnType<typeof vi.fn>;
@@ -26,6 +27,7 @@ describe('TeamService', () => {
   let invitationsService: {
     createInvitation: ReturnType<typeof vi.fn>;
     listPendingForCurrentOrganization: ReturnType<typeof vi.fn>;
+    findPendingById: ReturnType<typeof vi.fn>;
     revoke: ReturnType<typeof vi.fn>;
     findPendingByIdForEmail: ReturnType<typeof vi.fn>;
     markAccepted: ReturnType<typeof vi.fn>;
@@ -40,6 +42,7 @@ describe('TeamService', () => {
 
   beforeEach(() => {
     membershipsService = {
+      lockOrganization: vi.fn().mockResolvedValue(undefined),
       findMembership: vi.fn(),
       findInOrganization: vi.fn(),
       countOwners: vi.fn(),
@@ -58,6 +61,7 @@ describe('TeamService', () => {
     invitationsService = {
       createInvitation: vi.fn(),
       listPendingForCurrentOrganization: vi.fn(),
+      findPendingById: vi.fn(),
       revoke: vi.fn(),
       findPendingByIdForEmail: vi.fn(),
       markAccepted: vi.fn().mockResolvedValue(undefined),
@@ -193,7 +197,30 @@ describe('TeamService', () => {
         service.acceptInvitation('target-1', 'target@example.com', 'inv-1'),
       ).rejects.toThrow(ForbiddenException);
       expect(tenantContext.setOrganizationId).toHaveBeenCalledWith('org-1');
+      expect(membershipsService.lockOrganization).toHaveBeenCalledWith('org-1');
       expect(membershipsService.createMembership).not.toHaveBeenCalled();
+      expect(auditService.record).not.toHaveBeenCalled();
+    });
+
+    it('forbids a non-owner from revoking an owner invitation (R3)', async () => {
+      invitationsService.findPendingById.mockResolvedValue({
+        id: 'inv-owner',
+        organizationId: 'org-1',
+        email: 'owner2@example.com',
+        role: MembershipRole.OWNER,
+        status: InvitationStatus.PENDING,
+      });
+      membershipsService.findMembership.mockResolvedValue({
+        id: 'm-admin',
+        userId: 'admin-1',
+        organizationId: 'org-1',
+        role: MembershipRole.ADMIN,
+      });
+
+      await expect(service.revokeInvitation('org-1', 'admin-1', 'inv-owner')).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(invitationsService.revoke).not.toHaveBeenCalled();
       expect(auditService.record).not.toHaveBeenCalled();
     });
   });

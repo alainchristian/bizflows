@@ -39,6 +39,8 @@ export default defineConfig({
       // never flake; the dedicated rate-limit E2E test overrides this locally.
       AUTH_THROTTLE_TTL_MS: '60000',
       AUTH_THROTTLE_LIMIT: '1000',
+      AUTH_REFRESH_THROTTLE_TTL_MS: '60000',
+      AUTH_REFRESH_THROTTLE_LIMIT: '1000',
     },
   },
 });

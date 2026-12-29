@@ -5,7 +5,7 @@ import { useForm } from 'react-hook-form'
 import { Link, useNavigate } from 'react-router-dom'
 import { loginRequest } from '../../features/auth/api.ts'
 import { loginSchema, type LoginValues } from '../../features/auth/schemas.ts'
-import { ApiError } from '../../lib/api.ts'
+import { ApiError, RATE_LIMIT_MESSAGE } from '../../lib/api.ts'
 import { useAuthStore } from '../../stores/auth-store.ts'
 
 export function LoginPage() {
@@ -46,7 +46,9 @@ export function LoginPage() {
           <Callout.Root color="red">
             <Callout.Text>
               {mutation.error instanceof ApiError
-                ? mutation.error.message
+                ? mutation.error.status === 429
+                  ? RATE_LIMIT_MESSAGE
+                  : mutation.error.message
                 : 'Something went wrong. Please try again.'}
             </Callout.Text>
           </Callout.Root>

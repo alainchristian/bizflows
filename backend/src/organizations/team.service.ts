@@ -96,7 +96,20 @@ export class TeamService {
     return this.invitationsService.listPendingForCurrentOrganization();
   }
 
-  async revokeInvitation(actorUserId: string, id: string) {
+  async revokeInvitation(organizationId: string, actorUserId: string, id: string) {
+    const pending = await this.invitationsService.findPendingById(id);
+    if (!pending) {
+      throw new NotFoundException('Invitation not found');
+    }
+
+    if (pending.role === MembershipRole.OWNER) {
+      await this.assertActorIsOwner(
+        organizationId,
+        actorUserId,
+        'Only an owner can revoke an owner invitation',
+      );
+    }
+
     const revoked = await this.invitationsService.revoke(id);
     if (!revoked) {
       throw new NotFoundException('Invitation not found');
@@ -128,8 +141,10 @@ export class TeamService {
 
     // Establish organization context for this transaction so RLS permits
     // verifying the inviter's current role and recording the audit log.
-    // If any check below throws, the request transaction rolls back cleanly.
+    // Acquire the per-org advisory lock before reading memberships so a
+    // concurrent demotion of the inviter serializes cleanly.
     await this.tenantContext.setOrganizationId(invitation.organizationId);
+    await this.membershipsService.lockOrganization(invitation.organizationId);
 
     if (invitation.role === MembershipRole.OWNER) {
       const inviterMembership = await this.membershipsService.findMembership(
@@ -178,6 +193,8 @@ export class TeamService {
     membershipId: string,
     role: MembershipRole,
   ) {
+    await this.membershipsService.lockOrganization(organizationId);
+
     const membership = await this.membershipsService.findInOrganization(
       organizationId,
       membershipId,
@@ -226,6 +243,8 @@ export class TeamService {
     actorUserId: string,
     membershipId: string,
   ): Promise<void> {
+    await this.membershipsService.lockOrganization(organizationId);
+
     const membership = await this.membershipsService.findInOrganization(
       organizationId,
       membershipId,

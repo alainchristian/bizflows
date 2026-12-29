@@ -83,7 +83,7 @@ export class TeamController {
   @RequirePermission(Permission.ORGANIZATIONS_MEMBERS_INVITE)
   @Delete('invitations/:id')
   revokeInvitation(@CurrentUser() user: JwtPayload, @Param('id', ParseUUIDPipe) id: string) {
-    return this.teamService.revokeInvitation(user.sub, id);
+    return this.teamService.revokeInvitation(this.organizationId, user.sub, id);
   }
 
   private get organizationId(): string {

@@ -30,7 +30,7 @@ describe('Team & RBAC (e2e)', () => {
         transform: true,
       }),
     );
-    await app.init();
+    await app.listen(0);
   });
 
   afterAll(async () => {
@@ -272,6 +272,134 @@ describe('Team & RBAC (e2e)', () => {
         .post(`/api/v1/invitations/${invite.body.id}/accept`)
         .set('Authorization', `Bearer ${targetUser.accessToken}`)
         .expect(403);
+    });
+
+    it('forbids an Admin from revoking an Owner invitation, while an Owner succeeds (R3)', async () => {
+      const owner = await createOrganizationWithOwner(app);
+      const admin = await inviteAndAcceptMember(app, owner, 'admin');
+
+      const invite = await request(app.getHttpServer())
+        .post('/api/v1/organizations/current/invitations')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ email: `owner-revoke-check-${randomUUID()}@example.com`, role: 'owner' })
+        .expect(201);
+
+      await request(app.getHttpServer())
+        .delete(`/api/v1/organizations/current/invitations/${invite.body.id}`)
+        .set('Authorization', `Bearer ${admin.accessToken}`)
+        .expect(403);
+
+      await request(app.getHttpServer())
+        .delete(`/api/v1/organizations/current/invitations/${invite.body.id}`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(200);
+    });
+  });
+
+  describe('Concurrent last-owner protection (R1)', () => {
+    async function getOwnerMembershipId(owner: TenantFixture): Promise<string> {
+      const res = await request(app.getHttpServer())
+        .get('/api/v1/organizations/current/members')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(200);
+      const members = res.body as Array<{ membershipId: string; userId: string; role: string }>;
+      const found = members.find((m) => m.userId === owner.userId);
+      if (!found) {
+        throw new Error('Expected owner membership in roster');
+      }
+      return found.membershipId;
+    }
+
+    it('keeps at least one Owner when two Owners remove each other concurrently (repeated)', async () => {
+      for (let i = 0; i < 5; i++) {
+        const owner1 = await createOrganizationWithOwner(app);
+        const owner1MembershipId = await getOwnerMembershipId(owner1);
+        const owner2 = await inviteAndAcceptMember(app, owner1, 'owner');
+
+        const [res1, res2] = await Promise.all([
+          request(app.getHttpServer())
+            .delete(`/api/v1/organizations/current/members/${owner2.membershipId}`)
+            .set('Authorization', `Bearer ${owner1.accessToken}`),
+          request(app.getHttpServer())
+            .delete(`/api/v1/organizations/current/members/${owner1MembershipId}`)
+            .set('Authorization', `Bearer ${owner2.accessToken}`),
+        ]);
+
+        // Exactly one succeeds (200); the other must be rejected (400 last-owner or 403 actor removed)
+        const statuses = [res1.status, res2.status].sort((a, b) => a - b);
+        expect(statuses[0]).toBe(200);
+        expect(statuses[1]).toBeGreaterThanOrEqual(400);
+
+        const survivorToken = res1.status === 200 ? owner1.accessToken : owner2.accessToken;
+        const roster = (
+          await request(app.getHttpServer())
+            .get('/api/v1/organizations/current/members')
+            .set('Authorization', `Bearer ${survivorToken}`)
+            .expect(200)
+        ).body as Array<{ role: string }>;
+        expect(roster.filter((m) => m.role === 'owner').length).toBeGreaterThanOrEqual(1);
+      }
+    });
+
+    it('keeps at least one Owner when two Owners demote each other concurrently (repeated)', async () => {
+      for (let i = 0; i < 5; i++) {
+        const owner1 = await createOrganizationWithOwner(app);
+        const owner1MembershipId = await getOwnerMembershipId(owner1);
+        const owner2 = await inviteAndAcceptMember(app, owner1, 'owner');
+
+        const [res1, res2] = await Promise.all([
+          request(app.getHttpServer())
+            .patch(`/api/v1/organizations/current/members/${owner2.membershipId}/role`)
+            .set('Authorization', `Bearer ${owner1.accessToken}`)
+            .send({ role: 'admin' }),
+          request(app.getHttpServer())
+            .patch(`/api/v1/organizations/current/members/${owner1MembershipId}/role`)
+            .set('Authorization', `Bearer ${owner2.accessToken}`)
+            .send({ role: 'admin' }),
+        ]);
+
+        const statuses = [res1.status, res2.status].sort((a, b) => a - b);
+        expect(statuses[0]).toBe(200);
+        expect(statuses[1]).toBeGreaterThanOrEqual(400);
+
+        const roster = (
+          await request(app.getHttpServer())
+            .get('/api/v1/organizations/current/members')
+            .set('Authorization', `Bearer ${owner1.accessToken}`)
+            .expect(200)
+        ).body as Array<{ role: string }>;
+        expect(roster.filter((m) => m.role === 'owner').length).toBeGreaterThanOrEqual(1);
+      }
+    });
+
+    it('keeps at least one Owner when one Owner removes the other while demoting themselves concurrently (repeated)', async () => {
+      for (let i = 0; i < 5; i++) {
+        const owner1 = await createOrganizationWithOwner(app);
+        const owner1MembershipId = await getOwnerMembershipId(owner1);
+        const owner2 = await inviteAndAcceptMember(app, owner1, 'owner');
+
+        const [removeRes, demoteRes] = await Promise.all([
+          request(app.getHttpServer())
+            .delete(`/api/v1/organizations/current/members/${owner2.membershipId}`)
+            .set('Authorization', `Bearer ${owner1.accessToken}`),
+          request(app.getHttpServer())
+            .patch(`/api/v1/organizations/current/members/${owner1MembershipId}/role`)
+            .set('Authorization', `Bearer ${owner1.accessToken}`)
+            .send({ role: 'admin' }),
+        ]);
+
+        const statuses = [removeRes.status, demoteRes.status].sort((a, b) => a - b);
+        expect(statuses[0]).toBe(200);
+        expect(statuses[1]).toBeGreaterThanOrEqual(400);
+
+        const roster = (
+          await request(app.getHttpServer())
+            .get('/api/v1/organizations/current/members')
+            .set('Authorization', `Bearer ${owner1.accessToken}`)
+            .expect(200)
+        ).body as Array<{ role: string }>;
+        expect(roster.filter((m) => m.role === 'owner').length).toBeGreaterThanOrEqual(1);
+      }
     });
   });
 

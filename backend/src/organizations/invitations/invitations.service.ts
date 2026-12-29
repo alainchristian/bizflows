@@ -24,6 +24,10 @@ export class InvitationsService {
     return this.invitationsRepository.listPendingForCurrentOrganization();
   }
 
+  findPendingById(id: string): Promise<Invitation | null> {
+    return this.invitationsRepository.findPendingById(id);
+  }
+
   async revoke(id: string): Promise<Invitation | null> {
     const invitation = await this.invitationsRepository.findPendingById(id);
     if (!invitation) {

@@ -8,7 +8,7 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
-import { ThrottlerGuard } from '@nestjs/throttler';
+import { SkipThrottle, ThrottlerGuard } from '@nestjs/throttler';
 import { UsersService } from '../users/users.service.js';
 import { AuthService } from './auth.service.js';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
@@ -26,12 +26,14 @@ export class AuthController {
   ) {}
 
   @UseGuards(ThrottlerGuard)
+  @SkipThrottle({ refresh: true })
   @Post('register')
   register(@Body() dto: RegisterDto) {
     return this.authService.register(dto);
   }
 
   @UseGuards(ThrottlerGuard)
+  @SkipThrottle({ refresh: true })
   @HttpCode(HttpStatus.OK)
   @Post('login')
   login(@Body() dto: LoginDto) {
@@ -39,6 +41,7 @@ export class AuthController {
   }
 
   @UseGuards(ThrottlerGuard)
+  @SkipThrottle({ auth: true })
   @HttpCode(HttpStatus.OK)
   @Post('refresh')
   refresh(@Body() dto: RefreshDto) {

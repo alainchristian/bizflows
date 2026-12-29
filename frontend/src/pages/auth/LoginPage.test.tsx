@@ -67,4 +67,21 @@ describe('LoginPage', () => {
 
     expect(await screen.findByText('Invalid email or password')).toBeInTheDocument()
   })
+
+  it('shows a user-friendly rate-limit message on 429 instead of raw ThrottlerException text (R2)', async () => {
+    vi.mocked(loginRequest).mockRejectedValue(
+      new ApiError('ThrottlerException: Too Many Requests', 429),
+    )
+
+    renderWithProviders(<LoginPage />)
+
+    await userEvent.type(screen.getByLabelText(/email/i), 'jane@example.com')
+    await userEvent.type(screen.getByLabelText(/password/i), 'wrong-password')
+    await userEvent.click(screen.getByRole('button', { name: /log in/i }))
+
+    expect(
+      await screen.findByText('Too many attempts. Please wait a minute and try again.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/ThrottlerException/i)).not.toBeInTheDocument()
+  })
 })

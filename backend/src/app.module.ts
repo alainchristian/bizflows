@@ -56,6 +56,11 @@ import { UsersModule } from './users/users.module.js';
             ttl: config.get<number>('AUTH_THROTTLE_TTL_MS', 60_000),
             limit: config.get<number>('AUTH_THROTTLE_LIMIT', 10),
           },
+          {
+            name: 'refresh',
+            ttl: config.get<number>('AUTH_REFRESH_THROTTLE_TTL_MS', 60_000),
+            limit: config.get<number>('AUTH_REFRESH_THROTTLE_LIMIT', 60),
+          },
         ],
       }),
     }),

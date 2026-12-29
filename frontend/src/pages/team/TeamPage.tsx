@@ -192,14 +192,16 @@ export function TeamPage() {
                       {invitation.email}{' '}
                       <span className="text-[var(--bf-text-muted)]">({invitation.role})</span>
                     </span>
-                    <Button
-                      variant="soft"
-                      color="gray"
-                      size="1"
-                      onClick={() => revokeMutation.mutate(invitation.id)}
-                    >
-                      Revoke
-                    </Button>
+                    {(invitation.role !== 'owner' || myRole === 'owner') && (
+                      <Button
+                        variant="soft"
+                        color="gray"
+                        size="1"
+                        onClick={() => revokeMutation.mutate(invitation.id)}
+                      >
+                        Revoke
+                      </Button>
+                    )}
                   </li>
                 ))}
               </ul>
