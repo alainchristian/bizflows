@@ -31,3 +31,17 @@ Tests: more than 200 rows with identical sort values, export and on-screen pages
 
 ## Rules
 No new dependency, no migration, no weakened tests, no disabled RLS. Update `REPORT-008.md` with a "Rework 1" section and real command output, commit, push, stop.
+
+---
+
+# Re-review of Rework 1 — commit `a683583`
+
+**Verdict: ACCEPTED.**
+
+- Fresh database, Node 24: tsc, lint, unit 197, e2e 183 (6 runs, three database time zones), migration revert/re-run, build. Frontend 110 tests, build.
+- E1: 40 downloads cancelled mid-file, 40 hung up early and 15 left unread: no connection idle in transaction, API answered in 0.3 s.
+- E2: 30,002 receivables exported in 0.8 s, one row each; 902 customers paged on screen, 902 distinct. Over 50,000 rows returns 400.
+- E3: in a browser all six downloads carry the dated names. E4: no negative days overdue.
+
+## Found during this re-review: fix first in the next instruction
+**N1. Invoice numbers above 9999 are cut off in reports.** `reports.repository.ts` uses `LPAD(i.number::text, 4, '0')`, and PostgreSQL's `LPAD` truncates: 12345 shows as 1234. With 30,002 invoices the CSV had only 9,002 distinct numbers. Affects report screens and exports since Step 11 (older than this branch; earlier reviews missed it). The invoice pages, PDF and emails use `padStart` and are correct.
