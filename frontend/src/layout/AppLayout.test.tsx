@@ -185,4 +185,43 @@ describe('AppLayout suspension banner (T4)', () => {
     expect(await screen.findByText('Overview Content')).toBeInTheDocument()
     expect(screen.queryByText(/trial ends/i)).not.toBeInTheDocument()
   })
+
+  it('shows the Reports navigation item for owners and admins and hides it for members', async () => {
+    vi.mocked(getCurrentOrganization).mockResolvedValue({
+      id: 'org-1',
+      name: 'Acme Studio',
+      countryCode: 'US',
+      baseCurrency: 'USD',
+      timezone: 'UTC',
+      industry: null,
+      status: 'active',
+      settings: {
+        id: 's-1',
+        organizationId: 'org-1',
+        dateFormat: 'YYYY-MM-DD',
+        invoiceNumberPrefix: 'INV-',
+        invoiceNumberNext: 1,
+        taxInclusivePricing: false,
+        logoUrl: null,
+      },
+    })
+
+    const ownerView = renderLayout()
+    expect(await screen.findAllByRole('link', { name: 'Reports' })).not.toHaveLength(0)
+    ownerView.unmount()
+
+    vi.mocked(listMyOrganizations).mockResolvedValue([
+      {
+        id: 'org-1',
+        name: 'Acme Studio',
+        countryCode: 'US',
+        baseCurrency: 'USD',
+        role: 'member',
+      },
+    ])
+
+    renderLayout()
+    expect(await screen.findByText('Overview Content')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Reports' })).not.toBeInTheDocument()
+  })
 })

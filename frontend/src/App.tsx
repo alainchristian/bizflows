@@ -67,6 +67,9 @@ const InvitationAcceptPage = lazy(() =>
 const OverviewPage = lazy(() =>
   import('./pages/OverviewPage.tsx').then((m) => ({ default: m.OverviewPage })),
 )
+const ReportsPage = lazy(() =>
+  import('./pages/reports/ReportsPage.tsx').then((m) => ({ default: m.ReportsPage })),
+)
 const AccountPage = lazy(() =>
   import('./pages/AccountPage.tsx').then((m) => ({ default: m.AccountPage })),
 )
@@ -197,6 +200,7 @@ export function App() {
         <Route element={<RequireAuth />}>
           <Route element={<AppLayout />}>
             <Route path="overview" element={<OverviewPage />} />
+            <Route path="reports" element={<ReportsPage />} />
             <Route path="account" element={<AccountPage />} />
             <Route path="organizations/new" element={<CreateOrganizationPage />} />
             <Route path="team" element={<TeamPage />} />
