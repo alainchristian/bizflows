@@ -38,26 +38,37 @@ describe('OrganizationContextGuard', () => {
   });
 
   describe('with an X-Organization-Id header', () => {
+    const ORG_1 = '11111111-1111-4111-8111-111111111111';
+    const ORG_2 = '22222222-2222-4222-8222-222222222222';
+
+    it('rejects a non-UUID header with 400 BadRequestException before querying the DB', async () => {
+      await expect(
+        guard.canActivate(buildContext({ 'x-organization-id': 'not-a-uuid' }, 'user-1')),
+      ).rejects.toThrow('Invalid X-Organization-Id header');
+      expect(membershipsService.findMembership).not.toHaveBeenCalled();
+      expect(tenantContext.setOrganizationId).not.toHaveBeenCalled();
+    });
+
     it('sets the org context when the user has a membership there', async () => {
       membershipsService.findMembership.mockResolvedValue({
-        organizationId: 'org-1',
+        organizationId: ORG_1,
         role: MembershipRole.OWNER,
       });
 
       const result = await guard.canActivate(
-        buildContext({ 'x-organization-id': 'org-1' }, 'user-1'),
+        buildContext({ 'x-organization-id': ORG_1 }, 'user-1'),
       );
 
       expect(result).toBe(true);
-      expect(membershipsService.findMembership).toHaveBeenCalledWith('user-1', 'org-1');
-      expect(tenantContext.setOrganizationId).toHaveBeenCalledWith('org-1');
+      expect(membershipsService.findMembership).toHaveBeenCalledWith('user-1', ORG_1);
+      expect(tenantContext.setOrganizationId).toHaveBeenCalledWith(ORG_1);
     });
 
     it("rejects the request when the header names an org the user doesn't belong to", async () => {
       membershipsService.findMembership.mockResolvedValue(null);
 
       await expect(
-        guard.canActivate(buildContext({ 'x-organization-id': 'org-2' }, 'user-1')),
+        guard.canActivate(buildContext({ 'x-organization-id': ORG_2 }, 'user-1')),
       ).rejects.toThrow('You do not have access to this organization');
       expect(tenantContext.setOrganizationId).not.toHaveBeenCalled();
     });

@@ -35,6 +35,10 @@ export default defineConfig({
       // Disable background cron ticks during E2E runs (the overdue-job E2E
       // test invokes OverdueInvoicesService directly).
       OVERDUE_CHECK_CRON: '0 0 1 1 *',
+      // High auth rate limit by default so E2E fixtures registering many users
+      // never flake; the dedicated rate-limit E2E test overrides this locally.
+      AUTH_THROTTLE_TTL_MS: '60000',
+      AUTH_THROTTLE_LIMIT: '1000',
     },
   },
 });

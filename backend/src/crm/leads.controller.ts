@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
 import { RequirePermission } from '../common/decorators/require-permission.decorator.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { OrganizationContextGuard } from '../common/guards/organization-context.guard.js';
@@ -26,13 +26,13 @@ export class LeadsController {
 
   @RequirePermission(Permission.CRM_LEADS_VIEW)
   @Get(':id')
-  findById(@Param('id') id: string) {
+  findById(@Param('id', ParseUUIDPipe) id: string) {
     return this.leadsService.findById(id);
   }
 
   @RequirePermission(Permission.CRM_LEADS_CONVERT)
   @Post(':id/convert')
-  convert(@Param('id') id: string) {
+  convert(@Param('id', ParseUUIDPipe) id: string) {
     return this.leadsService.convert(id);
   }
 }

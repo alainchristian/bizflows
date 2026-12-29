@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { RequirePermission } from '../common/decorators/require-permission.decorator.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
@@ -16,14 +16,14 @@ export class CreditNotesController {
 
   @RequirePermission(Permission.INVOICING_CREDIT_NOTES_VIEW)
   @Get()
-  list(@Param('invoiceId') invoiceId: string) {
+  list(@Param('invoiceId', ParseUUIDPipe) invoiceId: string) {
     return this.creditNotesService.listForInvoice(invoiceId);
   }
 
   @RequirePermission(Permission.INVOICING_CREDIT_NOTES_CREATE)
   @Post()
   create(
-    @Param('invoiceId') invoiceId: string,
+    @Param('invoiceId', ParseUUIDPipe) invoiceId: string,
     @Body() dto: CreateCreditNoteDto,
     @CurrentUser() user: JwtPayload,
   ) {

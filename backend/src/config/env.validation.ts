@@ -20,6 +20,8 @@ export const envValidationSchema = Joi.object({
   JWT_REFRESH_SECRET: Joi.string().min(16).required(),
   JWT_ACCESS_EXPIRES_IN_SECONDS: Joi.number().default(15 * 60),
   JWT_REFRESH_EXPIRES_IN_SECONDS: Joi.number().default(7 * 24 * 60 * 60),
+  AUTH_THROTTLE_TTL_MS: Joi.number().integer().positive().default(60_000),
+  AUTH_THROTTLE_LIMIT: Joi.number().integer().positive().default(10),
 
   // Both default to an in-memory driver so CI/unit/e2e tests never need a
   // real S3-compatible endpoint or SMTP server -- see

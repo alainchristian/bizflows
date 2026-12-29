@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AuditModule } from '../audit/audit.module.js';
 import { CommonGuardsModule } from '../common/guards/common-guards.module.js';
 import { MembershipsModule } from '../common/memberships/memberships.module.js';
 import { UsersModule } from '../users/users.module.js';
@@ -12,7 +13,7 @@ import { TeamController } from './team.controller.js';
 import { TeamService } from './team.service.js';
 
 @Module({
-  imports: [MembershipsModule, CommonGuardsModule, UsersModule],
+  imports: [AuditModule, MembershipsModule, CommonGuardsModule, UsersModule],
   controllers: [OrganizationsController, TeamController, InvitationAcceptController],
   providers: [
     OrganizationsService,

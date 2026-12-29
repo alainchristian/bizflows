@@ -6,6 +6,7 @@ import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module.js';
 import { backdateColumn } from './utils/backdate-for-testing.js';
 import { expectTenantIsolation } from './utils/expect-tenant-isolation.js';
+import { queryAuditLogs } from './utils/query-audit-logs.js';
 import {
   createOrganizationWithOwner,
   inviteAndAcceptMember,
@@ -174,6 +175,242 @@ describe('Team & RBAC (e2e)', () => {
         .delete(`/api/v1/organizations/current/members/${ownerMembership.membershipId}`)
         .set('Authorization', `Bearer ${owner.accessToken}`)
         .expect(400);
+    });
+  });
+
+  describe('Owner protection (T1)', () => {
+    it('forbids an Admin from inviting an Owner, while an Owner succeeds', async () => {
+      const owner = await createOrganizationWithOwner(app);
+      const admin = await inviteAndAcceptMember(app, owner, 'admin');
+
+      await request(app.getHttpServer())
+        .post('/api/v1/organizations/current/invitations')
+        .set('Authorization', `Bearer ${admin.accessToken}`)
+        .send({ email: `admin-owner-invite-${randomUUID()}@example.com`, role: 'owner' })
+        .expect(403);
+
+      await request(app.getHttpServer())
+        .post('/api/v1/organizations/current/invitations')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ email: `owner-owner-invite-${randomUUID()}@example.com`, role: 'owner' })
+        .expect(201);
+    });
+
+    it('forbids an Admin from granting the Owner role, while an Owner succeeds', async () => {
+      const owner = await createOrganizationWithOwner(app);
+      const admin = await inviteAndAcceptMember(app, owner, 'admin');
+      const member = await inviteAndAcceptMember(app, owner, 'member');
+
+      await request(app.getHttpServer())
+        .patch(`/api/v1/organizations/current/members/${member.membershipId}/role`)
+        .set('Authorization', `Bearer ${admin.accessToken}`)
+        .send({ role: 'owner' })
+        .expect(403);
+
+      await request(app.getHttpServer())
+        .patch(`/api/v1/organizations/current/members/${member.membershipId}/role`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ role: 'owner' })
+        .expect(200);
+    });
+
+    it('forbids an Admin from demoting an Owner, while an Owner succeeds when another owner exists', async () => {
+      const owner1 = await createOrganizationWithOwner(app);
+      const owner2 = await inviteAndAcceptMember(app, owner1, 'owner');
+      const admin = await inviteAndAcceptMember(app, owner1, 'admin');
+
+      await request(app.getHttpServer())
+        .patch(`/api/v1/organizations/current/members/${owner2.membershipId}/role`)
+        .set('Authorization', `Bearer ${admin.accessToken}`)
+        .send({ role: 'admin' })
+        .expect(403);
+
+      await request(app.getHttpServer())
+        .patch(`/api/v1/organizations/current/members/${owner2.membershipId}/role`)
+        .set('Authorization', `Bearer ${owner1.accessToken}`)
+        .send({ role: 'admin' })
+        .expect(200);
+    });
+
+    it('forbids an Admin from removing an Owner, while an Owner succeeds when another owner exists', async () => {
+      const owner1 = await createOrganizationWithOwner(app);
+      const owner2 = await inviteAndAcceptMember(app, owner1, 'owner');
+      const admin = await inviteAndAcceptMember(app, owner1, 'admin');
+
+      await request(app.getHttpServer())
+        .delete(`/api/v1/organizations/current/members/${owner2.membershipId}`)
+        .set('Authorization', `Bearer ${admin.accessToken}`)
+        .expect(403);
+
+      await request(app.getHttpServer())
+        .delete(`/api/v1/organizations/current/members/${owner2.membershipId}`)
+        .set('Authorization', `Bearer ${owner1.accessToken}`)
+        .expect(200);
+    });
+
+    it('refuses acceptance of a pending owner invitation whose inviter is no longer an owner', async () => {
+      const owner1 = await createOrganizationWithOwner(app);
+      const owner2 = await inviteAndAcceptMember(app, owner1, 'owner');
+      const targetEmail = `demoted-inviter-${randomUUID()}@example.com`;
+
+      const invite = await request(app.getHttpServer())
+        .post('/api/v1/organizations/current/invitations')
+        .set('Authorization', `Bearer ${owner2.accessToken}`)
+        .send({ email: targetEmail, role: 'owner' })
+        .expect(201);
+
+      // Owner 1 demotes Owner 2 to admin before the target accepts
+      await request(app.getHttpServer())
+        .patch(`/api/v1/organizations/current/members/${owner2.membershipId}/role`)
+        .set('Authorization', `Bearer ${owner1.accessToken}`)
+        .send({ role: 'admin' })
+        .expect(200);
+
+      const targetUser = await createOrganizationWithOwner(app, { email: targetEmail });
+
+      await request(app.getHttpServer())
+        .post(`/api/v1/invitations/${invite.body.id}/accept`)
+        .set('Authorization', `Bearer ${targetUser.accessToken}`)
+        .expect(403);
+    });
+  });
+
+  describe('Team audit logging (T2)', () => {
+    it('writes an audit_logs entry on invite', async () => {
+      const owner = await createOrganizationWithOwner(app);
+      const email = `audit-invite-${randomUUID()}@example.com`;
+      const invite = await request(app.getHttpServer())
+        .post('/api/v1/organizations/current/invitations')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ email, role: 'member' })
+        .expect(201);
+
+      const logs = await queryAuditLogs(app, {
+        entityId: invite.body.id,
+        organizationId: owner.organizationId,
+        userId: owner.userId,
+      });
+
+      expect(logs).toContainEqual(
+        expect.objectContaining({
+          action: 'invitation.created',
+          old_value: null,
+          new_value: expect.objectContaining({ email, role: 'member', status: 'pending' }),
+        }),
+      );
+    });
+
+    it('writes an audit_logs entry on revoke', async () => {
+      const owner = await createOrganizationWithOwner(app);
+      const email = `audit-revoke-${randomUUID()}@example.com`;
+      const invite = await request(app.getHttpServer())
+        .post('/api/v1/organizations/current/invitations')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ email, role: 'member' })
+        .expect(201);
+
+      await request(app.getHttpServer())
+        .delete(`/api/v1/organizations/current/invitations/${invite.body.id}`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(200);
+
+      const logs = await queryAuditLogs(app, {
+        entityId: invite.body.id,
+        organizationId: owner.organizationId,
+        userId: owner.userId,
+      });
+
+      expect(logs).toContainEqual(
+        expect.objectContaining({
+          action: 'invitation.revoked',
+          old_value: { status: 'pending' },
+          new_value: expect.objectContaining({ status: 'revoked', email }),
+        }),
+      );
+    });
+
+    it('writes an audit_logs entry on accept', async () => {
+      const owner = await createOrganizationWithOwner(app);
+      const email = `audit-accept-${randomUUID()}@example.com`;
+      const invite = await request(app.getHttpServer())
+        .post('/api/v1/organizations/current/invitations')
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ email, role: 'member' })
+        .expect(201);
+
+      const invitee = await createOrganizationWithOwner(app, { email });
+      const accepted = await request(app.getHttpServer())
+        .post(`/api/v1/invitations/${invite.body.id}/accept`)
+        .set('Authorization', `Bearer ${invitee.accessToken}`)
+        .expect(201);
+
+      const logs = await queryAuditLogs(app, {
+        entityId: invite.body.id,
+        organizationId: owner.organizationId,
+        userId: owner.userId,
+      });
+
+      expect(logs).toContainEqual(
+        expect.objectContaining({
+          action: 'invitation.accepted',
+          old_value: { status: 'pending' },
+          new_value: expect.objectContaining({
+            status: 'accepted',
+            membershipId: accepted.body.id,
+            userId: invitee.userId,
+            role: 'member',
+          }),
+        }),
+      );
+    });
+
+    it('writes an audit_logs entry on role change', async () => {
+      const owner = await createOrganizationWithOwner(app);
+      const member = await inviteAndAcceptMember(app, owner, 'member');
+
+      await request(app.getHttpServer())
+        .patch(`/api/v1/organizations/current/members/${member.membershipId}/role`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .send({ role: 'admin' })
+        .expect(200);
+
+      const logs = await queryAuditLogs(app, {
+        entityId: member.membershipId,
+        organizationId: owner.organizationId,
+        userId: owner.userId,
+      });
+
+      expect(logs).toContainEqual(
+        expect.objectContaining({
+          action: 'membership.role_changed',
+          old_value: { role: 'member', userId: member.userId },
+          new_value: { role: 'admin', userId: member.userId },
+        }),
+      );
+    });
+
+    it('writes an audit_logs entry on member removal', async () => {
+      const owner = await createOrganizationWithOwner(app);
+      const member = await inviteAndAcceptMember(app, owner, 'member');
+
+      await request(app.getHttpServer())
+        .delete(`/api/v1/organizations/current/members/${member.membershipId}`)
+        .set('Authorization', `Bearer ${owner.accessToken}`)
+        .expect(200);
+
+      const logs = await queryAuditLogs(app, {
+        entityId: member.membershipId,
+        organizationId: owner.organizationId,
+        userId: owner.userId,
+      });
+
+      expect(logs).toContainEqual(
+        expect.objectContaining({
+          action: 'membership.removed',
+          old_value: { role: 'member', userId: member.userId },
+          new_value: null,
+        }),
+      );
     });
   });
 

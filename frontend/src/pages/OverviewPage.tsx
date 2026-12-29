@@ -83,14 +83,26 @@ export function OverviewPage() {
   const currency = organization?.baseCurrency ?? allInvoices[0]?.currencyCode ?? 'USD'
   const customerNameById = new Map(allCustomers.map((c) => [c.id, c.name]))
 
-  const collectedCents = allPayments
-    .filter((p) => p.status === 'completed')
-    .reduce((sum, p) => sum + p.amount, 0)
-  const totalBilledCents = allInvoices
-    .filter((i) => i.status !== 'void')
-    .reduce((sum, i) => sum + i.totalAmount, 0)
-  const outstandingCents = Math.max(0, totalBilledCents - collectedCents)
-  const overdueInvoices = allInvoices.filter((i) => i.status === 'overdue')
+  const issuedInvoices = allInvoices.filter((i) => i.status !== 'draft' && i.status !== 'void')
+  const nonVoidInvoices = allInvoices.filter((i) => i.status !== 'void')
+  const completedPayments = allPayments.filter((p) => p.status === 'completed')
+  const completedByInvoice = new Map<string, number>()
+  for (const payment of completedPayments) {
+    completedByInvoice.set(
+      payment.invoiceId,
+      (completedByInvoice.get(payment.invoiceId) ?? 0) + payment.amount,
+    )
+  }
+
+  const collectedCents = completedPayments.reduce((sum, p) => sum + p.amount, 0)
+  const totalBilledCents = issuedInvoices.reduce((sum, i) => sum + i.totalAmount, 0)
+  const nonVoidTotalCents = nonVoidInvoices.reduce((sum, i) => sum + i.totalAmount, 0)
+  const outstandingCents = issuedInvoices.reduce((sum, inv) => {
+    if (inv.status === 'paid') return sum
+    const paidForInvoice = completedByInvoice.get(inv.id) ?? 0
+    return sum + Math.max(0, inv.totalAmount - paidForInvoice)
+  }, 0)
+  const overdueInvoices = issuedInvoices.filter((i) => i.status === 'overdue')
   const openQuotesCents = allQuotations
     .filter((q) => q.status === 'draft' || q.status === 'sent')
     .reduce((sum, q) => sum + q.totalAmount, 0)
@@ -151,7 +163,7 @@ export function OverviewPage() {
             label: 'Total Billed',
             value: fromPriceAmount(totalBilledCents),
             unit: currency,
-            detail: `${allInvoices.length} total invoices`,
+            detail: `${issuedInvoices.length} issued invoices`,
           },
           {
             label: 'Payments Collected',
@@ -185,7 +197,7 @@ export function OverviewPage() {
                 Invoice Status Distribution
               </h2>
               <p className="text-xs text-[var(--bf-text-muted)]">
-                Breakdown by actual invoice totals ({currency})
+                Share of non-void invoice totals ({currency}); drafts excluded from Total Billed
               </p>
             </div>
             <Link
@@ -199,7 +211,7 @@ export function OverviewPage() {
           <div className="mt-5 space-y-3.5">
             {statusBuckets.map((bucket) => {
               const pct =
-                totalBilledCents > 0 ? Math.round((bucket.amount / totalBilledCents) * 100) : 0
+                nonVoidTotalCents > 0 ? Math.round((bucket.amount / nonVoidTotalCents) * 100) : 0
               return (
                 <div key={bucket.label} className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
@@ -208,7 +220,7 @@ export function OverviewPage() {
                       <span className="text-[var(--bf-text-muted)]">({bucket.count})</span>
                     </span>
                     <span className="font-numeric text-[var(--bf-text-secondary)]">
-                      {fromPriceAmount(bucket.amount)} {currency} · {pct}%
+                      {fromPriceAmount(bucket.amount)} {currency} · {pct}% of non-void
                     </span>
                   </div>
                   <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--bf-bg-subtle)]">

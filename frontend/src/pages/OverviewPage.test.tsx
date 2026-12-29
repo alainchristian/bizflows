@@ -98,4 +98,102 @@ describe('OverviewPage', () => {
     expect(screen.getByText('600.00')).toBeInTheDocument()
     expect(screen.getByText('INV-0001')).toBeInTheDocument()
   })
+
+  it('excludes draft and void invoices from billed and outstanding and computes outstanding per issued invoice', async () => {
+    const baseInvoice = {
+      numberPrefix: 'INV-',
+      customerId: 'cust-1',
+      quotationId: null,
+      currencyCode: 'USD',
+      taxTotalAmount: 0,
+      dueDate: '2027-01-15',
+      notes: null,
+      pdfStorageKey: null,
+      sentAt: null,
+      createdAt: '2026-12-15T00:00:00.000Z',
+    }
+    vi.mocked(listInvoices).mockResolvedValue([
+      {
+        ...baseInvoice,
+        id: 'inv-draft',
+        number: 1,
+        status: 'draft',
+        subtotalAmount: 500000,
+        totalAmount: 500000, // 5000.00 draft — must NOT count as billed or outstanding
+      },
+      {
+        ...baseInvoice,
+        id: 'inv-sent',
+        number: 2,
+        status: 'sent',
+        subtotalAmount: 30000,
+        totalAmount: 30000, // 300.00 sent (100.00 paid below -> 200.00 outstanding)
+      },
+      {
+        ...baseInvoice,
+        id: 'inv-paid',
+        number: 3,
+        status: 'paid',
+        subtotalAmount: 20000,
+        totalAmount: 20000, // 200.00 paid -> 0.00 outstanding
+      },
+      {
+        ...baseInvoice,
+        id: 'inv-void',
+        number: 4,
+        status: 'void',
+        subtotalAmount: 90000,
+        totalAmount: 90000, // 900.00 void — must NOT count as billed or outstanding
+      },
+    ])
+    vi.mocked(listPayments).mockResolvedValue([
+      {
+        id: 'pay-sent-partial',
+        organizationId: ORG_ID,
+        invoiceId: 'inv-sent',
+        customerId: 'cust-1',
+        amount: 10000, // 100.00 completed
+        currencyCode: 'USD',
+        method: 'bank_transfer',
+        status: 'completed',
+        provider: 'manual',
+        providerReference: null,
+        paidAt: '2026-12-16T00:00:00.000Z',
+        notes: null,
+        refundedAt: null,
+        refundReason: null,
+        createdAt: '2026-12-16T00:00:00.000Z',
+      },
+      {
+        id: 'pay-paid-full',
+        organizationId: ORG_ID,
+        invoiceId: 'inv-paid',
+        customerId: 'cust-1',
+        amount: 20000, // 200.00 completed
+        currencyCode: 'USD',
+        method: 'bank_transfer',
+        status: 'completed',
+        provider: 'manual',
+        providerReference: null,
+        paidAt: '2026-12-16T00:00:00.000Z',
+        notes: null,
+        refundedAt: null,
+        refundReason: null,
+        createdAt: '2026-12-16T00:00:00.000Z',
+      },
+    ])
+
+    renderWithProviders(<OverviewPage />)
+
+    // Total Billed = sent (300) + paid (200) = 500.00 (excludes 5000 draft and 900 void)
+    expect(await screen.findByText('500.00')).toBeInTheDocument()
+    // Payments Collected = 100 + 200 = 300.00
+    expect(screen.getByText('300.00')).toBeInTheDocument()
+    // Outstanding = (300 - 100) + (200 - 200) = 200.00
+    expect(screen.getByText('200.00')).toBeInTheDocument()
+    // Issued count detail (not 4 total)
+    expect(screen.getByText('2 issued invoices')).toBeInTheDocument()
+    // Status breakdown percentages explicitly state what they are a share of
+    expect(screen.getAllByText(/% of non-void/).length).toBeGreaterThanOrEqual(4)
+  })
 })

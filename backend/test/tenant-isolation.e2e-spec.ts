@@ -2,6 +2,7 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types';
+import { DataSource } from 'typeorm';
 import { AppModule } from './../src/app.module.js';
 import { expectTenantIsolation } from './utils/expect-tenant-isolation.js';
 import { createOrganizationWithOwner, TenantFixture } from './utils/tenant-fixtures.js';
@@ -34,7 +35,7 @@ describe('Tenant isolation (e2e)', () => {
         transform: true,
       }),
     );
-    await app.init();
+    await app.listen(0);
 
     [orgA, orgB] = await Promise.all([
       createOrganizationWithOwner(app, { organizationName: 'Org A' }),
@@ -44,6 +45,17 @@ describe('Tenant isolation (e2e)', () => {
 
   afterAll(async () => {
     await app.close();
+  });
+
+  it('connects as a non-superuser role without BYPASSRLS so RLS is enforced', async () => {
+    const dataSource = app.get(DataSource);
+    const rows = (await dataSource.query(
+      'SELECT current_user AS role_name, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user',
+    )) as Array<{ role_name: string; rolsuper: boolean; rolbypassrls: boolean }>;
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0].rolsuper).toBe(false);
+    expect(rows[0].rolbypassrls).toBe(false);
   });
 
   it('sanity check: the two seeded organizations are actually distinct', () => {
@@ -147,6 +159,44 @@ describe('Tenant isolation (e2e)', () => {
           fixture === orgA ? 'CONCURRENT-A-' : 'CONCURRENT-B-',
         );
       }
+    });
+  });
+
+  describe('Bad UUID identifiers (T6)', () => {
+    it('returns 400 for an invalid UUID in X-Organization-Id header', async () => {
+      await request(app.getHttpServer())
+        .get('/api/v1/organizations/current')
+        .set('Authorization', `Bearer ${orgA.accessToken}`)
+        .set('X-Organization-Id', 'not-a-valid-uuid')
+        .expect(400);
+    });
+
+    it('returns 400 for an invalid UUID on /crm/customers/:id', async () => {
+      await request(app.getHttpServer())
+        .get('/api/v1/crm/customers/not-a-uuid')
+        .set('Authorization', `Bearer ${orgA.accessToken}`)
+        .expect(400);
+    });
+
+    it('returns 400 for an invalid UUID on /invoicing/invoices/:id', async () => {
+      await request(app.getHttpServer())
+        .get('/api/v1/invoicing/invoices/not-a-uuid')
+        .set('Authorization', `Bearer ${orgA.accessToken}`)
+        .expect(400);
+    });
+
+    it('returns 400 for an invalid UUID on /payments/:id', async () => {
+      await request(app.getHttpServer())
+        .get('/api/v1/payments/not-a-uuid')
+        .set('Authorization', `Bearer ${orgA.accessToken}`)
+        .expect(400);
+    });
+
+    it('returns 400 for an invalid UUID on /invitations/:id/accept', async () => {
+      await request(app.getHttpServer())
+        .post('/api/v1/invitations/not-a-uuid/accept')
+        .set('Authorization', `Bearer ${orgA.accessToken}`)
+        .expect(400);
     });
   });
 });

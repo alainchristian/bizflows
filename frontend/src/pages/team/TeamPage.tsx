@@ -141,16 +141,17 @@ export function TeamPage() {
                   </Table.Cell>
                   {canManageTeam(myRole) && (
                     <Table.Cell>
-                      {member.userId !== currentUserId && (
-                        <Button
-                          variant="soft"
-                          color="red"
-                          size="1"
-                          onClick={() => removeMutation.mutate(member.membershipId)}
-                        >
-                          Remove
-                        </Button>
-                      )}
+                      {member.userId !== currentUserId &&
+                        (member.role !== 'owner' || myRole === 'owner') && (
+                          <Button
+                            variant="soft"
+                            color="red"
+                            size="1"
+                            onClick={() => removeMutation.mutate(member.membershipId)}
+                          >
+                            Remove
+                          </Button>
+                        )}
                     </Table.Cell>
                   )}
                 </Table.Row>
@@ -245,6 +246,7 @@ export function TeamPage() {
                     <Select.Root value={field.value} onValueChange={field.onChange}>
                       <Select.Trigger />
                       <Select.Content>
+                        {myRole === 'owner' && <Select.Item value="owner">Owner</Select.Item>}
                         <Select.Item value="admin">Admin</Select.Item>
                         <Select.Item value="member">Member</Select.Item>
                       </Select.Content>

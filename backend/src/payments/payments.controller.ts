@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { RequirePermission } from '../common/decorators/require-permission.decorator.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
@@ -23,13 +23,13 @@ export class PaymentsController {
 
   @Get('invoice/:invoiceId')
   @RequirePermission(Permission.PAYMENTS_PAYMENTS_VIEW)
-  listForInvoice(@Param('invoiceId') invoiceId: string) {
+  listForInvoice(@Param('invoiceId', ParseUUIDPipe) invoiceId: string) {
     return this.paymentsService.listForInvoice(invoiceId);
   }
 
   @Get(':id')
   @RequirePermission(Permission.PAYMENTS_PAYMENTS_VIEW)
-  findOne(@Param('id') id: string) {
+  findOne(@Param('id', ParseUUIDPipe) id: string) {
     return this.paymentsService.findById(id);
   }
 
@@ -45,14 +45,14 @@ export class PaymentsController {
 
   @Post('invoice/:invoiceId/link')
   @RequirePermission(Permission.PAYMENTS_PAYMENTS_CREATE)
-  createPaymentLink(@Param('invoiceId') invoiceId: string) {
+  createPaymentLink(@Param('invoiceId', ParseUUIDPipe) invoiceId: string) {
     return this.paymentsService.createPaymentLink(invoiceId);
   }
 
   @Post(':id/refund')
   @RequirePermission(Permission.PAYMENTS_PAYMENTS_REFUND)
   refund(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: RefundPaymentDto,
     @CurrentUser() user: JwtPayload,
   ) {

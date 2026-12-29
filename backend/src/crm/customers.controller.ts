@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { RequirePermission } from '../common/decorators/require-permission.decorator.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
@@ -23,20 +23,20 @@ export class CustomersController {
 
   @RequirePermission(Permission.CRM_CUSTOMERS_VIEW)
   @Get(':id')
-  findById(@Param('id') id: string) {
+  findById(@Param('id', ParseUUIDPipe) id: string) {
     return this.customersService.findDetailById(id);
   }
 
   @RequirePermission(Permission.CRM_CUSTOMERS_MANAGE)
   @Post(':id/contacts')
-  addContact(@Param('id') id: string, @Body() dto: CreateContactDto) {
+  addContact(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CreateContactDto) {
     return this.customersService.addContact(id, dto);
   }
 
   @RequirePermission(Permission.CRM_CUSTOMERS_MANAGE)
   @Post(':id/notes')
   addNote(
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser() user: JwtPayload,
     @Body() dto: CreateCustomerNoteDto,
   ) {

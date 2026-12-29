@@ -17,7 +17,7 @@ export class UsersService {
   ) {}
 
   findByEmail(email: string): Promise<User | null> {
-    return this.usersRepository.findOne({ where: { email } });
+    return this.usersRepository.findOne({ where: { email: email.trim().toLowerCase() } });
   }
 
   findById(id: string): Promise<User | null> {
@@ -32,7 +32,10 @@ export class UsersService {
   }
 
   async create(input: CreateUserInput): Promise<User> {
-    const user = this.usersRepository.create(input);
+    const user = this.usersRepository.create({
+      ...input,
+      email: input.email.trim().toLowerCase(),
+    });
     return this.usersRepository.save(user);
   }
 }

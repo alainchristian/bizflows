@@ -6,6 +6,7 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
+import { isUUID } from 'class-validator';
 import { MembershipsService } from '../memberships/memberships.service.js';
 import { TenantContextStore } from '../tenant-context/tenant-context.store.js';
 import { AuthenticatedRequest } from '../types/authenticated-request.type.js';
@@ -56,6 +57,9 @@ export class OrganizationContextGuard implements CanActivate {
     userId: string,
     organizationId: string,
   ): Promise<string> {
+    if (!isUUID(organizationId)) {
+      throw new BadRequestException('Invalid X-Organization-Id header: must be a valid UUID');
+    }
     const membership = await this.membershipsService.findMembership(
       userId,
       organizationId,

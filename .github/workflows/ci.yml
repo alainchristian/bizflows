@@ -41,11 +41,12 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
-      DATABASE_URL: postgres://bizflow:bizflow@localhost:5432/bizflow
-      # See docs/architecture/scheduled-jobs.md -- the bizflow_system role
-      # is created by the CreateSystemRole migration, which runs (like
-      # every migration here) via DATABASE_URL since MIGRATION_DATABASE_URL
-      # isn't set in CI.
+      # Migrations run as the DB owner (MIGRATION_DATABASE_URL) which can
+      # execute DDL and create roles/policies; the app and e2e tests connect
+      # as the unprivileged `bizflow_app` role (DATABASE_URL) so PostgreSQL
+      # Row-Level Security is genuinely enforced in CI.
+      MIGRATION_DATABASE_URL: postgres://bizflow:bizflow@localhost:5432/bizflow
+      DATABASE_URL: postgres://bizflow_app:bizflow_app_dev_password@localhost:5432/bizflow
       SYSTEM_DATABASE_URL: postgres://bizflow_system:bizflow_system_dev_password@localhost:5432/bizflow
       REDIS_URL: redis://localhost:6379
       JWT_ACCESS_SECRET: ci-access-secret-change-me-please-0123456789

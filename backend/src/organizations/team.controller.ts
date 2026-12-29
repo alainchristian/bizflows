@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
   UseGuards,
@@ -47,17 +48,21 @@ export class TeamController {
   @RequirePermission(Permission.ORGANIZATIONS_MEMBERS_MANAGE_ROLES)
   @Patch('members/:membershipId/role')
   updateMemberRole(
-    @Param('membershipId') membershipId: string,
+    @CurrentUser() user: JwtPayload,
+    @Param('membershipId', ParseUUIDPipe) membershipId: string,
     @Body() dto: UpdateMemberRoleDto,
   ) {
-    return this.teamService.updateMemberRole(this.organizationId, membershipId, dto.role);
+    return this.teamService.updateMemberRole(this.organizationId, user.sub, membershipId, dto.role);
   }
 
   @UseGuards(PermissionGuard)
   @RequirePermission(Permission.ORGANIZATIONS_MEMBERS_REMOVE)
   @Delete('members/:membershipId')
-  removeMember(@Param('membershipId') membershipId: string) {
-    return this.teamService.removeMember(this.organizationId, membershipId);
+  removeMember(
+    @CurrentUser() user: JwtPayload,
+    @Param('membershipId', ParseUUIDPipe) membershipId: string,
+  ) {
+    return this.teamService.removeMember(this.organizationId, user.sub, membershipId);
   }
 
   @UseGuards(PermissionGuard)
@@ -77,8 +82,8 @@ export class TeamController {
   @UseGuards(PermissionGuard)
   @RequirePermission(Permission.ORGANIZATIONS_MEMBERS_INVITE)
   @Delete('invitations/:id')
-  revokeInvitation(@Param('id') id: string) {
-    return this.teamService.revokeInvitation(id);
+  revokeInvitation(@CurrentUser() user: JwtPayload, @Param('id', ParseUUIDPipe) id: string) {
+    return this.teamService.revokeInvitation(user.sub, id);
   }
 
   private get organizationId(): string {

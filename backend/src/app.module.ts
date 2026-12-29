@@ -5,6 +5,7 @@ import {
   RequestMethod,
 } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
@@ -45,6 +46,18 @@ import { UsersModule } from './users/users.module.js';
       isGlobal: true,
       envFilePath: ['.env.local', '.env'],
       validationSchema: envValidationSchema,
+    }),
+    ThrottlerModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        throttlers: [
+          {
+            name: 'auth',
+            ttl: config.get<number>('AUTH_THROTTLE_TTL_MS', 60_000),
+            limit: config.get<number>('AUTH_THROTTLE_LIMIT', 10),
+          },
+        ],
+      }),
     }),
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],

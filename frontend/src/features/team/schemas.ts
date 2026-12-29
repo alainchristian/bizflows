@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 export const inviteMemberSchema = z.object({
   email: z.string().email('Enter a valid email address'),
-  role: z.enum(['admin', 'member'], { message: 'Select a role' }),
+  role: z.enum(['owner', 'admin', 'member'], { message: 'Select a role' }),
 })
 
 export type InviteMemberValues = z.infer<typeof inviteMemberSchema>

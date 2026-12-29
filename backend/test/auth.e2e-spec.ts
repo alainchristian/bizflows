@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
+import { getOptionsToken } from '@nestjs/throttler';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module.js';
@@ -59,6 +60,35 @@ describe('Auth (e2e)', () => {
         .post('/api/v1/auth/register')
         .send({ email, password: 'a-different-password', fullName: 'Jane D.' })
         .expect(409);
+    });
+
+    it('normalizes email casing/whitespace so a second spelling gets 409 and either spelling can log in (T7)', async () => {
+      const base = uniqueEmail();
+      const mixedCase = `  ${base.toUpperCase()}  `;
+
+      const registered = await request(app.getHttpServer())
+        .post('/api/v1/auth/register')
+        .send({ email: mixedCase, password: 'super-secret-1', fullName: 'Case User' })
+        .expect(201);
+
+      expect(registered.body.user.email).toBe(base.toLowerCase());
+
+      // Second spelling gets 409
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/register')
+        .send({ email: base.toLowerCase(), password: 'other-password-1', fullName: 'Case User 2' })
+        .expect(409);
+
+      // Either spelling can log in
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/login')
+        .send({ email: base.toLowerCase(), password: 'super-secret-1' })
+        .expect(200);
+
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/login')
+        .send({ email: mixedCase, password: 'super-secret-1' })
+        .expect(200);
     });
 
     it('rejects an invalid payload', async () => {
@@ -172,6 +202,51 @@ describe('Auth (e2e)', () => {
         .post('/api/v1/auth/refresh')
         .send({ refreshToken: register.body.accessToken })
         .expect(401);
+    });
+  });
+
+  describe('Auth rate limiting (T8)', () => {
+    let throttledApp: INestApplication<App>;
+
+    beforeAll(async () => {
+      const moduleFixture: TestingModule = await Test.createTestingModule({
+        imports: [AppModule],
+      })
+        .overrideProvider(getOptionsToken())
+        .useValue({
+          throttlers: [{ name: 'auth', ttl: 60_000, limit: 3 }],
+        })
+        .compile();
+
+      throttledApp = moduleFixture.createNestApplication();
+      throttledApp.setGlobalPrefix('api/v1');
+      throttledApp.useGlobalPipes(
+        new ValidationPipe({
+          whitelist: true,
+          forbidNonWhitelisted: true,
+          transform: true,
+        }),
+      );
+      await throttledApp.init();
+    });
+
+    afterAll(async () => {
+      await throttledApp.close();
+    });
+
+    it('returns 429 after repeated failed login attempts exceed the configured limit', async () => {
+      const email = uniqueEmail();
+      for (let i = 0; i < 3; i++) {
+        await request(throttledApp.getHttpServer())
+          .post('/api/v1/auth/login')
+          .send({ email, password: 'wrong-password' })
+          .expect(401);
+      }
+
+      await request(throttledApp.getHttpServer())
+        .post('/api/v1/auth/login')
+        .send({ email, password: 'wrong-password' })
+        .expect(429);
     });
   });
 });

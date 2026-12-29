@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { RequirePermission } from '../common/decorators/require-permission.decorator.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
@@ -24,13 +24,13 @@ export class InvoicesController {
 
   @RequirePermission(Permission.INVOICING_INVOICES_VIEW)
   @Get(':id')
-  findById(@Param('id') id: string) {
+  findById(@Param('id', ParseUUIDPipe) id: string) {
     return this.invoicesService.findDetailById(id);
   }
 
   @RequirePermission(Permission.INVOICING_INVOICES_VIEW)
   @Get(':id/pdf')
-  getPdfDownloadUrl(@Param('id') id: string) {
+  getPdfDownloadUrl(@Param('id', ParseUUIDPipe) id: string) {
     return this.invoicesService.getPdfDownloadUrl(id);
   }
 
@@ -43,7 +43,7 @@ export class InvoicesController {
   @RequirePermission(Permission.INVOICING_INVOICES_CREATE)
   @Post('from-quotation/:quotationId')
   convertFromQuotation(
-    @Param('quotationId') quotationId: string,
+    @Param('quotationId', ParseUUIDPipe) quotationId: string,
     @Body() dto: ConvertQuotationDto,
   ) {
     return this.invoicesService.convertFromQuotation(quotationId, dto);
@@ -51,19 +51,23 @@ export class InvoicesController {
 
   @RequirePermission(Permission.INVOICING_INVOICES_CREATE)
   @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateInvoiceDto, @CurrentUser() user: JwtPayload) {
+  update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateInvoiceDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
     return this.invoicesService.update(id, dto, user.sub);
   }
 
   @RequirePermission(Permission.INVOICING_INVOICES_SEND)
   @Post(':id/send')
-  send(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
+  send(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: JwtPayload) {
     return this.invoicesService.send(id, user.sub);
   }
 
   @RequirePermission(Permission.INVOICING_INVOICES_MANAGE)
   @Post(':id/void')
-  void(@Param('id') id: string, @CurrentUser() user: JwtPayload) {
+  void(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: JwtPayload) {
     return this.invoicesService.void(id, user.sub);
   }
 }

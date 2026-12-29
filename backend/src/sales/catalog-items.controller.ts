@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
 import { RequirePermission } from '../common/decorators/require-permission.decorator.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { OrganizationContextGuard } from '../common/guards/organization-context.guard.js';
@@ -21,7 +21,7 @@ export class CatalogItemsController {
 
   @RequirePermission(Permission.SALES_CATALOG_ITEMS_VIEW)
   @Get(':id')
-  findById(@Param('id') id: string) {
+  findById(@Param('id', ParseUUIDPipe) id: string) {
     return this.catalogItemsService.findById(id);
   }
 
@@ -33,7 +33,7 @@ export class CatalogItemsController {
 
   @RequirePermission(Permission.SALES_CATALOG_ITEMS_MANAGE)
   @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateCatalogItemDto) {
+  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateCatalogItemDto) {
     return this.catalogItemsService.update(id, dto);
   }
 }

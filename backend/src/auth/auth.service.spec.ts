@@ -101,6 +101,24 @@ describe('AuthService', () => {
       expect(accessPayload).toMatchObject({ sub: 'user-1', email: 'jane@example.com' });
       expect(refreshPayload).toMatchObject({ sub: 'user-1', email: 'jane@example.com' });
     });
+
+    it('trims and lowercases the email on register', async () => {
+      usersService.findByEmail.mockResolvedValue(null);
+      usersService.create.mockImplementation((input) =>
+        Promise.resolve(buildUser(input)),
+      );
+
+      await authService.register({
+        email: '  Jane.Doe@Example.COM  ',
+        password: 'super-secret-1',
+        fullName: 'Jane Doe',
+      });
+
+      expect(usersService.findByEmail).toHaveBeenCalledWith('jane.doe@example.com');
+      expect(usersService.create).toHaveBeenCalledWith(
+        expect.objectContaining({ email: 'jane.doe@example.com' }),
+      );
+    });
   });
 
   describe('login', () => {
