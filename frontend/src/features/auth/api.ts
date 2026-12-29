@@ -22,3 +22,17 @@ export function loginRequest(input: { email: string; password: string }) {
 export function meRequest() {
   return apiRequest<AuthUser>('/auth/me', { auth: true })
 }
+
+export function forgotPasswordRequest(input: { email: string }) {
+  return apiRequest<{ message: string }>('/auth/forgot-password', {
+    method: 'POST',
+    body: input,
+  })
+}
+
+export function resetPasswordRequest(input: { token: string; password: string }) {
+  return apiRequest<{ message: string }>('/auth/reset-password', {
+    method: 'POST',
+    body: input,
+  })
+}

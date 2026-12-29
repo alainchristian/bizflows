@@ -21,6 +21,7 @@ import { Customer } from './crm/entities/customer.entity.js';
 import { Lead } from './crm/entities/lead.entity.js';
 import { HealthModule } from './health/health.module.js';
 import { AuditLog } from './audit/entities/audit-log.entity.js';
+import { AuthActionToken } from './auth/entities/auth-action-token.entity.js';
 import { CreditNote } from './invoicing/entities/credit-note.entity.js';
 import { InvoiceItem } from './invoicing/entities/invoice-item.entity.js';
 import { Invoice } from './invoicing/entities/invoice.entity.js';
@@ -89,6 +90,7 @@ import { UsersModule } from './users/users.module.js';
           CreditNote,
           Payment,
           AuditLog,
+          AuthActionToken,
         ],
         synchronize: false,
       }),

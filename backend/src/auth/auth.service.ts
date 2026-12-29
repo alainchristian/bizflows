@@ -1,16 +1,23 @@
 import {
+  BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
+import { EMAIL_PROVIDER, type EmailProvider } from '../common/email/email-provider.interface.js';
+import { JwtPayload } from '../common/types/jwt-payload.type.js';
 import { User } from '../users/entities/user.entity.js';
 import { UsersService } from '../users/users.service.js';
+import { AuthActionTokensService } from './auth-action-tokens.service.js';
+import { AuthActionTokenPurpose } from './entities/auth-action-token.entity.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
-import { JwtPayload } from '../common/types/jwt-payload.type.js';
+import { ResetPasswordDto } from './dto/reset-password.dto.js';
 
 export interface AuthTokens {
   accessToken: string;
@@ -23,12 +30,20 @@ export interface AuthResult extends AuthTokens {
 
 const PASSWORD_SALT_ROUNDS = 10;
 
+export const FORGOT_PASSWORD_RESPONSE_MESSAGE =
+  'If an account with that email exists, a password reset link has been sent.';
+export const INVALID_RESET_TOKEN_MESSAGE = 'Invalid or expired password reset link';
+
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly usersService: UsersService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly authActionTokensService: AuthActionTokensService,
+    @Inject(EMAIL_PROVIDER) private readonly emailProvider: EmailProvider,
   ) {}
 
   async register(dto: RegisterDto): Promise<AuthResult> {
@@ -81,7 +96,76 @@ export class AuthService {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
 
+    // Tokens issued before token_version existed have payload.tv === undefined (treated as 0).
+    const tokenVersion = payload.tv ?? 0;
+    const currentVersion = user.tokenVersion ?? 0;
+    if (tokenVersion !== currentVersion) {
+      throw new UnauthorizedException('Invalid or expired refresh token');
+    }
+
     return this.buildAuthResult(user);
+  }
+
+  /**
+   * Always returns the exact same response immediately, then performs the lookup,
+   * token issuance, and email delivery asynchronously so timing cannot reveal
+   * whether an account exists. Never logs tokens or links.
+   */
+  forgotPassword(email: string): { message: string } {
+    const normalized = email.trim().toLowerCase();
+    setImmediate(() => {
+      void this.deliverPasswordResetEmail(normalized);
+    });
+    return { message: FORGOT_PASSWORD_RESPONSE_MESSAGE };
+  }
+
+  async resetPassword(dto: ResetPasswordDto): Promise<{ message: string }> {
+    const consumed = await this.authActionTokensService.consumeToken(
+      dto.token,
+      AuthActionTokenPurpose.PASSWORD_RESET,
+    );
+    if (!consumed) {
+      throw new BadRequestException(INVALID_RESET_TOKEN_MESSAGE);
+    }
+
+    const passwordHash = await bcrypt.hash(dto.password, PASSWORD_SALT_ROUNDS);
+    await this.usersService.applyPasswordReset(consumed.userId, passwordHash);
+
+    return { message: 'Your password has been reset. You can now log in.' };
+  }
+
+  private async deliverPasswordResetEmail(email: string): Promise<void> {
+    try {
+      const user = await this.usersService.findByEmail(email);
+      if (!user) {
+        return;
+      }
+
+      const { rawToken } = await this.authActionTokensService.issueToken(
+        user.id,
+        AuthActionTokenPurpose.PASSWORD_RESET,
+      );
+      const resetLink = `${this.getAppBaseUrl()}/reset-password#${rawToken}`;
+
+      await this.emailProvider.send({
+        to: user.email,
+        subject: 'Reset your BizFlow password',
+        text:
+          `Hi ${user.fullName},\n\n` +
+          `We received a request to reset your BizFlow password. Use the link below within 1 hour:\n\n` +
+          `${resetLink}\n\n` +
+          `If you did not request this, you can safely ignore this email.`,
+      });
+    } catch (err) {
+      // Never log the reset link or token.
+      const reason = err instanceof Error ? err.message : 'unknown error';
+      this.logger.error(`Failed to send password reset email: ${reason}`);
+    }
+  }
+
+  private getAppBaseUrl(): string {
+    const raw = this.configService.get<string>('APP_BASE_URL') ?? 'http://localhost:5173';
+    return raw.replace(/\/+$/, '');
   }
 
   private async buildAuthResult(user: User): Promise<AuthResult> {
@@ -93,7 +177,11 @@ export class AuthService {
   }
 
   private async issueTokens(user: User): Promise<AuthTokens> {
-    const payload: JwtPayload = { sub: user.id, email: user.email };
+    const payload: JwtPayload = {
+      sub: user.id,
+      email: user.email,
+      tv: user.tokenVersion ?? 0,
+    };
 
     const [accessToken, refreshToken] = await Promise.all([
       this.jwtService.signAsync(payload, {

@@ -63,7 +63,15 @@ export function LoginPage() {
         </label>
 
         <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
-          Password
+          <span className="flex items-center justify-between">
+            <span>Password</span>
+            <Link
+              to="/forgot-password"
+              className="text-xs font-medium text-[var(--bf-brand)] hover:underline"
+            >
+              Forgot password?
+            </Link>
+          </span>
           <TextField.Root type="password" placeholder="••••••••" {...register('password')} />
           {errors.password && (
             <span className="text-xs font-normal text-red-600">{errors.password.message}</span>

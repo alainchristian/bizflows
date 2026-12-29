@@ -47,6 +47,8 @@ export const envValidationSchema = Joi.object({
   STORAGE_LOCAL_SIGNING_SECRET: Joi.string().min(16).optional(),
   // Browser-reachable API base used to build local-storage download links.
   API_PUBLIC_URL: Joi.string().uri().optional(),
+  // Browser-reachable frontend base URL used to build password reset and email verification links.
+  APP_BASE_URL: Joi.string().uri().default('http://localhost:5173'),
   S3_ENDPOINT: Joi.string().uri().optional(),
   // The browser-facing equivalent of S3_ENDPOINT, used only for presigned
   // URLs -- see S3StorageProvider. Defaults to S3_ENDPOINT (fine in
