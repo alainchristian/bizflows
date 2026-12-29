@@ -224,3 +224,76 @@ npm run dev
 ## Observations
 
 - No backend bugs or missing fields were encountered across the `/reports/*` endpoints; all 7 endpoints matched the UI requirements cleanly without any backend changes.
+
+---
+
+## Rework 1 (`REVIEW-007.md` — R1 to R8)
+
+### Fixes Applied (Frontend-only, zero new dependencies)
+- **R1 (Failed business list treated as member):**
+  - Updated `frontend/src/features/organizations/use-current-org-role.ts` to expose `isError`, `error`, and `refetch`, and set `canViewReports` to `false` on error.
+  - Updated `frontend/src/pages/OverviewPage.tsx` and `frontend/src/pages/reports/ReportsPage.tsx` to render `QueryErrorBanner` with Retry when role lookup fails (or role is unknown) instead of silently falling back to the member dashboard or showing `"You do not have access to Reports"`.
+- **R2 (Chosen currency carried across businesses & currency select during load/error):**
+  - Keyed `OwnerAdminDashboard` and `MemberDashboard` by `currentOrganizationId` in `OverviewPage.tsx` so switching businesses resets the chosen currency to the new business's base currency.
+  - In `ReportsPage.tsx`, keyed `ReportsPageContent` by `currentOrganizationId` (resetting `page` and `customerSearch`) and cleared `?currency` from the URL when `currentOrganizationId` changes while suppressing stale-currency queries during the switch. Opening `/reports?currency=USD` directly for the same business still preserves `currency=USD`.
+  - Kept the chosen URL currency in the Currency `<select>` options even while loading or after an error so it displays the chosen currency instead of `"Base currency"`.
+- **R3 (Negative "Days overdue"):**
+  - In `ReportsPage.tsx` (Receivables → Open invoices), rendered `inv.daysOverdue > 0 ? inv.daysOverdue : '—'` so invoices not yet overdue display `—` instead of negative numbers.
+- **R4 (Missing filtered dates in tables):**
+  - Added `formatUtcDate` (`YYYY-MM-DD`, UTC) in `frontend/src/lib/report-money.ts`.
+  - Added `Issued (UTC)` column to **Revenue → Invoices** and **Taxes → By invoice**.
+  - Added `Paid (UTC)` and `Refunded (UTC)` columns to **Collections → Transactions** (showing refund date for refunded rows and `—` otherwise).
+- **R5 (Custom range immediate red error):**
+  - Disabled report queries on non-receivables tabs when `preset === 'custom'` and either `from` or `to` is missing, displaying a neutral prompt (`"Select both a From date and a To date (UTC) to load this report."`). Once both dates are set, the request runs normally and reversed ranges still show the API error message.
+- **R6 (Screen blanking on change & un-debounced customer search):**
+  - Added `placeholderData: keepPreviousData` to the dashboard overview query and all 6 report queries so previous figures stay visible with a `role="status"` updating notice and dimmed container instead of blanking the screen. Displayed figures always use `data.meta.currencyCode` so old figures are never labeled with a new currency.
+  - Debounced the Customers search input by 300 ms before issuing `GET /reports/customers`.
+- **R7 (Raw enum values on screen):**
+  - Added `formatReportLabel` in `frontend/src/lib/report-money.ts` and applied it across `OverviewPage.tsx` and `ReportsPage.tsx` (`"Partially paid"`, `"Bank transfer"`, `"Cash"`, `"Completed"`, `"Refunded"`, etc.).
+- **R8 (All-zero rows in Top 5 customers):**
+  - Filtered `overview.topCustomers` in `OverviewPage.tsx` to hide rows where `totalInvoiced`, `totalCollected`, and `outstandingBalance` are all `0`.
+
+### Tests Added
+- `frontend/src/pages/OverviewPage.test.tsx` (7 tests, +2 new):
+  - R1: `GET /organizations` 500 shows error banner with Retry (no member fallback, no `listInvoices`/`getOverviewReport` calls).
+  - R2, R6, R7, R8: keeps previous USD figures visibly marked as updating while switching to RWF, hides all-zero Top 5 customer rows, formats `"Partially paid"`, and resets currency when switching businesses.
+- `frontend/src/pages/reports/ReportsPage.test.tsx` (11 tests, +6 new):
+  - R1: `GET /organizations` 500 shows error banner with Retry instead of `"You do not have access to Reports"`.
+  - R2: preserves `?currency=USD` on initial load and error (keeping `USD` in the Currency select), and clears `currency`, `page`, and `customerSearch` when switching business.
+  - R3: renders `—` for negative `daysOverdue` (`-17`) and `35` for overdue invoices.
+  - R4 & R7: verifies `Issued (UTC)` in Revenue and Taxes tables, `Paid (UTC)` and `Refunded (UTC)` in Collections Transactions, and formatted labels (`Bank transfer`, `Cash`, `Completed`, `Refunded`).
+  - R5: verifies Custom range without both dates sends no request and shows neutral prompt; reversed range sends request and displays API error.
+  - R6: verifies Customers search debounces (~300 ms) and keeps previous table visible with updating notice while pending.
+
+### Verification Output (`d:\projects\bizflows\frontend`)
+
+#### 1. `npm run lint`
+```text
+> frontend@0.0.0 lint
+> oxlint
+
+Found 5 warnings and 0 errors.
+Finished in 245ms on 121 files with 116 rules using 8 threads.
+```
+*(All 5 warnings are pre-existing in untouched files; 0 warnings/errors in modified files.)*
+
+#### 2. `npx vitest run --pool=threads --maxWorkers=2`
+```text
+ Test Files  30 passed (30)
+      Tests  105 passed (105)
+   Duration  104.14s (environment 46%, tests 24%, import 20%, setup 8%, transform 2%)
+```
+
+#### 3. `npm run build`
+```text
+> frontend@0.0.0 build
+> tsc -b && vite build
+
+dist/assets/OverviewPage-D5ID5Qtr.js                     25.44 kB │ gzip:   5.12 kB
+dist/assets/ReportsPage-DJccCoYQ.js                      36.02 kB │ gzip:   5.75 kB
+dist/assets/index-DHTsEyeb.js                           432.55 kB │ gzip: 131.86 kB
+dist/assets/ReportCharts-BbnJ_2aA.js                    438.32 kB │ gzip: 124.20 kB
+
+✓ built in 3.40s
+```
+*(Zero backend files modified.)*

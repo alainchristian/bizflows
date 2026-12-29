@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../lib/api.ts'
@@ -432,5 +432,129 @@ describe('OverviewPage', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findAllByText('1,000.00 USD')).not.toHaveLength(0)
+  })
+
+  it('R1: shows an error banner with Retry when GET /organizations fails instead of falling back to member dashboard', async () => {
+    vi.mocked(listMyOrganizations).mockRejectedValueOnce(new ApiError('Org service down', 500))
+
+    renderWithProviders(<OverviewPage />)
+
+    expect(await screen.findByText(/Could not load workspace permissions/i)).toBeInTheDocument()
+    expect(screen.getByText(/Org service down/i)).toBeInTheDocument()
+    expect(listInvoices).not.toHaveBeenCalled()
+    expect(getOverviewReport).not.toHaveBeenCalled()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findAllByText('1,000.00 USD')).not.toHaveLength(0)
+  })
+
+  it('R2, R6, R7, R8: keeps previous figures marked as updating on currency change, hides zero Top 5 rows, formats activity status, and resets currency on business switch', async () => {
+    vi.mocked(listMyOrganizations).mockResolvedValue([
+      { id: 'org-1', name: 'Org One', countryCode: 'US', baseCurrency: 'USD', role: 'owner' },
+      { id: 'org-2', name: 'Org Two', countryCode: 'RW', baseCurrency: 'RWF', role: 'owner' },
+    ])
+
+    let resolveSecondCall: ((val: Awaited<ReturnType<typeof getOverviewReport>>) => void) | null =
+      null
+
+    const makeOverview = (code: string, invoiced: number) => ({
+      meta: {
+        currencyCode: code,
+        availableCurrencies: code === 'USD' ? ['USD', 'RWF'] : ['RWF'],
+        period: { preset: 'this_month' as const, from: '2026-12-01', to: '2026-12-31', timezone: 'UTC' as const },
+        comparisonPeriod: { from: '2026-11-01', to: '2026-11-30' },
+        generatedAt: '2026-12-20T00:00:00.000Z',
+      },
+      summary: {
+        totalInvoiced: { current: invoiced, previous: 0, deltaAmount: invoiced, deltaPercent: null },
+        totalCollected: { current: 0, previous: 0, deltaAmount: 0, deltaPercent: null },
+        outstandingReceivables: invoiced,
+        overdueReceivables: 0,
+        creditNotesIssuedMemo: 0,
+        invoicesIssuedCount: 1,
+        paidInvoicesCount: 0,
+        outstandingInvoicesCount: 1,
+        overdueInvoicesCount: 0,
+        customerCount: 2,
+        collectionRate: { label: 'Rate', numerator: 0, denominator: invoiced, ratePercent: 0 },
+      },
+      series: {
+        groupBy: 'month' as const,
+        revenue: [{ bucket: '2026-12', amount: invoiced, count: 1 }],
+        collections: [],
+      },
+      topCustomers: [
+        {
+          customerId: 'cust-active',
+          customerName: 'Active Co',
+          totalInvoiced: invoiced,
+          totalCollected: 0,
+          outstandingBalance: invoiced,
+          invoiceCount: 1,
+        },
+        {
+          customerId: 'cust-zero',
+          customerName: 'Zero Currency Customer',
+          totalInvoiced: 0,
+          totalCollected: 0,
+          outstandingBalance: 0,
+          invoiceCount: 0,
+        },
+      ],
+      recentActivity: [
+        {
+          id: 'inv-1',
+          type: 'invoice' as const,
+          reference: 'INV-0001',
+          customerId: 'cust-active',
+          customerName: 'Active Co',
+          amount: invoiced,
+          status: 'partially_paid',
+          occurredAt: '2026-12-15T10:00:00.000Z',
+        },
+      ],
+    })
+
+    vi.mocked(getOverviewReport)
+      .mockResolvedValueOnce(makeOverview('USD', 120000))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecondCall = resolve
+          }),
+      )
+      .mockResolvedValueOnce(makeOverview('RWF', 5000000))
+
+    renderWithProviders(<OverviewPage />)
+
+    // R8: active customer shown, all-zero customer hidden; R7: "Partially paid" formatted
+    expect(await screen.findAllByText('1,200.00 USD')).not.toHaveLength(0)
+    expect(screen.getAllByText('Active Co').length).toBeGreaterThanOrEqual(1)
+    expect(screen.queryByText('Zero Currency Customer')).not.toBeInTheDocument()
+    expect(screen.getByText('Partially paid')).toBeInTheDocument()
+    expect(screen.queryByText('partially_paid')).not.toBeInTheDocument()
+
+    // R6: changing currency keeps previous USD figures visibly marked as updating (no full blank)
+    await userEvent.selectOptions(screen.getByLabelText('Dashboard currency'), 'RWF')
+    expect(await screen.findByRole('status')).toHaveTextContent(/Updating figures for RWF/i)
+    expect(screen.queryByText('Loading dashboard...')).not.toBeInTheDocument()
+    // Old figures stay labeled USD until RWF resolves
+    expect(screen.getAllByText('1,200.00 USD').length).toBeGreaterThanOrEqual(1)
+
+    await act(async () => {
+      resolveSecondCall?.(makeOverview('RWF', 5000000))
+    })
+    expect(await screen.findAllByText('50,000 RWF')).not.toHaveLength(0)
+
+    // R2: switching business drops the chosen currency and requests new org with currencyCode: undefined
+    await act(async () => {
+      useOrganizationStore.setState({ currentOrganizationId: 'org-2' })
+    })
+    await waitFor(() => {
+      expect(getOverviewReport).toHaveBeenLastCalledWith({
+        preset: 'this_month',
+        currencyCode: undefined,
+      })
+    })
   })
 })

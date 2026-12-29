@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Theme } from '@radix-ui/themes'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -503,18 +503,219 @@ describe('ReportsPage', () => {
     })
     expect(screen.getByTestId('location-search').textContent).toContain('preset=last_month')
 
-    // Switch to Customers tab and type a search term -> sent to API, NOT in URL
+    // Switch to Customers tab and type a search term -> debounced, sent to API, NOT in URL
     await userEvent.click(screen.getByRole('tab', { name: 'Customers' }))
     await screen.findByText('Kigali Traders')
     const searchInput = screen.getByLabelText('Search customers')
     await userEvent.type(searchInput, 'Kigali')
 
-    await waitFor(() => {
-      expect(getCustomerPerformanceReport).toHaveBeenCalledWith(
-        expect.objectContaining({ search: 'Kigali' }),
-      )
-    })
+    await waitFor(
+      () => {
+        expect(getCustomerPerformanceReport).toHaveBeenCalledWith(
+          expect.objectContaining({ search: 'Kigali' }),
+        )
+      },
+      { timeout: 1500 },
+    )
     expect(screen.getByTestId('location-search').textContent).not.toContain('Kigali')
     expect(screen.getByTestId('location-search').textContent).not.toContain('search=')
+  })
+
+  it('R1: shows an error banner with Retry when GET /organizations fails instead of "no access"', async () => {
+    vi.mocked(listMyOrganizations).mockRejectedValueOnce(new ApiError('Org lookup failed', 500))
+
+    renderReports('/reports')
+
+    expect(await screen.findByText(/Could not verify workspace permissions/i)).toBeInTheDocument()
+    expect(screen.getByText(/Org lookup failed/i)).toBeInTheDocument()
+    expect(screen.queryByText(/You do not have access to Reports/i)).not.toBeInTheDocument()
+    expect(getRevenueReport).not.toHaveBeenCalled()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findAllByText('1,180.00 USD')).not.toHaveLength(0)
+  })
+
+  it('R2: keeps ?currency=USD on initial load and error, and resets currency/page/search when switching business', async () => {
+    vi.mocked(listMyOrganizations).mockResolvedValue([
+      { id: 'org-1', name: 'Org One', countryCode: 'US', baseCurrency: 'USD', role: 'owner' },
+      { id: 'org-2', name: 'Org Two', countryCode: 'RW', baseCurrency: 'RWF', role: 'owner' },
+    ])
+    vi.mocked(getRevenueReport).mockRejectedValueOnce(new ApiError('Temporary failure', 500))
+
+    renderReports('/reports?currency=USD')
+
+    // Currency box keeps showing USD even after an error (not "Base currency")
+    expect(await screen.findByText(/Temporary failure/i)).toBeInTheDocument()
+    expect((screen.getByLabelText('Currency') as HTMLSelectElement).value).toBe('USD')
+    expect(getRevenueReport).toHaveBeenCalledWith(expect.objectContaining({ currencyCode: 'USD' }))
+
+    // Retry succeeds with USD
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findAllByText('1,180.00 USD')).not.toHaveLength(0)
+
+    // Switch to Customers tab and enter a search term, then switch business
+    await userEvent.click(screen.getByRole('tab', { name: 'Customers' }))
+    await screen.findByText('Kigali Traders')
+    await userEvent.type(screen.getByLabelText('Search customers'), 'Kigali')
+
+    vi.mocked(getCustomerPerformanceReport).mockClear()
+    await act(async () => {
+      useOrganizationStore.setState({ currentOrganizationId: 'org-2' })
+    })
+
+    // Currency dropped from URL, search cleared, and org-2 queried with currencyCode: undefined & page: 1
+    await waitFor(() => {
+      expect(screen.getByTestId('location-search').textContent).not.toContain('currency=')
+      expect(getCustomerPerformanceReport).toHaveBeenCalledWith(
+        expect.objectContaining({ currencyCode: undefined, search: undefined, page: 1 }),
+      )
+    })
+    expect((screen.getByLabelText('Search customers') as HTMLInputElement).value).toBe('')
+  })
+
+  it('R3: displays "—" for negative or zero daysOverdue and positive integers for overdue invoices', async () => {
+    vi.mocked(getReceivablesReport).mockResolvedValueOnce({
+      ...receivablesFixture,
+      items: {
+        data: [
+          {
+            ...receivablesFixture.items.data[0],
+            invoiceId: 'inv-future',
+            invoiceNumber: 'INV-0002',
+            daysOverdue: -17,
+            agingBucket: 'not_yet_due',
+          },
+          {
+            ...receivablesFixture.items.data[0],
+            invoiceId: 'inv-late',
+            invoiceNumber: 'INV-0001',
+            daysOverdue: 35,
+            agingBucket: 'days_31_60',
+          },
+        ],
+        pagination: { page: 1, pageSize: 20, total: 2, totalPages: 1 },
+      },
+    })
+
+    renderReports('/reports?tab=receivables')
+
+    expect(await screen.findByText('INV-0002')).toBeInTheDocument()
+    expect(screen.queryByText('-17')).not.toBeInTheDocument()
+    expect(screen.getByText('—')).toBeInTheDocument()
+    expect(screen.getByText('35')).toBeInTheDocument()
+  })
+
+  it('R4 & R7: shows UTC dates in Revenue, Collections (paid & refunded), and Taxes tables and formats method/status labels', async () => {
+    vi.mocked(getCollectionsReport).mockResolvedValueOnce({
+      ...collectionsFixture,
+      items: {
+        data: [
+          {
+            ...collectionsFixture.items.data[0],
+            paymentId: 'p-paid',
+            method: 'bank_transfer',
+            status: 'completed',
+            paidAt: '2026-12-10T09:00:00.000Z',
+            refundedAt: null,
+          },
+          {
+            ...collectionsFixture.items.data[0],
+            paymentId: 'p-refund',
+            invoiceNumber: 'INV-0002',
+            method: 'cash',
+            status: 'refunded',
+            paidAt: '2026-12-08T09:00:00.000Z',
+            refundedAt: '2026-12-12T15:00:00.000Z',
+          },
+        ],
+        pagination: { page: 1, pageSize: 20, total: 2, totalPages: 1 },
+      },
+    })
+
+    renderReports('/reports')
+    // Revenue -> Invoices has Issued (UTC)
+    expect(await screen.findByText('Issued (UTC)')).toBeInTheDocument()
+    expect(screen.getByText('2026-12-05')).toBeInTheDocument()
+
+    // Collections -> Transactions has Paid (UTC), Refunded (UTC), and readable labels
+    await userEvent.click(screen.getByRole('tab', { name: 'Collections' }))
+    expect(await screen.findByText('Paid (UTC)')).toBeInTheDocument()
+    expect(screen.getByText('Refunded (UTC)')).toBeInTheDocument()
+    expect(screen.getByText('2026-12-10')).toBeInTheDocument()
+    expect(screen.getByText('2026-12-12')).toBeInTheDocument()
+    expect(screen.getByText('Bank transfer')).toBeInTheDocument()
+    expect(screen.getByText('Cash')).toBeInTheDocument()
+    expect(screen.getByText('Completed')).toBeInTheDocument()
+    expect(screen.getAllByText('Refunded').length).toBeGreaterThanOrEqual(1)
+
+    // Taxes -> By invoice has Issued (UTC)
+    await userEvent.click(screen.getByRole('tab', { name: 'Taxes' }))
+    expect(await screen.findByText('Issued (UTC)')).toBeInTheDocument()
+    expect(screen.getByText('2026-12-05')).toBeInTheDocument()
+  })
+
+  it('R5: choosing Custom range without dates sends no request and shows neutral prompt; reversed range shows API error', async () => {
+    renderReports('/reports')
+    await screen.findAllByText('1,180.00 USD')
+    vi.mocked(getRevenueReport).mockClear()
+
+    await userEvent.selectOptions(screen.getByLabelText('Date preset'), 'custom')
+    expect(
+      await screen.findByText(/Select both a From date and a To date \(UTC\)/i),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Could not load revenue report/i)).not.toBeInTheDocument()
+    expect(getRevenueReport).not.toHaveBeenCalled()
+
+    // Enter a reversed date range -> sends request and shows API's error message
+    vi.mocked(getRevenueReport).mockRejectedValueOnce(
+      new ApiError('from date must be on or before to date', 400),
+    )
+    await userEvent.type(screen.getByLabelText('From date'), '2026-12-31')
+    expect(getRevenueReport).not.toHaveBeenCalled()
+    await userEvent.type(screen.getByLabelText('To date'), '2026-12-01')
+
+    expect(
+      await screen.findByText(/from date must be on or before to date/i),
+    ).toBeInTheDocument()
+  })
+
+  it('R6: debounces customer search by ~300ms and keeps previous table visible while updating', async () => {
+    let resolveSearch: ((val: CustomerPerformanceReportResponse) => void) | null = null
+    vi.mocked(getCustomerPerformanceReport)
+      .mockResolvedValueOnce(customersFixture)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSearch = resolve
+          }),
+      )
+
+    renderReports('/reports?tab=customers')
+    expect(await screen.findByText('Kigali Traders')).toBeInTheDocument()
+    expect(getCustomerPerformanceReport).toHaveBeenCalledTimes(1)
+
+    await userEvent.type(screen.getByLabelText('Search customers'), 'Kig')
+
+    // Should NOT fire one request per keystroke — wait for the single debounced call
+    await waitFor(
+      () => {
+        expect(getCustomerPerformanceReport).toHaveBeenCalledTimes(2)
+      },
+      { timeout: 1500 },
+    )
+    expect(getCustomerPerformanceReport).toHaveBeenLastCalledWith(
+      expect.objectContaining({ search: 'Kig' }),
+    )
+
+    // Previous table stays visible with updating notice while pending
+    expect(screen.getByRole('status')).toHaveTextContent(/Updating report/i)
+    expect(screen.getByText('Kigali Traders')).toBeInTheDocument()
+
+    await act(async () => {
+      resolveSearch?.(customersFixture)
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    })
   })
 })

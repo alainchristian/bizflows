@@ -1,5 +1,5 @@
 import { Button } from '@radix-ui/themes'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { MetricStrip } from '../components/MetricStrip.tsx'
@@ -13,7 +13,7 @@ import { useCurrentOrganizationRole } from '../features/organizations/use-curren
 import { listPayments } from '../features/payments/api.ts'
 import { listQuotations, type QuotationStatus } from '../features/quotations/api.ts'
 import { getOverviewReport, type OverviewReportResponse } from '../features/reports/api.ts'
-import { formatReportMoney } from '../lib/report-money.ts'
+import { formatReportLabel, formatReportMoney, formatUtcDate } from '../lib/report-money.ts'
 import { useOrganizationStore } from '../stores/organization-store.ts'
 
 const RevenueCollectionsChart = lazy(() =>
@@ -80,6 +80,7 @@ function OwnerAdminDashboard({
         preset: 'this_month',
         currencyCode: selectedCurrency || undefined,
       }),
+    placeholderData: keepPreviousData,
   })
   const quotationsQuery = useQuery({
     queryKey: ['quotations', currentOrganizationId],
@@ -96,7 +97,12 @@ function OwnerAdminDashboard({
 
   const queries = [organizationQuery, overviewQuery, quotationsQuery, leadsQuery, customersQuery]
   const failedQuery = queries.find((q) => q.isError)
-  const isInitialLoading = queries.some((q) => q.isLoading)
+  const isInitialLoading =
+    organizationQuery.isLoading ||
+    (overviewQuery.isLoading && !overviewQuery.data) ||
+    quotationsQuery.isLoading ||
+    leadsQuery.isLoading ||
+    customersQuery.isLoading
 
   const retryFailed = () => {
     for (const q of queries) {
@@ -138,11 +144,17 @@ function OwnerAdminDashboard({
 
   const organization = organizationQuery.data
   const overview = overviewQuery.data
-  const currency = overview.meta.currencyCode
-  const availableCurrencies =
+  // Always use the currency of the currently displayed figures so old figures are never labeled with a new currency
+  const displayedCurrency = overview.meta.currencyCode
+  const isUpdatingCurrency = overviewQuery.isFetching && overviewQuery.isPlaceholderData
+  const baseCurrencies =
     overview.meta.availableCurrencies.length > 0
       ? overview.meta.availableCurrencies
-      : [currency]
+      : [displayedCurrency]
+  const availableCurrencies =
+    selectedCurrency && !baseCurrencies.includes(selectedCurrency)
+      ? [selectedCurrency, ...baseCurrencies]
+      : baseCurrencies
 
   const allQuotations = quotationsQuery.data ?? []
   const allLeads = leadsQuery.data ?? []
@@ -150,13 +162,16 @@ function OwnerAdminDashboard({
   const customerNameById = new Map(allCustomers.map((c) => [c.id, c.name]))
 
   const currencyOpenQuotes = allQuotations.filter(
-    (q) => (q.status === 'draft' || q.status === 'sent') && q.currencyCode === currency,
+    (q) => (q.status === 'draft' || q.status === 'sent') && q.currencyCode === displayedCurrency,
   )
   const openQuotesAmount = currencyOpenQuotes.reduce((sum, q) => sum + q.totalAmount, 0)
   const acceptedQuotes = allQuotations.filter((q) => q.status === 'accepted')
   const activeLeads = allLeads.filter((l) => l.status !== 'converted' && l.status !== 'lost')
 
   const chartRows = buildChartRows(overview)
+  const activeTopCustomers = overview.topCustomers.filter(
+    (c) => c.totalInvoiced !== 0 || c.totalCollected !== 0 || c.outstandingBalance !== 0,
+  )
   const collectionRateText =
     overview.summary.collectionRate.ratePercent === null
       ? '—'
@@ -167,14 +182,14 @@ function OwnerAdminDashboard({
       <PageHeader
         eyebrow={organization ? `${organization.name} · ${organization.baseCurrency}` : 'Dashboard'}
         title="Operational Dashboard"
-        description={`This month (${overview.meta.period.from} to ${overview.meta.period.to}, UTC). Showing ${currency} amounts only.`}
+        description={`This month (${overview.meta.period.from} to ${overview.meta.period.to}, UTC). Showing ${displayedCurrency} amounts only.`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-1.5 text-xs text-[var(--bf-text-secondary)]">
               <span>Currency</span>
               <select
                 aria-label="Dashboard currency"
-                value={selectedCurrency || currency}
+                value={selectedCurrency || displayedCurrency}
                 onChange={(e) => setSelectedCurrency(e.target.value)}
                 className="rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--bf-text)]"
               >
@@ -196,305 +211,319 @@ function OwnerAdminDashboard({
         }
       />
 
-      <MetricStrip
-        items={[
-          {
-            label: 'Total Invoiced',
-            value: formatReportMoney(overview.summary.totalInvoiced.current, currency),
-            detail: formatDeltaDetail(
-              overview.summary.totalInvoiced.deltaPercent,
-              `${overview.summary.invoicesIssuedCount} issued`,
-            ),
-          },
-          {
-            label: 'Total Collected',
-            value: formatReportMoney(overview.summary.totalCollected.current, currency),
-            detail: `Collection rate: ${collectionRateText}`,
-            accent: 'success',
-          },
-          {
-            label: 'Outstanding Receivables',
-            value: formatReportMoney(overview.summary.outstandingReceivables, currency),
-            detail: `${overview.summary.outstandingInvoicesCount} open · ${formatReportMoney(overview.summary.overdueReceivables, currency)} overdue`,
-            accent: overview.summary.overdueReceivables > 0 ? 'danger' : 'brand',
-          },
-          {
-            label: `Open Quotations (${currency})`,
-            value: formatReportMoney(openQuotesAmount, currency),
-            detail: `${acceptedQuotes.length} accepted · ${activeLeads.length} active leads`,
-          },
-        ]}
-      />
-
-      {/* Revenue vs Collections Chart + Table companion */}
-      <section className="bf-card p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold text-[var(--bf-text)]">
-              Revenue &amp; Collections ({currency})
-            </h2>
-            <p className="text-xs text-[var(--bf-text-muted)]">
-              Period: {overview.meta.period.from} to {overview.meta.period.to} (UTC) · Grouped by{' '}
-              {overview.series.groupBy}
-            </p>
-          </div>
-          <Link
-            to={`/reports?tab=revenue&currency=${encodeURIComponent(currency)}`}
-            className="text-xs font-medium text-[var(--bf-brand)] hover:underline"
-          >
-            Full revenue report →
-          </Link>
+      {isUpdatingCurrency ? (
+        <div
+          role="status"
+          className="rounded-md border border-[var(--bf-border)] bg-[var(--bf-bg-subtle)] px-3.5 py-2 text-xs text-[var(--bf-text-secondary)]"
+        >
+          Updating figures for {selectedCurrency || displayedCurrency}… Showing previous{' '}
+          {displayedCurrency} figures until new data arrives.
         </div>
+      ) : null}
 
-        {chartRows.length === 0 ? (
-          <p className="mt-4 text-sm text-[var(--bf-text-muted)]">
-            No invoiced or collected activity in {currency} for this period.
-          </p>
-        ) : (
-          <div className="mt-4 space-y-4">
-            <Suspense
-              fallback={
-                <div className="flex h-64 items-center justify-center text-xs text-[var(--bf-text-muted)]">
-                  Loading chart...
-                </div>
-              }
-            >
-              <RevenueCollectionsChart
-                revenue={overview.series.revenue}
-                collections={overview.series.collections}
-                currencyCode={currency}
-              />
-            </Suspense>
+      <div className={isUpdatingCurrency ? 'space-y-6 opacity-60 transition-opacity' : 'space-y-6'}>
+        <MetricStrip
+          items={[
+            {
+              label: 'Total Invoiced',
+              value: formatReportMoney(overview.summary.totalInvoiced.current, displayedCurrency),
+              detail: formatDeltaDetail(
+                overview.summary.totalInvoiced.deltaPercent,
+                `${overview.summary.invoicesIssuedCount} issued`,
+              ),
+            },
+            {
+              label: 'Total Collected',
+              value: formatReportMoney(overview.summary.totalCollected.current, displayedCurrency),
+              detail: `Collection rate: ${collectionRateText}`,
+              accent: 'success',
+            },
+            {
+              label: 'Outstanding Receivables',
+              value: formatReportMoney(overview.summary.outstandingReceivables, displayedCurrency),
+              detail: `${overview.summary.outstandingInvoicesCount} open · ${formatReportMoney(overview.summary.overdueReceivables, displayedCurrency)} overdue`,
+              accent: overview.summary.overdueReceivables > 0 ? 'danger' : 'brand',
+            },
+            {
+              label: `Open Quotations (${displayedCurrency})`,
+              value: formatReportMoney(openQuotesAmount, displayedCurrency),
+              detail: `${acceptedQuotes.length} accepted · ${activeLeads.length} active leads`,
+            },
+          ]}
+        />
 
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[360px] text-left text-xs">
-                <thead className="border-b border-[var(--bf-border)] text-[var(--bf-text-muted)]">
-                  <tr>
-                    <th className="py-2 pr-3 font-medium">Period (UTC)</th>
-                    <th className="px-3 py-2 text-right font-medium">Invoiced</th>
-                    <th className="py-2 pl-3 text-right font-medium">Collected</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--bf-border)]">
-                  {chartRows.map((row) => (
-                    <tr key={row.bucket}>
-                      <td className="font-numeric py-2 pr-3 text-[var(--bf-text)]">{row.bucket}</td>
-                      <td className="font-numeric px-3 py-2 text-right text-[var(--bf-text)]">
-                        {formatReportMoney(row.invoiced, currency)}
-                      </td>
-                      <td className="font-numeric py-2 pl-3 text-right text-[var(--bf-text)]">
-                        {formatReportMoney(row.collected, currency)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* Top 5 Customers + Recent Activity */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <section className="bf-card min-w-0 p-5 lg:col-span-7">
+        {/* Revenue vs Collections Chart + Table companion */}
+        <section className="bf-card p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-[var(--bf-text)]">
-                Top 5 customers ({currency})
+                Revenue &amp; Collections ({displayedCurrency})
               </h2>
               <p className="text-xs text-[var(--bf-text-muted)]">
-                Ranked by invoiced amount in the selected period
+                Period: {overview.meta.period.from} to {overview.meta.period.to} (UTC) · Grouped by{' '}
+                {overview.series.groupBy}
               </p>
             </div>
             <Link
-              to={`/reports?tab=customers&currency=${encodeURIComponent(currency)}`}
+              to={`/reports?tab=revenue&currency=${encodeURIComponent(displayedCurrency)}`}
               className="text-xs font-medium text-[var(--bf-brand)] hover:underline"
             >
-              All customers →
+              Full revenue report →
             </Link>
           </div>
 
-          {overview.topCustomers.length === 0 ? (
+          {chartRows.length === 0 ? (
             <p className="mt-4 text-sm text-[var(--bf-text-muted)]">
-              No customer billing in {currency} for this period.
+              No invoiced or collected activity in {displayedCurrency} for this period.
             </p>
           ) : (
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full min-w-[440px] text-left text-xs">
-                <thead className="border-b border-[var(--bf-border)] text-[var(--bf-text-muted)]">
-                  <tr>
-                    <th className="py-2 pr-3 font-medium">Customer</th>
-                    <th className="px-3 py-2 text-right font-medium">Invoiced</th>
-                    <th className="px-3 py-2 text-right font-medium">Collected</th>
-                    <th className="py-2 pl-3 text-right font-medium">Outstanding</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--bf-border)]">
-                  {overview.topCustomers.map((c) => (
-                    <tr key={c.customerId}>
-                      <td className="py-2.5 pr-3 font-medium text-[var(--bf-text)]">
-                        <Link
-                          to={`/crm/customers/${c.customerId}`}
-                          className="hover:text-[var(--bf-brand)] hover:underline"
-                        >
-                          {c.customerName}
-                        </Link>
-                      </td>
-                      <td className="font-numeric px-3 py-2.5 text-right text-[var(--bf-text)]">
-                        {formatReportMoney(c.totalInvoiced, currency)}
-                      </td>
-                      <td className="font-numeric px-3 py-2.5 text-right text-[var(--bf-text-secondary)]">
-                        {formatReportMoney(c.totalCollected, currency)}
-                      </td>
-                      <td className="font-numeric py-2.5 pl-3 text-right text-[var(--bf-text)]">
-                        {formatReportMoney(c.outstandingBalance, currency)}
-                      </td>
+            <div className="mt-4 space-y-4">
+              <Suspense
+                fallback={
+                  <div className="flex h-64 items-center justify-center text-xs text-[var(--bf-text-muted)]">
+                    Loading chart...
+                  </div>
+                }
+              >
+                <RevenueCollectionsChart
+                  revenue={overview.series.revenue}
+                  collections={overview.series.collections}
+                  currencyCode={displayedCurrency}
+                />
+              </Suspense>
+
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[360px] text-left text-xs">
+                  <thead className="border-b border-[var(--bf-border)] text-[var(--bf-text-muted)]">
+                    <tr>
+                      <th className="py-2 pr-3 font-medium">Period (UTC)</th>
+                      <th className="px-3 py-2 text-right font-medium">Invoiced</th>
+                      <th className="py-2 pl-3 text-right font-medium">Collected</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--bf-border)]">
+                    {chartRows.map((row) => (
+                      <tr key={row.bucket}>
+                        <td className="font-numeric py-2 pr-3 text-[var(--bf-text)]">{row.bucket}</td>
+                        <td className="font-numeric px-3 py-2 text-right text-[var(--bf-text)]">
+                          {formatReportMoney(row.invoiced, displayedCurrency)}
+                        </td>
+                        <td className="font-numeric py-2 pl-3 text-right text-[var(--bf-text)]">
+                          {formatReportMoney(row.collected, displayedCurrency)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </section>
 
-        <section className="bf-card min-w-0 p-5 lg:col-span-5">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-[var(--bf-text)]">Recent Activity</h2>
-              <p className="text-xs text-[var(--bf-text-muted)]">
-                Latest {currency} invoices, payments, and refunds
+        {/* Top 5 Customers + Recent Activity */}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <section className="bf-card min-w-0 p-5 lg:col-span-7">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--bf-text)]">
+                  Top 5 customers ({displayedCurrency})
+                </h2>
+                <p className="text-xs text-[var(--bf-text-muted)]">
+                  Ranked by invoiced amount in the selected period
+                </p>
+              </div>
+              <Link
+                to={`/reports?tab=customers&currency=${encodeURIComponent(displayedCurrency)}`}
+                className="text-xs font-medium text-[var(--bf-brand)] hover:underline"
+              >
+                All customers →
+              </Link>
+            </div>
+
+            {activeTopCustomers.length === 0 ? (
+              <p className="mt-4 text-sm text-[var(--bf-text-muted)]">
+                No customer billing in {displayedCurrency} for this period.
               </p>
+            ) : (
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full min-w-[440px] text-left text-xs">
+                  <thead className="border-b border-[var(--bf-border)] text-[var(--bf-text-muted)]">
+                    <tr>
+                      <th className="py-2 pr-3 font-medium">Customer</th>
+                      <th className="px-3 py-2 text-right font-medium">Invoiced</th>
+                      <th className="px-3 py-2 text-right font-medium">Collected</th>
+                      <th className="py-2 pl-3 text-right font-medium">Outstanding</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--bf-border)]">
+                    {activeTopCustomers.map((c) => (
+                      <tr key={c.customerId}>
+                        <td className="py-2.5 pr-3 font-medium text-[var(--bf-text)]">
+                          <Link
+                            to={`/crm/customers/${c.customerId}`}
+                            className="hover:text-[var(--bf-brand)] hover:underline"
+                          >
+                            {c.customerName}
+                          </Link>
+                        </td>
+                        <td className="font-numeric px-3 py-2.5 text-right text-[var(--bf-text)]">
+                          {formatReportMoney(c.totalInvoiced, displayedCurrency)}
+                        </td>
+                        <td className="font-numeric px-3 py-2.5 text-right text-[var(--bf-text-secondary)]">
+                          {formatReportMoney(c.totalCollected, displayedCurrency)}
+                        </td>
+                        <td className="font-numeric py-2.5 pl-3 text-right text-[var(--bf-text)]">
+                          {formatReportMoney(c.outstandingBalance, displayedCurrency)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section className="bf-card min-w-0 p-5 lg:col-span-5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-[var(--bf-text)]">Recent Activity</h2>
+                <p className="text-xs text-[var(--bf-text-muted)]">
+                  Latest {displayedCurrency} invoices, payments, and refunds
+                </p>
+              </div>
             </div>
-          </div>
 
-          {overview.recentActivity.length === 0 ? (
-            <p className="mt-4 text-sm text-[var(--bf-text-muted)]">
-              No recent {currency} activity.
-            </p>
-          ) : (
-            <ul className="mt-3 divide-y divide-[var(--bf-border)]">
-              {overview.recentActivity.map((item) => (
-                <li
-                  key={`${item.type}-${item.id}`}
-                  className="flex items-center justify-between gap-3 py-2.5"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-medium text-[var(--bf-text)]">
-                      {item.reference} · {item.customerName}
-                    </p>
-                    <p className="text-[11px] text-[var(--bf-text-muted)]">
-                      {item.type} · {item.occurredAt.slice(0, 10)} UTC
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <StatusBadge tone={item.type === 'refund' ? 'danger' : 'neutral'}>
-                      {item.status}
-                    </StatusBadge>
-                    <span className="font-numeric text-xs font-medium text-[var(--bf-text)]">
-                      {formatReportMoney(item.amount, currency)}
-                    </span>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
-
-      {/* Pipeline: Quotations & Leads */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <section className="bf-card overflow-hidden">
-          <div className="flex items-center justify-between border-b border-[var(--bf-border)] px-5 py-3.5">
-            <h2 className="text-sm font-semibold text-[var(--bf-text)]">Recent Quotations</h2>
-            <Link
-              to="/quotations"
-              className="text-xs font-medium text-[var(--bf-brand)] hover:underline"
-            >
-              View all →
-            </Link>
-          </div>
-          {allQuotations.length === 0 ? (
-            <p className="p-6 text-sm text-[var(--bf-text-muted)]">No quotations created yet.</p>
-          ) : (
-            <ul className="divide-y divide-[var(--bf-border)]">
-              {allQuotations.slice(0, 5).map((q) => (
-                <li key={q.id}>
-                  <Link
-                    to={`/quotations/${q.id}`}
-                    className="flex items-center justify-between gap-3 px-5 py-3 transition-colors hover:bg-[var(--bf-surface-hover)]"
+            {overview.recentActivity.length === 0 ? (
+              <p className="mt-4 text-sm text-[var(--bf-text-muted)]">
+                No recent {displayedCurrency} activity.
+              </p>
+            ) : (
+              <ul className="mt-3 divide-y divide-[var(--bf-border)]">
+                {overview.recentActivity.map((item) => (
+                  <li
+                    key={`${item.type}-${item.id}`}
+                    className="flex items-center justify-between gap-3 py-2.5"
                   >
                     <div className="min-w-0">
-                      <p className="font-numeric text-sm font-medium text-[var(--bf-text)]">
-                        Q-{String(q.number).padStart(4, '0')}
+                      <p className="truncate text-xs font-medium text-[var(--bf-text)]">
+                        {item.reference} · {item.customerName}
                       </p>
-                      <p className="truncate text-xs text-[var(--bf-text-muted)]">
-                        {customerNameById.get(q.customerId) ?? 'Customer'}
+                      <p className="text-[11px] text-[var(--bf-text-muted)]">
+                        {formatReportLabel(item.type)} · {formatUtcDate(item.occurredAt)} UTC
                       </p>
                     </div>
-                    <div className="flex shrink-0 items-center gap-3">
-                      <StatusBadge tone={QUOTATION_TONE[q.status]}>{q.status}</StatusBadge>
-                      <span className="font-numeric text-sm font-medium">
-                        {formatReportMoney(q.totalAmount, q.currencyCode)}
+                    <div className="flex shrink-0 items-center gap-2">
+                      <StatusBadge tone={item.type === 'refund' ? 'danger' : 'neutral'}>
+                        {formatReportLabel(item.status)}
+                      </StatusBadge>
+                      <span className="font-numeric text-xs font-medium text-[var(--bf-text)]">
+                        {formatReportMoney(item.amount, displayedCurrency)}
                       </span>
                     </div>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
 
-        <section className="bf-card p-5">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-semibold text-[var(--bf-text)]">Pipeline Summary</h2>
-              <p className="text-xs text-[var(--bf-text-muted)]">
-                Quotations and leads across your workspace
-              </p>
+        {/* Pipeline: Quotations & Leads */}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <section className="bf-card overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[var(--bf-border)] px-5 py-3.5">
+              <h2 className="text-sm font-semibold text-[var(--bf-text)]">Recent Quotations</h2>
+              <Link
+                to="/quotations"
+                className="text-xs font-medium text-[var(--bf-brand)] hover:underline"
+              >
+                View all →
+              </Link>
             </div>
-            <Link
-              to="/crm/leads"
-              className="text-xs font-medium text-[var(--bf-brand)] hover:underline"
-            >
-              View leads →
-            </Link>
-          </div>
-          <ul className="mt-4 divide-y divide-[var(--bf-border)] text-sm">
-            <li className="flex items-center justify-between py-2.5">
+            {allQuotations.length === 0 ? (
+              <p className="p-6 text-sm text-[var(--bf-text-muted)]">No quotations created yet.</p>
+            ) : (
+              <ul className="divide-y divide-[var(--bf-border)]">
+                {allQuotations.slice(0, 5).map((q) => (
+                  <li key={q.id}>
+                    <Link
+                      to={`/quotations/${q.id}`}
+                      className="flex items-center justify-between gap-3 px-5 py-3 transition-colors hover:bg-[var(--bf-surface-hover)]"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-numeric text-sm font-medium text-[var(--bf-text)]">
+                          Q-{String(q.number).padStart(4, '0')}
+                        </p>
+                        <p className="truncate text-xs text-[var(--bf-text-muted)]">
+                          {customerNameById.get(q.customerId) ?? 'Customer'}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-3">
+                        <StatusBadge tone={QUOTATION_TONE[q.status]}>
+                          {formatReportLabel(q.status)}
+                        </StatusBadge>
+                        <span className="font-numeric text-sm font-medium">
+                          {formatReportMoney(q.totalAmount, q.currencyCode)}
+                        </span>
+                      </div>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="bf-card p-5">
+            <div className="flex items-center justify-between">
               <div>
-                <p className="font-medium">Open leads</p>
-                <p className="text-xs text-[var(--bf-text-muted)]">Awaiting qualification</p>
+                <h2 className="text-sm font-semibold text-[var(--bf-text)]">Pipeline Summary</h2>
+                <p className="text-xs text-[var(--bf-text-muted)]">
+                  Quotations and leads across your workspace
+                </p>
               </div>
-              <Link to="/crm/leads">
-                <StatusBadge tone="brand">{activeLeads.length}</StatusBadge>
+              <Link
+                to="/crm/leads"
+                className="text-xs font-medium text-[var(--bf-brand)] hover:underline"
+              >
+                View leads →
               </Link>
-            </li>
-            <li className="flex items-center justify-between py-2.5">
-              <div>
-                <p className="font-medium">Accepted quotations</p>
-                <p className="text-xs text-[var(--bf-text-muted)]">Ready to convert to invoice</p>
-              </div>
-              <Link to="/quotations">
-                <StatusBadge tone={acceptedQuotes.length > 0 ? 'success' : 'neutral'}>
-                  {acceptedQuotes.length}
-                </StatusBadge>
-              </Link>
-            </li>
-            <li className="flex items-center justify-between py-2.5">
-              <div>
-                <p className="font-medium">Overdue invoices ({currency})</p>
-                <p className="text-xs text-[var(--bf-text-muted)]">Past scheduled due date</p>
-              </div>
-              <Link to="/invoices">
-                <StatusBadge
-                  tone={overview.summary.overdueInvoicesCount > 0 ? 'danger' : 'success'}
-                >
-                  {overview.summary.overdueInvoicesCount}
-                </StatusBadge>
-              </Link>
-            </li>
-          </ul>
-        </section>
+            </div>
+            <ul className="mt-4 divide-y divide-[var(--bf-border)] text-sm">
+              <li className="flex items-center justify-between py-2.5">
+                <div>
+                  <p className="font-medium">Open leads</p>
+                  <p className="text-xs text-[var(--bf-text-muted)]">Awaiting qualification</p>
+                </div>
+                <Link to="/crm/leads">
+                  <StatusBadge tone="brand">{activeLeads.length}</StatusBadge>
+                </Link>
+              </li>
+              <li className="flex items-center justify-between py-2.5">
+                <div>
+                  <p className="font-medium">Accepted quotations</p>
+                  <p className="text-xs text-[var(--bf-text-muted)]">Ready to convert to invoice</p>
+                </div>
+                <Link to="/quotations">
+                  <StatusBadge tone={acceptedQuotes.length > 0 ? 'success' : 'neutral'}>
+                    {acceptedQuotes.length}
+                  </StatusBadge>
+                </Link>
+              </li>
+              <li className="flex items-center justify-between py-2.5">
+                <div>
+                  <p className="font-medium">Overdue invoices ({displayedCurrency})</p>
+                  <p className="text-xs text-[var(--bf-text-muted)]">Past scheduled due date</p>
+                </div>
+                <Link to="/invoices">
+                  <StatusBadge
+                    tone={overview.summary.overdueInvoicesCount > 0 ? 'danger' : 'success'}
+                  >
+                    {overview.summary.overdueInvoicesCount}
+                  </StatusBadge>
+                </Link>
+              </li>
+            </ul>
+          </section>
+        </div>
       </div>
     </div>
   )
@@ -812,7 +841,9 @@ function MemberDashboard({ currentOrganizationId }: { currentOrganizationId: str
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-3">
-                      <StatusBadge tone={INVOICE_TONE[inv.status]}>{inv.status}</StatusBadge>
+                      <StatusBadge tone={INVOICE_TONE[inv.status]}>
+                        {formatReportLabel(inv.status)}
+                      </StatusBadge>
                       <span className="font-numeric text-sm font-medium">
                         {formatReportMoney(inv.totalAmount, inv.currencyCode)}
                       </span>
@@ -853,7 +884,9 @@ function MemberDashboard({ currentOrganizationId }: { currentOrganizationId: str
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-3">
-                      <StatusBadge tone={QUOTATION_TONE[q.status]}>{q.status}</StatusBadge>
+                      <StatusBadge tone={QUOTATION_TONE[q.status]}>
+                        {formatReportLabel(q.status)}
+                      </StatusBadge>
                       <span className="font-numeric text-sm font-medium">
                         {formatReportMoney(q.totalAmount, q.currencyCode)}
                       </span>
@@ -871,7 +904,14 @@ function MemberDashboard({ currentOrganizationId }: { currentOrganizationId: str
 
 export function OverviewPage() {
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
-  const { canViewReports, isLoading: roleLoading } = useCurrentOrganizationRole()
+  const {
+    role,
+    canViewReports,
+    isLoading: roleLoading,
+    isError: roleIsError,
+    error: roleError,
+    refetch: refetchRole,
+  } = useCurrentOrganizationRole()
 
   if (currentOrganizationId === null) {
     return (
@@ -897,9 +937,36 @@ export function OverviewPage() {
     )
   }
 
-  if (canViewReports) {
-    return <OwnerAdminDashboard currentOrganizationId={currentOrganizationId} />
+  if (roleIsError || role === null) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          eyebrow="Dashboard"
+          title="Operational Dashboard"
+          description="Real-time financial position across billing, quotations, and active pipeline."
+        />
+        <QueryErrorBanner
+          title="Could not load workspace permissions"
+          error={roleError ?? new Error('Unable to verify your role in this organization')}
+          onRetry={() => void refetchRole()}
+        />
+      </div>
+    )
   }
 
-  return <MemberDashboard currentOrganizationId={currentOrganizationId} />
+  if (canViewReports) {
+    return (
+      <OwnerAdminDashboard
+        key={currentOrganizationId}
+        currentOrganizationId={currentOrganizationId}
+      />
+    )
+  }
+
+  return (
+    <MemberDashboard
+      key={currentOrganizationId}
+      currentOrganizationId={currentOrganizationId}
+    />
+  )
 }

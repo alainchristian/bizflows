@@ -46,3 +46,21 @@ export function formatReportAxisAmount(minorUnits: number, currencyCode: string)
   }
   return isRwf ? String(Math.trunc(value)) : value.toFixed(0)
 }
+
+/**
+ * Formats raw snake_case or lowercase enum values into readable sentence-case labels
+ * (e.g. "partially_paid" -> "Partially paid", "bank_transfer" -> "Bank transfer", "cash" -> "Cash").
+ */
+export function formatReportLabel(raw: string): string {
+  const cleaned = raw.replace(/_/g, ' ').trim()
+  if (!cleaned) return ''
+  return `${cleaned.charAt(0).toUpperCase()}${cleaned.slice(1).toLowerCase()}`
+}
+
+/**
+ * Formats an ISO timestamp or YYYY-MM-DD string as a UTC YYYY-MM-DD date.
+ */
+export function formatUtcDate(value: string | null | undefined): string {
+  if (!value) return '—'
+  return value.slice(0, 10)
+}

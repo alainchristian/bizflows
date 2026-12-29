@@ -7,6 +7,9 @@ export function useCurrentOrganizationRole(): {
   organization: OrganizationSummary | null
   canViewReports: boolean
   isLoading: boolean
+  isError: boolean
+  error: unknown
+  refetch: () => Promise<unknown>
 } {
   const currentOrganizationId = useOrganizationStore((s) => s.currentOrganizationId)
   const query = useQuery({
@@ -22,7 +25,10 @@ export function useCurrentOrganizationRole(): {
   return {
     role,
     organization,
-    canViewReports: role === 'owner' || role === 'admin',
+    canViewReports: !query.isError && (role === 'owner' || role === 'admin'),
     isLoading: currentOrganizationId !== null && query.isLoading,
+    isError: currentOrganizationId !== null && query.isError,
+    error: query.error,
+    refetch: () => query.refetch(),
   }
 }
