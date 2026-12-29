@@ -484,10 +484,11 @@ export class PlatformOrganizationsService {
       // Lock the subscription row to serialize concurrent payments for this org.
       const subRows: Array<{
         plan_code: PlanCode;
+        trial_ends_at: Date | string | null;
         paid_until: Date | string | null;
         db_now: Date | string;
       }> = await manager.query(
-        `SELECT plan_code, paid_until, now() AS db_now
+        `SELECT plan_code, trial_ends_at, paid_until, now() AS db_now
          FROM subscriptions
          WHERE organization_id = $1
          FOR UPDATE`,
@@ -497,13 +498,38 @@ export class PlatformOrganizationsService {
         throw new NotFoundException('Organization subscription not found');
       }
 
-      // Extend from the later of now() and current paid_until.
+      const sub = subRows[0];
+      const dbNow = sub.db_now instanceof Date ? sub.db_now : new Date(sub.db_now);
+      const currentPaidUntil = sub.paid_until
+        ? sub.paid_until instanceof Date
+          ? sub.paid_until
+          : new Date(sub.paid_until)
+        : null;
+
+      // T1: While paid_until is in the future, a payment for a different plan is refused (409).
+      // Checked under the FOR UPDATE lock so parallel payments for two different plans serialize.
+      if (
+        currentPaidUntil !== null &&
+        currentPaidUntil.getTime() > dbNow.getTime() &&
+        sub.plan_code !== dto.planCode
+      ) {
+        throw new ConflictException({
+          statusCode: 409,
+          error: 'Conflict',
+          code: 'PLAN_CHANGE_NOT_ALLOWED',
+          currentPlan: sub.plan_code,
+          paidUntil: currentPaidUntil.toISOString(),
+          message: `Cannot change plan from ${sub.plan_code} to ${dto.planCode} while paid through ${currentPaidUntil.toISOString()}. Plan changes are only allowed at renewal.`,
+        });
+      }
+
+      // T2: Period starts at the latest of now(), paid_until, and trial_ends_at.
       const periodRows: Array<{ period_start: Date | string; period_end: Date | string }> =
         await manager.query(
           `SELECT
-             GREATEST(now(), COALESCE($1::timestamptz, now())) AS period_start,
-             GREATEST(now(), COALESCE($1::timestamptz, now())) + make_interval(months => $2) AS period_end`,
-          [subRows[0].paid_until, dto.months],
+             GREATEST(now(), COALESCE($1::timestamptz, now()), COALESCE($2::timestamptz, now())) AS period_start,
+             GREATEST(now(), COALESCE($1::timestamptz, now()), COALESCE($2::timestamptz, now())) + make_interval(months => $3) AS period_end`,
+          [sub.paid_until, sub.trial_ends_at, dto.months],
         );
       const periodStart = periodRows[0].period_start;
       const periodEnd = periodRows[0].period_end;

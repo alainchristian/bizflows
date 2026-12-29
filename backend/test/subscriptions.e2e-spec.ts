@@ -526,8 +526,9 @@ describe('Plans, Trial & Subscriptions (e2e)', () => {
       expect(payStatuses).toEqual([201, 409, 409, 409, 409, 409]);
 
       const winner = parallelPayments.find((r) => r.status === 201)!;
-      expect(winner.body.organization.planCode).toBe('starter');
-      expect(winner.body.organization.subscriptionState).toBe('active');
+      // Paid during trial: stays trialing with Business limits until trial_ends_at
+      expect(winner.body.organization.subscriptionState).toBe('trialing');
+      expect(winner.body.organization.paidUntil).toEqual(expect.any(String));
       expect(winner.body.organization.subscriptionPayments).toHaveLength(1);
 
       // Verify audit log recorded amountMismatch = true
@@ -793,6 +794,234 @@ describe('Plans, Trial & Subscriptions (e2e)', () => {
         resource: 'invoices',
         limit: 10,
         current: 10,
+      });
+    });
+  });
+
+  describe('INSTRUCTION-006: Plan changes at renewal & payment during trial', () => {
+    beforeAll(async () => {
+      await ownerDataSource.query(
+        `UPDATE plans SET monthly_price_rwf = 1000000, monthly_price_usd = 1500 WHERE code = 'starter'`,
+      );
+      await ownerDataSource.query(
+        `UPDATE plans SET monthly_price_rwf = 2500000, monthly_price_usd = 3500 WHERE code = 'business'`,
+      );
+    });
+
+    it('extends same plan, refuses different plan while paid_until is future (409), and allows different plan in grace & after expiry', async () => {
+      const user = await registerUser('renewal-owner');
+      const org1 = await createOrg(user.accessToken, `Ren1-${randomUUID().slice(0, 6)}`);
+      // Second business has no trial -> starts expired, period starts now
+      const org2 = await createOrg(user.accessToken, `Ren2-${randomUUID().slice(0, 6)}`);
+      expect(org1).toBeTruthy();
+
+      const beforeNowMs = Date.now();
+      const firstPay = await request(app.getHttpServer())
+        .post(`/api/v1/platform/organizations/${org2}/payments`)
+        .set('Authorization', `Bearer ${platformToken}`)
+        .send({
+          planCode: 'starter',
+          currency: 'RWF',
+          months: 1,
+          method: 'mobile_money',
+          reference: `REN-FIRST-${randomUUID().slice(0, 6)}`,
+          amount: 1000000,
+        })
+        .expect(201);
+
+      expect(firstPay.body.organization.subscriptionState).toBe('active');
+      expect(firstPay.body.organization.planCode).toBe('starter');
+      expect(
+        Math.abs(new Date(firstPay.body.payment.periodStart as string).getTime() - beforeNowMs),
+      ).toBeLessThan(60_000);
+      const paidUntil1 = firstPay.body.organization.paidUntil as string;
+
+      // Same plan during paid period: extends paid_until
+      const extendPay = await request(app.getHttpServer())
+        .post(`/api/v1/platform/organizations/${org2}/payments`)
+        .set('Authorization', `Bearer ${platformToken}`)
+        .send({
+          planCode: 'starter',
+          currency: 'RWF',
+          months: 1,
+          method: 'mobile_money',
+          reference: `REN-EXT-${randomUUID().slice(0, 6)}`,
+          amount: 1000000,
+        })
+        .expect(201);
+      const paidUntil2 = extendPay.body.organization.paidUntil as string;
+      expect(new Date(paidUntil2).getTime()).toBeGreaterThan(new Date(paidUntil1).getTime());
+
+      // Different plan while paid_until is in the future -> 409 PLAN_CHANGE_NOT_ALLOWED, nothing written
+      const changeRefused = await request(app.getHttpServer())
+        .post(`/api/v1/platform/organizations/${org2}/payments`)
+        .set('Authorization', `Bearer ${platformToken}`)
+        .send({
+          planCode: 'business',
+          currency: 'RWF',
+          months: 1,
+          method: 'bank_transfer',
+          reference: `REN-BLOCKED-${randomUUID().slice(0, 6)}`,
+          amount: 2500000,
+        })
+        .expect(409);
+      expect(changeRefused.body).toMatchObject({
+        code: 'PLAN_CHANGE_NOT_ALLOWED',
+        currentPlan: 'starter',
+        paidUntil: paidUntil2,
+      });
+
+      const detailAfterRefusal = await request(app.getHttpServer())
+        .get(`/api/v1/platform/organizations/${org2}`)
+        .set('Authorization', `Bearer ${platformToken}`)
+        .expect(200);
+      expect(detailAfterRefusal.body.subscriptionPayments).toHaveLength(2);
+      expect(detailAfterRefusal.body.paidUntil).toBe(paidUntil2);
+
+      // Different plan in 7-day grace period (paid_until 2 days ago) -> accepted!
+      await ownerDataSource.query(
+        `UPDATE subscriptions SET paid_until = now() - interval '2 days' WHERE organization_id = $1`,
+        [org2],
+      );
+      const graceChange = await request(app.getHttpServer())
+        .post(`/api/v1/platform/organizations/${org2}/payments`)
+        .set('Authorization', `Bearer ${platformToken}`)
+        .send({
+          planCode: 'business',
+          currency: 'RWF',
+          months: 1,
+          method: 'bank_transfer',
+          reference: `REN-GRACE-${randomUUID().slice(0, 6)}`,
+          amount: 2500000,
+        })
+        .expect(201);
+      expect(graceChange.body.organization.planCode).toBe('business');
+      expect(graceChange.body.organization.subscriptionState).toBe('active');
+
+      // Different plan after expiry (paid_until 10 days ago) -> accepted!
+      await ownerDataSource.query(
+        `UPDATE subscriptions SET paid_until = now() - interval '10 days' WHERE organization_id = $1`,
+        [org2],
+      );
+      const expiredChange = await request(app.getHttpServer())
+        .post(`/api/v1/platform/organizations/${org2}/payments`)
+        .set('Authorization', `Bearer ${platformToken}`)
+        .send({
+          planCode: 'starter',
+          currency: 'RWF',
+          months: 1,
+          method: 'cash',
+          reference: `REN-EXP-${randomUUID().slice(0, 6)}`,
+          amount: 1000000,
+        })
+        .expect(201);
+      expect(expiredChange.body.organization.planCode).toBe('starter');
+    });
+
+    it('serializes parallel payments for two different plans on an unpaid business (only one plan accepted)', async () => {
+      const user = await registerUser('race-plan-owner');
+      const org1 = await createOrg(user.accessToken, `RaceP1-${randomUUID().slice(0, 6)}`);
+      const org2 = await createOrg(user.accessToken, `RaceP2-${randomUUID().slice(0, 6)}`);
+      expect(org1).toBeTruthy();
+
+      const [resA, resB] = await Promise.all([
+        request(app.getHttpServer())
+          .post(`/api/v1/platform/organizations/${org2}/payments`)
+          .set('Authorization', `Bearer ${platformToken}`)
+          .send({
+            planCode: 'starter',
+            currency: 'RWF',
+            months: 1,
+            method: 'mobile_money',
+            reference: `RACE-A-${randomUUID().slice(0, 6)}`,
+            amount: 1000000,
+          }),
+        request(app.getHttpServer())
+          .post(`/api/v1/platform/organizations/${org2}/payments`)
+          .set('Authorization', `Bearer ${platformToken}`)
+          .send({
+            planCode: 'business',
+            currency: 'RWF',
+            months: 1,
+            method: 'bank_transfer',
+            reference: `RACE-B-${randomUUID().slice(0, 6)}`,
+            amount: 2500000,
+          }),
+      ]);
+
+      const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+      expect(statuses).toEqual([201, 409]);
+      const loser = resA.status === 409 ? resA : resB;
+      expect(loser.body.code).toBe('PLAN_CHANGE_NOT_ALLOWED');
+    });
+
+    it('keeps trial state and Business limits when paid during trial, starts paid period at trial_ends_at, and applies paid plan after trial ends', async () => {
+      const user = await registerUser('prepaid-trial-owner');
+      const orgId = await createOrg(user.accessToken, `PrepaidTrial-${randomUUID().slice(0, 6)}`);
+
+      const beforePay = await request(app.getHttpServer())
+        .get('/api/v1/organizations/current/billing')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('X-Organization-Id', orgId)
+        .expect(200);
+      expect(beforePay.body.state).toBe('trialing');
+      const trialEndsAt = beforePay.body.trialEndsAt as string;
+
+      // Record 2 months of Starter during the trial
+      const payRes = await request(app.getHttpServer())
+        .post(`/api/v1/platform/organizations/${orgId}/payments`)
+        .set('Authorization', `Bearer ${platformToken}`)
+        .send({
+          planCode: 'starter',
+          currency: 'RWF',
+          months: 2,
+          method: 'mobile_money',
+          reference: `TRIAL-PAY-${randomUUID().slice(0, 6)}`,
+          amount: 2000000,
+        })
+        .expect(201);
+
+      // Period starts at trial_ends_at (not now)
+      expect(
+        Math.abs(
+          new Date(payRes.body.payment.periodStart as string).getTime() -
+            new Date(trialEndsAt).getTime(),
+        ),
+      ).toBeLessThan(2000);
+      expect(payRes.body.organization.subscriptionState).toBe('trialing');
+      expect(payRes.body.organization.trialEndsAt).toBe(trialEndsAt);
+      expect(payRes.body.organization.paidUntil).toBe(payRes.body.payment.periodEnd);
+
+      // Tenant billing still shows trialing + Business limits (10 users) + upcoming Starter plan
+      const duringTrial = await request(app.getHttpServer())
+        .get('/api/v1/organizations/current/billing')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('X-Organization-Id', orgId)
+        .expect(200);
+      expect(duringTrial.body).toMatchObject({
+        state: 'trialing',
+        planCode: 'business',
+        limits: { maxUsers: 10, maxInvoicesPerMonth: null },
+        upcomingPlanCode: 'starter',
+        upcomingPlanName: 'Starter',
+        upcomingPlanStartsAt: trialEndsAt,
+      });
+
+      // After trial ends, state becomes active and Starter limits (3 users) apply
+      await ownerDataSource.query(
+        `UPDATE subscriptions SET trial_ends_at = now() - interval '1 minute' WHERE organization_id = $1`,
+        [orgId],
+      );
+      const afterTrial = await request(app.getHttpServer())
+        .get('/api/v1/organizations/current/billing')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('X-Organization-Id', orgId)
+        .expect(200);
+      expect(afterTrial.body).toMatchObject({
+        state: 'active',
+        planCode: 'starter',
+        limits: { maxUsers: 3, maxInvoicesPerMonth: null },
+        upcomingPlanCode: null,
       });
     });
   });

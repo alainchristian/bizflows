@@ -5,10 +5,20 @@ const RATE_LIMIT_MESSAGE = 'Too many attempts. Please wait a minute and try agai
 
 export class PlatformApiError extends Error {
   readonly status: number
+  readonly code?: string
+  readonly currentPlan?: string
+  readonly paidUntil?: string
 
-  constructor(message: string, status: number) {
+  constructor(
+    message: string,
+    status: number,
+    details?: { code?: string; currentPlan?: string; paidUntil?: string },
+  ) {
     super(message)
     this.status = status
+    this.code = details?.code
+    this.currentPlan = details?.currentPlan
+    this.paidUntil = details?.paidUntil
   }
 }
 
@@ -42,14 +52,25 @@ export async function platformApiRequest<T>(
   }
 
   const text = await response.text()
-  const payload = text ? (JSON.parse(text) as { message?: string | string[] }) : undefined
+  const payload = text
+    ? (JSON.parse(text) as {
+        message?: string | string[]
+        code?: string
+        currentPlan?: string
+        paidUntil?: string
+      })
+    : undefined
 
   if (!response.ok) {
     const rawMessage = payload?.message
     const normalized = Array.isArray(rawMessage) ? rawMessage.join(', ') : rawMessage
     const message =
       response.status === 429 ? RATE_LIMIT_MESSAGE : (normalized ?? response.statusText)
-    throw new PlatformApiError(message, response.status)
+    throw new PlatformApiError(message, response.status, {
+      code: payload?.code,
+      currentPlan: payload?.currentPlan,
+      paidUntil: payload?.paidUntil,
+    })
   }
 
   return payload as T

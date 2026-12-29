@@ -62,23 +62,8 @@ export function computeSubscription(row: {
   const freeChosenAt = toDate(row.freeChosenAt);
   const graceEndsAt = paidUntil ? new Date(paidUntil.getTime() + GRACE_PERIOD_MS) : null;
 
-  if (paidUntil && graceEndsAt && now.getTime() <= graceEndsAt.getTime()) {
-    const inGracePeriod = now.getTime() > paidUntil.getTime();
-    const targetMs = inGracePeriod ? graceEndsAt.getTime() : paidUntil.getTime();
-    const daysLeft = Math.max(0, Math.ceil((targetMs - now.getTime()) / (24 * 60 * 60 * 1000)));
-    return {
-      state: 'active',
-      storedPlanCode: row.planCode,
-      effectivePlanCode: row.planCode,
-      trialEndsAt,
-      paidUntil,
-      graceEndsAt,
-      freeChosenAt,
-      daysLeft,
-      inGracePeriod,
-    };
-  }
-
+  // Trial keeps Business limits to the very end, even if a payment has been
+  // recorded ahead of time; paid months start when the trial ends.
   if (trialEndsAt && now.getTime() < trialEndsAt.getTime()) {
     const daysLeft = Math.max(
       0,
@@ -94,6 +79,23 @@ export function computeSubscription(row: {
       freeChosenAt,
       daysLeft,
       inGracePeriod: false,
+    };
+  }
+
+  if (paidUntil && graceEndsAt && now.getTime() <= graceEndsAt.getTime()) {
+    const inGracePeriod = now.getTime() > paidUntil.getTime();
+    const targetMs = inGracePeriod ? graceEndsAt.getTime() : paidUntil.getTime();
+    const daysLeft = Math.max(0, Math.ceil((targetMs - now.getTime()) / (24 * 60 * 60 * 1000)));
+    return {
+      state: 'active',
+      storedPlanCode: row.planCode,
+      effectivePlanCode: row.planCode,
+      trialEndsAt,
+      paidUntil,
+      graceEndsAt,
+      freeChosenAt,
+      daysLeft,
+      inGracePeriod,
     };
   }
 

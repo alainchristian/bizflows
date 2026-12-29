@@ -196,6 +196,9 @@ export class OrganizationsService {
     paidUntil: string | null;
     graceEndsAt: string | null;
     freeChosenAt: string | null;
+    upcomingPlanCode: PlanCode | null;
+    upcomingPlanName: string | null;
+    upcomingPlanStartsAt: string | null;
     isOwner: boolean;
     limits: { maxUsers: number | null; maxInvoicesPerMonth: number | null };
     usage: {
@@ -262,6 +265,15 @@ export class OrganizationsService {
     const activePlanCode = subscription.effectivePlanCode ?? subscription.storedPlanCode;
     const matchedPlan = planRows.find((p) => p.code === activePlanCode);
 
+    const hasPrepaidDuringTrial =
+      subscription.state === 'trialing' &&
+      subscription.paidUntil !== null &&
+      subscription.trialEndsAt !== null &&
+      subscription.paidUntil.getTime() > subscription.trialEndsAt.getTime();
+    const upcomingPlan = hasPrepaidDuringTrial
+      ? planRows.find((p) => p.code === subscription.storedPlanCode) ?? null
+      : null;
+
     return {
       planCode: activePlanCode,
       planName: limits?.planName ?? matchedPlan?.name ?? 'Free',
@@ -272,6 +284,11 @@ export class OrganizationsService {
       paidUntil: subscription.paidUntil?.toISOString() ?? null,
       graceEndsAt: subscription.graceEndsAt?.toISOString() ?? null,
       freeChosenAt: subscription.freeChosenAt?.toISOString() ?? null,
+      upcomingPlanCode: upcomingPlan?.code ?? null,
+      upcomingPlanName: upcomingPlan?.name ?? null,
+      upcomingPlanStartsAt: hasPrepaidDuringTrial
+        ? (subscription.trialEndsAt?.toISOString() ?? null)
+        : null,
       isOwner,
       limits: {
         maxUsers: limits?.maxUsers ?? null,
