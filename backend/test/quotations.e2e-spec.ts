@@ -36,6 +36,7 @@ describe('Sales: Quotations (e2e)', () => {
       }),
     );
     await app.init();
+    await app.listen(0);
   });
 
   afterAll(async () => {

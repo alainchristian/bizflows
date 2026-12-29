@@ -130,6 +130,7 @@ describe('Platform Tenant Directory & Suspension (e2e)', () => {
       }),
     );
     await app.init();
+    await app.listen(0);
 
     appDataSource = app.get(DataSource);
     platformDataSource = app.get(PlatformDataSourceService);
@@ -214,9 +215,13 @@ describe('Platform Tenant Directory & Suspension (e2e)', () => {
         { table_name: 'organization_status', privilege_type: 'INSERT' },
         { table_name: 'organization_status', privilege_type: 'SELECT' },
         { table_name: 'organization_status', privilege_type: 'UPDATE' },
+        { table_name: 'plans', privilege_type: 'SELECT' },
         { table_name: 'platform_audit_logs', privilege_type: 'INSERT' },
         { table_name: 'platform_audit_logs', privilege_type: 'SELECT' },
         { table_name: 'platform_users', privilege_type: 'SELECT' },
+        { table_name: 'subscription_payments', privilege_type: 'INSERT' },
+        { table_name: 'subscription_payments', privilege_type: 'SELECT' },
+        { table_name: 'subscriptions', privilege_type: 'SELECT' },
       ]);
 
       // Complete column-level grants for bizflow_platform across ALL public tables
@@ -243,11 +248,32 @@ describe('Platform Tenant Directory & Suspension (e2e)', () => {
         'organization_status:SELECT',
         'organization_status:UPDATE',
         'organizations:SELECT',
+        'plans:SELECT',
+        'plans:UPDATE',
         'platform_audit_logs:INSERT',
         'platform_audit_logs:SELECT',
         'platform_users:SELECT',
         'platform_users:UPDATE',
+        'subscription_payments:INSERT',
+        'subscription_payments:SELECT',
+        'subscriptions:SELECT',
+        'subscriptions:UPDATE',
         'users:SELECT',
+      ]);
+
+      expect(byTableAndPriv.get('plans:UPDATE')).toEqual([
+        'max_invoices_per_month',
+        'max_users',
+        'monthly_price_rwf',
+        'monthly_price_usd',
+        'name',
+        'updated_at',
+      ]);
+      expect(byTableAndPriv.get('subscriptions:UPDATE')).toEqual([
+        'free_chosen_at',
+        'paid_until',
+        'plan_code',
+        'updated_at',
       ]);
 
       expect(byTableAndPriv.get('organizations:SELECT')).toEqual([
@@ -726,6 +752,7 @@ describe('Platform Tenant Directory & Suspension (e2e)', () => {
           }),
         );
         await tzApp.init();
+        await tzApp.listen(0);
 
         const beforeMs = Date.now();
         const orgName = `TzCheck-${randomUUID().slice(0, 8)}`;

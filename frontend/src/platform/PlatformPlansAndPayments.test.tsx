@@ -1,0 +1,180 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { Theme } from '@radix-ui/themes'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { PlatformLayout } from './PlatformLayout.tsx'
+import { PlatformOrganizationDetailPage } from './PlatformOrganizationDetailPage.tsx'
+import { PlatformPlansPage } from './PlatformPlansPage.tsx'
+import { RequirePlatformAuth } from './RequirePlatformAuth.tsx'
+import { usePlatformAuthStore } from './auth-store.ts'
+
+vi.mock('./api.ts', async () => {
+  const actual = await vi.importActual<typeof import('./api.ts')>('./api.ts')
+  return {
+    ...actual,
+    listPlatformPlans: vi.fn(),
+    updatePlatformPlan: vi.fn(),
+    getPlatformOrganization: vi.fn(),
+    recordPlatformSubscriptionPayment: vi.fn(),
+  }
+})
+
+import {
+  getPlatformOrganization,
+  listPlatformPlans,
+  recordPlatformSubscriptionPayment,
+  updatePlatformPlan,
+} from './api.ts'
+
+function renderPlatform(initialEntries: string[]) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  return render(
+    <Theme>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={initialEntries}>
+          <Routes>
+            <Route path="/platform" element={<RequirePlatformAuth />}>
+              <Route element={<PlatformLayout />}>
+                <Route path="plans" element={<PlatformPlansPage />} />
+                <Route path="organizations/:id" element={<PlatformOrganizationDetailPage />} />
+              </Route>
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </Theme>,
+  )
+}
+
+describe('Platform Plans & Subscription Payments UI (T4)', () => {
+  beforeEach(() => {
+    vi.mocked(listPlatformPlans).mockReset()
+    vi.mocked(updatePlatformPlan).mockReset()
+    vi.mocked(getPlatformOrganization).mockReset()
+    vi.mocked(recordPlatformSubscriptionPayment).mockReset()
+    usePlatformAuthStore.getState().setAuth({
+      accessToken: 'platform-jwt',
+      user: {
+        id: 'p-1',
+        email: 'owner@bizflow.example',
+        fullName: 'Platform Owner',
+        role: 'owner',
+        lastLoginAt: null,
+      },
+    })
+  })
+
+  it('saves RWF whole francs and USD decimals as integer hundredths on Plans page', async () => {
+    vi.mocked(listPlatformPlans).mockResolvedValue([
+      {
+        code: 'starter',
+        name: 'Starter',
+        monthlyPriceRwf: null,
+        monthlyPriceUsd: null,
+        maxUsers: 3,
+        maxInvoicesPerMonth: null,
+        updatedAt: '2026-12-29T10:00:00.000Z',
+      },
+    ])
+    vi.mocked(updatePlatformPlan).mockResolvedValue({
+      code: 'starter',
+      name: 'Starter',
+      monthlyPriceRwf: 1_000_000,
+      monthlyPriceUsd: 1550,
+      maxUsers: 3,
+      maxInvoicesPerMonth: null,
+      updatedAt: '2026-12-29T11:00:00.000Z',
+    })
+
+    renderPlatform(['/platform/plans'])
+
+    const rwfInput = await screen.findByLabelText(/monthly price \(rwf/i)
+    const usdInput = screen.getByLabelText(/monthly price \(usd/i)
+    await userEvent.type(rwfInput, '10000')
+    await userEvent.type(usdInput, '15.50')
+    await userEvent.click(screen.getByRole('button', { name: /save starter/i }))
+
+    await waitFor(() =>
+      expect(updatePlatformPlan).toHaveBeenCalledWith('starter', {
+        name: 'Starter',
+        monthlyPriceRwf: 1_000_000,
+        monthlyPriceUsd: 1550,
+        maxUsers: 3,
+        maxInvoicesPerMonth: null,
+      }),
+    )
+    expect(await screen.findByText(/saved changes to starter/i)).toBeInTheDocument()
+  })
+
+  it('records a subscription payment in RWF whole francs and updates payment history', async () => {
+    const baseOrg = {
+      id: 'org-1',
+      name: 'Kigali Studio',
+      countryCode: 'RW',
+      baseCurrency: 'RWF',
+      timezone: 'UTC',
+      industry: null,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      status: 'active' as const,
+      memberCount: 1,
+      ownerName: 'Alain',
+      ownerEmail: 'alain@kigali.test',
+      planCode: 'free' as const,
+      subscriptionState: 'expired' as const,
+      trialEndsAt: null,
+      paidUntil: null,
+      suspendedReason: null,
+      suspendedAt: null,
+      members: [],
+      subscriptionPayments: [],
+    }
+    const payment = {
+      id: 'pay-1',
+      organizationId: 'org-1',
+      planCode: 'starter' as const,
+      currency: 'RWF' as const,
+      amount: 1_000_000,
+      months: 1,
+      method: 'mobile_money' as const,
+      reference: 'MOMO-999',
+      periodStart: '2026-12-29T12:00:00.000Z',
+      periodEnd: '2027-01-29T12:00:00.000Z',
+      recordedByPlatformUserId: 'p-1',
+      recordedAt: '2026-12-29T12:00:00.000Z',
+    }
+    vi.mocked(getPlatformOrganization).mockResolvedValue(baseOrg)
+    vi.mocked(recordPlatformSubscriptionPayment).mockResolvedValue({
+      payment,
+      organization: {
+        ...baseOrg,
+        planCode: 'starter',
+        subscriptionState: 'active',
+        paidUntil: payment.periodEnd,
+        subscriptionPayments: [payment],
+      },
+    })
+
+    renderPlatform(['/platform/organizations/org-1'])
+
+    await userEvent.type(await screen.findByLabelText(/amount/i), '10000')
+    await userEvent.type(screen.getByLabelText(/reference/i), 'MOMO-999')
+    await userEvent.click(screen.getByRole('button', { name: /record payment/i }))
+
+    await waitFor(() =>
+      expect(recordPlatformSubscriptionPayment).toHaveBeenCalledWith('org-1', {
+        planCode: 'starter',
+        currency: 'RWF',
+        months: 1,
+        method: 'mobile_money',
+        reference: 'MOMO-999',
+        amount: 1_000_000,
+      }),
+    )
+    expect(await screen.findByText('MOMO-999')).toBeInTheDocument()
+    expect(screen.getByText('10,000 RWF')).toBeInTheDocument()
+  })
+})

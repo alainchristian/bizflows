@@ -120,6 +120,9 @@ const InvoiceDetailPage = lazy(() =>
 const PaymentsPage = lazy(() =>
   import('./pages/payments/PaymentsPage.tsx').then((m) => ({ default: m.PaymentsPage })),
 )
+const BillingPage = lazy(() =>
+  import('./pages/billing/BillingPage.tsx').then((m) => ({ default: m.BillingPage })),
+)
 const NotFoundPage = lazy(() =>
   import('./pages/NotFoundPage.tsx').then((m) => ({ default: m.NotFoundPage })),
 )
@@ -151,6 +154,11 @@ const PlatformOrganizationsPage = lazy(() =>
 const PlatformOrganizationDetailPage = lazy(() =>
   import('./platform/PlatformOrganizationDetailPage.tsx').then((m) => ({
     default: m.PlatformOrganizationDetailPage,
+  })),
+)
+const PlatformPlansPage = lazy(() =>
+  import('./platform/PlatformPlansPage.tsx').then((m) => ({
+    default: m.PlatformPlansPage,
   })),
 )
 
@@ -206,6 +214,7 @@ export function App() {
             <Route path="invoices/:id" element={<InvoiceDetailPage />} />
             <Route path="invoices/:id/edit" element={<InvoiceBuilderPage />} />
             <Route path="payments" element={<PaymentsPage />} />
+            <Route path="billing" element={<BillingPage />} />
           </Route>
         </Route>
 
@@ -215,6 +224,7 @@ export function App() {
             <Route index element={<PlatformOverviewPage />} />
             <Route path="organizations" element={<PlatformOrganizationsPage />} />
             <Route path="organizations/:id" element={<PlatformOrganizationDetailPage />} />
+            <Route path="plans" element={<PlatformPlansPage />} />
             <Route path="audit-logs" element={<PlatformAuditLogsPage />} />
           </Route>
         </Route>

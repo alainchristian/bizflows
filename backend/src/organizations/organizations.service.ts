@@ -1,9 +1,21 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { In } from 'typeorm';
 import { MembershipRole } from '../common/memberships/membership-role.enum.js';
 import { MembershipsService } from '../common/memberships/memberships.service.js';
 import { getOrganizationStatus } from '../common/organization-status.js';
+import {
+  createPlanLimitReachedException,
+  getEffectivePlanLimits,
+  OWNER_HAS_SUSPENDED_ORGANIZATION_CODE,
+  type PlanCode,
+  type SubscriptionState,
+} from '../common/subscription-state.js';
 import { TenantContextStore } from '../common/tenant-context/tenant-context.store.js';
 import { CreateOrganizationDto } from './dto/create-organization.dto.js';
 import { UpdateOrganizationSettingsDto } from './dto/update-organization-settings.dto.js';
@@ -42,6 +54,20 @@ export class OrganizationsService {
     userId: string,
     dto: CreateOrganizationDto,
   ): Promise<OrganizationSummary> {
+    // A user who owns a suspended business cannot create another.
+    const suspendedCheck: Array<{ has_suspended: boolean }> =
+      await this.tenantContext.manager.query(
+        'SELECT public.user_owns_suspended_organization() AS has_suspended',
+      );
+    if (suspendedCheck[0]?.has_suspended) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        error: 'Forbidden',
+        code: OWNER_HAS_SUSPENDED_ORGANIZATION_CODE,
+        message: 'You cannot create a new business while you own a suspended business.',
+      });
+    }
+
     const organizationId = randomUUID();
     await this.tenantContext.setOrganizationId(organizationId);
 
@@ -105,7 +131,189 @@ export class OrganizationsService {
       this.tenantContext.manager,
       organizationId,
     );
-    return { ...organization, settings, status };
+    const { subscription } = await getEffectivePlanLimits(
+      this.tenantContext.manager,
+      organizationId,
+    );
+    return {
+      ...organization,
+      settings,
+      status,
+      subscription: {
+        state: subscription.state,
+        planCode: subscription.effectivePlanCode ?? subscription.storedPlanCode,
+        daysLeft: subscription.daysLeft,
+        trialEndsAt: subscription.trialEndsAt?.toISOString() ?? null,
+        paidUntil: subscription.paidUntil?.toISOString() ?? null,
+        graceEndsAt: subscription.graceEndsAt?.toISOString() ?? null,
+        inGracePeriod: subscription.inGracePeriod,
+      },
+    };
+  }
+
+  /**
+   * Enforces the monthly UTC invoice creation limit for the current
+   * organization under a per-organization advisory transaction lock so
+   * parallel invoice creations cannot slip past the cap.
+   */
+  async assertCanCreateInvoice(): Promise<void> {
+    const organizationId = this.requireOrganizationId();
+    await this.tenantContext.manager.query(
+      `SELECT pg_advisory_xact_lock(hashtext('org_invoice_limit:' || $1))`,
+      [organizationId],
+    );
+
+    const { limits } = await getEffectivePlanLimits(
+      this.tenantContext.manager,
+      organizationId,
+    );
+    if (!limits || limits.maxInvoicesPerMonth === null) {
+      return;
+    }
+
+    const countRows: Array<{ count: string | number }> =
+      await this.tenantContext.manager.query(
+        `SELECT COUNT(*)::int AS count
+         FROM invoices
+         WHERE organization_id = $1
+           AND (created_at::timestamptz AT TIME ZONE 'UTC') >= date_trunc('month', now() AT TIME ZONE 'UTC')
+           AND (created_at::timestamptz AT TIME ZONE 'UTC') < date_trunc('month', now() AT TIME ZONE 'UTC') + interval '1 month'`,
+        [organizationId],
+      );
+    const current = Number(countRows[0]?.count ?? 0);
+    if (current >= limits.maxInvoicesPerMonth) {
+      throw createPlanLimitReachedException('invoices', limits.maxInvoicesPerMonth, current);
+    }
+  }
+
+  async getCurrentOrganizationBilling(userId: string): Promise<{
+    planCode: PlanCode;
+    planName: string;
+    state: SubscriptionState;
+    daysLeft: number | null;
+    inGracePeriod: boolean;
+    trialEndsAt: string | null;
+    paidUntil: string | null;
+    graceEndsAt: string | null;
+    freeChosenAt: string | null;
+    isOwner: boolean;
+    limits: { maxUsers: number | null; maxInvoicesPerMonth: number | null };
+    usage: {
+      users: number;
+      members: number;
+      pendingInvitations: number;
+      invoicesThisMonth: number;
+    };
+    plans: Array<{
+      code: PlanCode;
+      name: string;
+      monthlyPriceRwf: number | null;
+      monthlyPriceUsd: number | null;
+      maxUsers: number | null;
+      maxInvoicesPerMonth: number | null;
+    }>;
+  }> {
+    const organizationId = this.requireOrganizationId();
+    const { subscription, limits } = await getEffectivePlanLimits(
+      this.tenantContext.manager,
+      organizationId,
+    );
+
+    const membership = await this.membershipsService.findMembership(userId, organizationId);
+    const isOwner = membership?.role === MembershipRole.OWNER;
+
+    const memberCountRows: Array<{ count: string | number }> =
+      await this.tenantContext.manager.query(
+        `SELECT COUNT(*)::int AS count FROM memberships WHERE organization_id = $1`,
+        [organizationId],
+      );
+    const pendingInvRows: Array<{ count: string | number }> =
+      await this.tenantContext.manager.query(
+        `SELECT COUNT(*)::int AS count FROM invitations WHERE organization_id = $1 AND status = 'pending'`,
+        [organizationId],
+      );
+    const invoiceCountRows: Array<{ count: string | number }> =
+      await this.tenantContext.manager.query(
+        `SELECT COUNT(*)::int AS count
+         FROM invoices
+         WHERE organization_id = $1
+           AND (created_at::timestamptz AT TIME ZONE 'UTC') >= date_trunc('month', now() AT TIME ZONE 'UTC')
+           AND (created_at::timestamptz AT TIME ZONE 'UTC') < date_trunc('month', now() AT TIME ZONE 'UTC') + interval '1 month'`,
+        [organizationId],
+      );
+
+    const planRows: Array<{
+      code: PlanCode;
+      name: string;
+      monthly_price_rwf: number | null;
+      monthly_price_usd: number | null;
+      max_users: number | null;
+      max_invoices_per_month: number | null;
+    }> = await this.tenantContext.manager.query(
+      `SELECT code, name, monthly_price_rwf, monthly_price_usd, max_users, max_invoices_per_month
+       FROM plans
+       ORDER BY CASE code::text WHEN 'free' THEN 0 WHEN 'starter' THEN 1 ELSE 2 END ASC`,
+    );
+
+    const members = Number(memberCountRows[0]?.count ?? 0);
+    const pendingInvitations = Number(pendingInvRows[0]?.count ?? 0);
+    const invoicesThisMonth = Number(invoiceCountRows[0]?.count ?? 0);
+
+    const activePlanCode = subscription.effectivePlanCode ?? subscription.storedPlanCode;
+    const matchedPlan = planRows.find((p) => p.code === activePlanCode);
+
+    return {
+      planCode: activePlanCode,
+      planName: limits?.planName ?? matchedPlan?.name ?? 'Free',
+      state: subscription.state,
+      daysLeft: subscription.daysLeft,
+      inGracePeriod: subscription.inGracePeriod,
+      trialEndsAt: subscription.trialEndsAt?.toISOString() ?? null,
+      paidUntil: subscription.paidUntil?.toISOString() ?? null,
+      graceEndsAt: subscription.graceEndsAt?.toISOString() ?? null,
+      freeChosenAt: subscription.freeChosenAt?.toISOString() ?? null,
+      isOwner,
+      limits: {
+        maxUsers: limits?.maxUsers ?? null,
+        maxInvoicesPerMonth: limits?.maxInvoicesPerMonth ?? null,
+      },
+      usage: {
+        users: members + pendingInvitations,
+        members,
+        pendingInvitations,
+        invoicesThisMonth,
+      },
+      plans: planRows.map((p) => ({
+        code: p.code,
+        name: p.name,
+        monthlyPriceRwf: p.monthly_price_rwf,
+        monthlyPriceUsd: p.monthly_price_usd,
+        maxUsers: p.max_users,
+        maxInvoicesPerMonth: p.max_invoices_per_month,
+      })),
+    };
+  }
+
+  async chooseFreePlan(userId: string) {
+    const organizationId = this.requireOrganizationId();
+    const membership = await this.membershipsService.findMembership(userId, organizationId);
+    if (!membership || membership.role !== MembershipRole.OWNER) {
+      throw new ForbiddenException('Only an organization owner can switch to the Free plan');
+    }
+
+    try {
+      await this.tenantContext.manager.query('SELECT public.choose_free_plan()');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('SUBSCRIPTION_NOT_EXPIRED')) {
+        throw new ConflictException(
+          'You can only switch to the Free plan when your trial or subscription has expired',
+        );
+      }
+      throw err;
+    }
+
+    return this.getCurrentOrganizationBilling(userId);
   }
 
   /** See OrganizationSettingsRepository.reserveNextInvoiceNumber and docs/architecture/invoicing.md. */

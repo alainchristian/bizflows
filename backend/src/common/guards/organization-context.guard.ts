@@ -6,12 +6,17 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { isUUID } from 'class-validator';
 import { MembershipsService } from '../memberships/memberships.service.js';
 import {
   assertOrganizationNotSuspended,
   isReadOnlyHttpMethod,
 } from '../organization-status.js';
+import {
+  ALLOW_WHEN_EXPIRED_KEY,
+  assertOrganizationSubscriptionActive,
+} from '../subscription-state.js';
 import { TenantContextStore } from '../tenant-context/tenant-context.store.js';
 import { AuthenticatedRequest } from '../types/authenticated-request.type.js';
 
@@ -37,6 +42,7 @@ export class OrganizationContextGuard implements CanActivate {
   constructor(
     private readonly membershipsService: MembershipsService,
     private readonly tenantContext: TenantContextStore,
+    private readonly reflector?: Reflector,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -56,7 +62,21 @@ export class OrganizationContextGuard implements CanActivate {
     await this.tenantContext.setOrganizationId(organizationId);
 
     if (!isReadOnlyHttpMethod(request.method)) {
+      // Suspension always wins over everything, including choosing Free.
       await assertOrganizationNotSuspended(this.tenantContext.manager, organizationId);
+
+      const allowWhenExpired =
+        this.reflector?.getAllAndOverride<boolean>(ALLOW_WHEN_EXPIRED_KEY, [
+          context.getHandler(),
+          context.getClass(),
+        ]) ?? false;
+
+      if (!allowWhenExpired) {
+        await assertOrganizationSubscriptionActive(
+          this.tenantContext.manager,
+          organizationId,
+        );
+      }
     }
 
     return true;

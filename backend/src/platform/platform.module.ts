@@ -9,6 +9,8 @@ import { PlatformAuthService } from './platform-auth.service.js';
 import { PlatformDataSourceService } from './platform-data-source.service.js';
 import { PlatformOrganizationsController } from './platform-organizations.controller.js';
 import { PlatformOrganizationsService } from './platform-organizations.service.js';
+import { PlatformPlansController } from './platform-plans.controller.js';
+import { PlatformPlansService } from './platform-plans.service.js';
 
 /**
  * Isolated platform-administration module.
@@ -22,12 +24,14 @@ import { PlatformOrganizationsService } from './platform-organizations.service.j
     PlatformAuthController,
     PlatformAuditController,
     PlatformOrganizationsController,
+    PlatformPlansController,
   ],
   providers: [
     PlatformDataSourceService,
     PlatformAuditService,
     PlatformAuthService,
     PlatformOrganizationsService,
+    PlatformPlansService,
     PlatformAuthGuard,
     PlatformPermissionGuard,
   ],

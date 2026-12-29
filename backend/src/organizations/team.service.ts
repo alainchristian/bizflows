@@ -9,6 +9,11 @@ import { AuditService } from '../audit/audit.service.js';
 import { MembershipRole } from '../common/memberships/membership-role.enum.js';
 import { MembershipsService } from '../common/memberships/memberships.service.js';
 import { assertOrganizationNotSuspended } from '../common/organization-status.js';
+import {
+  assertOrganizationSubscriptionActive,
+  createPlanLimitReachedException,
+  getEffectivePlanLimits,
+} from '../common/subscription-state.js';
 import { TenantContextStore } from '../common/tenant-context/tenant-context.store.js';
 import { UsersService } from '../users/users.service.js';
 import { InvitationStatus } from './invitations/invitation-status.enum.js';
@@ -56,6 +61,9 @@ export class TeamService {
   ) {
     const normalizedEmail = email.trim().toLowerCase();
 
+    // Serialize invitations & acceptances per organization so user limits hold under concurrency.
+    await this.membershipsService.lockOrganization(organizationId);
+
     if (role === MembershipRole.OWNER) {
       await this.assertActorIsOwner(
         organizationId,
@@ -72,6 +80,22 @@ export class TeamService {
       );
       if (existingMembership) {
         throw new ConflictException('This person is already a member of the organization');
+      }
+    }
+
+    const { limits } = await getEffectivePlanLimits(
+      this.tenantContext.manager,
+      organizationId,
+    );
+    if (limits && limits.maxUsers !== null) {
+      const membersCount = (await this.membershipsService.listForOrganization(organizationId))
+        .length;
+      const pendingCount = (
+        await this.invitationsService.listPendingForCurrentOrganization()
+      ).length;
+      const currentUsers = membersCount + pendingCount;
+      if (currentUsers >= limits.maxUsers) {
+        throw createPlanLimitReachedException('users', limits.maxUsers, currentUsers);
       }
     }
 
@@ -149,7 +173,24 @@ export class TeamService {
       this.tenantContext.manager,
       invitation.organizationId,
     );
+    await assertOrganizationSubscriptionActive(
+      this.tenantContext.manager,
+      invitation.organizationId,
+    );
     await this.membershipsService.lockOrganization(invitation.organizationId);
+
+    const { limits } = await getEffectivePlanLimits(
+      this.tenantContext.manager,
+      invitation.organizationId,
+    );
+    if (limits && limits.maxUsers !== null) {
+      const membersCount = (
+        await this.membershipsService.listForOrganization(invitation.organizationId)
+      ).length;
+      if (membersCount >= limits.maxUsers) {
+        throw createPlanLimitReachedException('users', limits.maxUsers, membersCount);
+      }
+    }
 
     if (invitation.role === MembershipRole.OWNER) {
       const inviterMembership = await this.membershipsService.findMembership(

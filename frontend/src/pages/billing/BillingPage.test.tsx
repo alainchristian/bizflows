@@ -1,0 +1,115 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { Theme } from '@radix-ui/themes'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useOrganizationStore } from '../../stores/organization-store.ts'
+import { BillingPage } from './BillingPage.tsx'
+
+vi.mock('../../features/organizations/api.ts', () => ({
+  getCurrentOrganizationBilling: vi.fn(),
+  chooseFreePlan: vi.fn(),
+}))
+
+import {
+  chooseFreePlan,
+  getCurrentOrganizationBilling,
+} from '../../features/organizations/api.ts'
+
+function renderBilling() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  return render(
+    <Theme>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <BillingPage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    </Theme>,
+  )
+}
+
+const expiredOwnerBilling = {
+  planCode: 'free' as const,
+  planName: 'Free',
+  state: 'expired' as const,
+  daysLeft: 0,
+  inGracePeriod: false,
+  trialEndsAt: '2026-12-01T00:00:00.000Z',
+  paidUntil: null,
+  graceEndsAt: null,
+  freeChosenAt: null,
+  isOwner: true,
+  limits: { maxUsers: null, maxInvoicesPerMonth: null },
+  usage: { users: 1, members: 1, pendingInvitations: 0, invoicesThisMonth: 3 },
+  plans: [
+    {
+      code: 'free' as const,
+      name: 'Free',
+      monthlyPriceRwf: null,
+      monthlyPriceUsd: null,
+      maxUsers: 1,
+      maxInvoicesPerMonth: 10,
+    },
+    {
+      code: 'starter' as const,
+      name: 'Starter',
+      monthlyPriceRwf: 1_000_000,
+      monthlyPriceUsd: 1500,
+      maxUsers: 3,
+      maxInvoicesPerMonth: null,
+    },
+    {
+      code: 'business' as const,
+      name: 'Business',
+      monthlyPriceRwf: 2_500_000,
+      monthlyPriceUsd: null,
+      maxUsers: 10,
+      maxInvoicesPerMonth: null,
+    },
+  ],
+}
+
+describe('BillingPage (T4)', () => {
+  beforeEach(() => {
+    vi.mocked(getCurrentOrganizationBilling).mockReset()
+    vi.mocked(chooseFreePlan).mockReset()
+    useOrganizationStore.getState().setCurrentOrganizationId('org-1')
+  })
+
+  it('displays plans, RWF/USD prices or Price not set, contact note, and lets owner switch to Free when expired', async () => {
+    vi.mocked(getCurrentOrganizationBilling).mockResolvedValue(expiredOwnerBilling)
+    vi.mocked(chooseFreePlan).mockResolvedValue({
+      ...expiredOwnerBilling,
+      state: 'free',
+      limits: { maxUsers: 1, maxInvoicesPerMonth: 10 },
+    })
+
+    renderBilling()
+
+    expect(await screen.findByText('10,000 RWF')).toBeInTheDocument()
+    expect(screen.getByText('$15.00')).toBeInTheDocument()
+    expect(screen.getAllByText('Price not set').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText(/to pay, contact bizflow/i)).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: /switch to free/i }))
+    await waitFor(() => expect(chooseFreePlan).toHaveBeenCalledTimes(1))
+    expect(await screen.findByText('1 / 1')).toBeInTheDocument()
+    expect(screen.getByText('3 / 10')).toBeInTheDocument()
+  })
+
+  it('hides Switch to Free for non-owners even when expired', async () => {
+    vi.mocked(getCurrentOrganizationBilling).mockResolvedValue({
+      ...expiredOwnerBilling,
+      isOwner: false,
+    })
+
+    renderBilling()
+
+    expect(await screen.findByText('10,000 RWF')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /switch to free/i })).not.toBeInTheDocument()
+  })
+})

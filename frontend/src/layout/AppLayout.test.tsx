@@ -79,4 +79,75 @@ describe('AppLayout suspension banner (T4)', () => {
       'This business is suspended. You can view and download, but not make changes.',
     )
   })
+
+  it('shows the expired banner with a link to Plan & billing when expired', async () => {
+    vi.mocked(getCurrentOrganization).mockResolvedValue({
+      id: 'org-1',
+      name: 'Acme Studio',
+      countryCode: 'US',
+      baseCurrency: 'USD',
+      timezone: 'UTC',
+      industry: null,
+      status: 'active',
+      subscription: {
+        state: 'expired',
+        planCode: 'free',
+        daysLeft: 0,
+        trialEndsAt: null,
+        paidUntil: null,
+        graceEndsAt: null,
+        inGracePeriod: false,
+      },
+      settings: {
+        id: 's-1',
+        organizationId: 'org-1',
+        dateFormat: 'YYYY-MM-DD',
+        invoiceNumberPrefix: 'INV-',
+        invoiceNumberNext: 1,
+        taxInclusivePricing: false,
+        logoUrl: null,
+      },
+    })
+
+    renderLayout()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/expired/i)
+    expect(screen.getAllByRole('link', { name: /plan & billing/i }).length).toBeGreaterThanOrEqual(
+      1,
+    )
+  })
+
+  it('shows the expiring-soon banner in the last 7 days of a trial', async () => {
+    vi.mocked(getCurrentOrganization).mockResolvedValue({
+      id: 'org-1',
+      name: 'Acme Studio',
+      countryCode: 'US',
+      baseCurrency: 'USD',
+      timezone: 'UTC',
+      industry: null,
+      status: 'active',
+      subscription: {
+        state: 'trialing',
+        planCode: 'business',
+        daysLeft: 5,
+        trialEndsAt: '2027-01-03T00:00:00.000Z',
+        paidUntil: null,
+        graceEndsAt: null,
+        inGracePeriod: false,
+      },
+      settings: {
+        id: 's-1',
+        organizationId: 'org-1',
+        dateFormat: 'YYYY-MM-DD',
+        invoiceNumberPrefix: 'INV-',
+        invoiceNumberNext: 1,
+        taxInclusivePricing: false,
+        logoUrl: null,
+      },
+    })
+
+    renderLayout()
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/trial ends in 5 day/i)
+  })
 })

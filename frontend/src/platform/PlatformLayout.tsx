@@ -6,6 +6,7 @@ import { usePlatformAuthStore } from './auth-store.ts'
 const navItems = [
   { to: '/platform', label: 'Overview', end: true },
   { to: '/platform/organizations', label: 'Businesses', end: false },
+  { to: '/platform/plans', label: 'Plans', end: false },
   { to: '/platform/audit-logs', label: 'Audit Logs', end: false },
 ]
 
