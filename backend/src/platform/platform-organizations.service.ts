@@ -138,7 +138,7 @@ export class PlatformOrganizationsService {
          o.base_currency,
          o.timezone,
          o.industry,
-         o.created_at,
+         o.created_at::timestamptz AS created_at,
          COALESCE(os.status::text, 'active') AS status,
          (SELECT COUNT(*) FROM memberships m WHERE m.organization_id = o.id) AS member_count,
          owner_info.full_name AS owner_name,
@@ -183,7 +183,7 @@ export class PlatformOrganizationsService {
          o.base_currency,
          o.timezone,
          o.industry,
-         o.created_at,
+         o.created_at::timestamptz AS created_at,
          COALESCE(os.status::text, 'active') AS status,
          CASE WHEN os.status = 'suspended' THEN os.reason ELSE NULL END AS suspended_reason,
          CASE WHEN os.status = 'suspended' THEN os.changed_at ELSE NULL END AS suspended_at,
@@ -209,7 +209,7 @@ export class PlatformOrganizationsService {
     }
 
     const memberRows = await this.platformDataSource.query<RawMemberRow[]>(
-      `SELECT m.user_id, u.full_name, u.email, m.role::text AS role, m.created_at
+      `SELECT m.user_id, u.full_name, u.email, m.role::text AS role, m.created_at::timestamptz AS created_at
        FROM memberships m
        INNER JOIN users u ON u.id = m.user_id
        WHERE m.organization_id = $1
@@ -249,15 +249,11 @@ export class PlatformOrganizationsService {
         throw new NotFoundException('Organization not found');
       }
 
-      const statusRows: Array<{ status: OrganizationStatusValue }> = await manager.query(
-        'SELECT status FROM organization_status WHERE organization_id = $1 FOR UPDATE',
-        [organizationId],
-      );
-      if (statusRows[0]?.status === 'suspended') {
-        throw new ConflictException('Organization is already suspended');
-      }
-
-      await manager.query(
+      // Atomic conditional upsert: PostgreSQL's unique PK speculative lock
+      // serializes concurrent first-time suspends on the same organization_id,
+      // and WHERE organization_status.status <> 'suspended' ensures at most
+      // one request transitions the row; all others receive 0 rows -> 409.
+      const updated: Array<{ organization_id: string }> = await manager.query(
         `INSERT INTO organization_status
            (organization_id, status, reason, changed_at, changed_by_platform_user_id)
          VALUES ($1, 'suspended', $2, now(), $3)
@@ -266,9 +262,14 @@ export class PlatformOrganizationsService {
            status = 'suspended',
            reason = EXCLUDED.reason,
            changed_at = now(),
-           changed_by_platform_user_id = EXCLUDED.changed_by_platform_user_id`,
+           changed_by_platform_user_id = EXCLUDED.changed_by_platform_user_id
+         WHERE organization_status.status <> 'suspended'
+         RETURNING organization_id`,
         [organizationId, reason, actorPlatformUserId],
       );
+      if (updated.length === 0) {
+        throw new ConflictException('Organization is already suspended');
+      }
 
       await manager.query(
         `INSERT INTO platform_audit_logs
@@ -311,15 +312,20 @@ export class PlatformOrganizationsService {
         throw new ConflictException('Organization is already active');
       }
 
-      await manager.query(
+      const updated: Array<{ organization_id: string }> = await manager.query(
         `UPDATE organization_status
          SET status = 'active',
              reason = NULL,
              changed_at = now(),
              changed_by_platform_user_id = $2
-         WHERE organization_id = $1`,
+         WHERE organization_id = $1
+           AND status = 'suspended'
+         RETURNING organization_id`,
         [organizationId, actorPlatformUserId],
       );
+      if (updated.length === 0) {
+        throw new ConflictException('Organization is already active');
+      }
 
       await manager.query(
         `INSERT INTO platform_audit_logs

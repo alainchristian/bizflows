@@ -216,3 +216,65 @@ None.
 
 ## Observations and open questions
 - Updated the denial test in `backend/test/platform.e2e-spec.ts` (from INSTRUCTION-003) so it asserts denial on `invoices`, `customers`, `payments`, and `users.password_hash` rather than asserting zero `SELECT` on `organizations`/`users`, since T1 intentionally grants column-scoped directory `SELECT` on `organizations`, `memberships`, and `users`. The complete privilege inventory across all tables and columns is verified in `backend/test/platform-organizations.e2e-spec.ts`.
+
+## Rework 1
+
+Addressed **R1**, **R2**, and **R3** from `docs/supervision/reviews/REVIEW-004.md` only.
+
+### Changes
+- **R1 (Atomic concurrent suspend & reactivate):**
+  - `backend/src/platform/platform-organizations.service.ts`:
+    - `suspend`: replaced `SELECT ... FOR UPDATE` + unconditional upsert with an atomic conditional `INSERT INTO organization_status ... ON CONFLICT (organization_id) DO UPDATE ... WHERE organization_status.status <> 'suspended' RETURNING organization_id`, throwing `409 ConflictException` before writing any audit entry when 0 rows return.
+    - `reactivate`: added `AND status = 'suspended' RETURNING organization_id` to the `UPDATE`, throwing `409 ConflictException` before writing any audit entry when 0 rows return.
+  - `backend/test/platform-organizations.e2e-spec.ts`: added E2E test sending 8 parallel `POST .../suspend` requests to 3 brand-new businesses and asserting `[200, 409×7]` + exactly 1 `platform.organization_suspended` audit entry each, followed by 8 parallel `POST .../reactivate` requests asserting `[200, 409×7]` + exactly 1 `platform.organization_reactivated` audit entry each.
+- **R2 (Timezone-safe `createdAt` in platform queries):**
+  - `backend/src/platform/platform-organizations.service.ts`: cast `o.created_at::timestamptz` (in `list` and `findById`) and `m.created_at::timestamptz` (in `findById`) without altering table columns.
+  - `backend/test/platform-organizations.e2e-spec.ts`: added E2E test running against an isolated `AppModule` whose DB connection session timezone differs from Node's timezone, asserting `createdAt` from list, detail, and member rows is within 1 minute of real time.
+- **R3 (Reject NUL characters with 400):**
+  - `backend/src/platform/dto/platform-organizations-query.dto.ts` (`search`) and `backend/src/platform/dto/suspend-organization.dto.ts` (`reason`): added `@Matches(/^[^\0]*$/)` validation.
+  - `backend/test/platform-organizations.e2e-spec.ts`: added E2E test asserting `400` (never `500`) for `GET /platform/organizations?search=abc%00def` and `POST /platform/organizations/:id/suspend` with `{ reason: 'Invalid\u0000reason' }`.
+
+### Command output (Rework 1)
+
+#### Backend `lint`, `tsc --noEmit`, `test`, `build`
+```text
+> backend@0.0.1 lint
+> oxlint src/ test/
+
+Found 0 warnings and 0 errors.
+Finished in 127ms on 250 files with 96 rules using 8 threads.
+
+(npx tsc --noEmit exited with code 0, no output)
+
+> backend@0.0.1 test
+> vitest run
+
+ Test Files  22 passed (22)
+      Tests  190 passed (190)
+   Duration  4.83s
+
+> backend@0.0.1 build
+> nest build
+(exited with code 0)
+```
+
+#### Backend `test:e2e` (3 consecutive runs)
+```text
+=== E2E RUN 1/3 ===
+ ✓ test/platform-organizations.e2e-spec.ts (7 tests) 11743ms
+ Test Files  15 passed (15)
+      Tests  168 passed (168)
+   Duration  30.48s
+
+=== E2E RUN 2/3 ===
+ ✓ test/platform-organizations.e2e-spec.ts (7 tests) 13644ms
+ Test Files  15 passed (15)
+      Tests  168 passed (168)
+   Duration  33.47s
+
+=== E2E RUN 3/3 ===
+ ✓ test/platform-organizations.e2e-spec.ts (7 tests) 12086ms
+ Test Files  15 passed (15)
+      Tests  168 passed (168)
+   Duration  32.36s
+```

@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min } from 'class-validator';
 
 export class PlatformOrganizationsQueryDto {
   @IsOptional()
@@ -21,6 +21,7 @@ export class PlatformOrganizationsQueryDto {
     typeof value === 'string' ? value.trim() : value,
   )
   @IsString()
+  @Matches(/^[^\0]*$/, { message: 'search must not contain NUL characters' })
   @MaxLength(150)
   search?: string;
 

@@ -643,4 +643,150 @@ describe('Platform Tenant Directory & Suspension (e2e)', () => {
         .expect(400);
     });
   });
+
+  describe('Rework 1 (R1, R2, R3)', () => {
+    it('R1: serializes 8 parallel suspends and 8 parallel reactivates across multiple new businesses (exactly one 200 and one audit entry each)', async () => {
+      const orgs = await Promise.all([
+        registerAndCreateOrg(`RaceBiz-1-${randomUUID().slice(0, 6)}`),
+        registerAndCreateOrg(`RaceBiz-2-${randomUUID().slice(0, 6)}`),
+        registerAndCreateOrg(`RaceBiz-3-${randomUUID().slice(0, 6)}`),
+      ]);
+
+      for (const org of orgs) {
+        const suspendResponses = await Promise.all(
+          Array.from({ length: 8 }, (_, idx) =>
+            request(app.getHttpServer())
+              .post(`/api/v1/platform/organizations/${org.organizationId}/suspend`)
+              .set('Authorization', `Bearer ${platformToken}`)
+              .send({ reason: `Parallel suspend reason #${idx + 1}` }),
+          ),
+        );
+
+        const statuses = suspendResponses.map((r) => r.status).sort((a, b) => a - b);
+        expect(statuses).toEqual([200, 409, 409, 409, 409, 409, 409, 409]);
+
+        const suspendAudits: Array<{ count: string }> = await ownerDataSource.query(
+          `SELECT COUNT(*)::text AS count
+           FROM platform_audit_logs
+           WHERE entity_id = $1 AND action = 'platform.organization_suspended'`,
+          [org.organizationId],
+        );
+        expect(Number(suspendAudits[0].count)).toBe(1);
+
+        const reactivateResponses = await Promise.all(
+          Array.from({ length: 8 }, () =>
+            request(app.getHttpServer())
+              .post(`/api/v1/platform/organizations/${org.organizationId}/reactivate`)
+              .set('Authorization', `Bearer ${platformToken}`),
+          ),
+        );
+
+        const reactivateStatuses = reactivateResponses.map((r) => r.status).sort((a, b) => a - b);
+        expect(reactivateStatuses).toEqual([200, 409, 409, 409, 409, 409, 409, 409]);
+
+        const reactivateAudits: Array<{ count: string }> = await ownerDataSource.query(
+          `SELECT COUNT(*)::text AS count
+           FROM platform_audit_logs
+           WHERE entity_id = $1 AND action = 'platform.organization_reactivated'`,
+          [org.organizationId],
+        );
+        expect(Number(reactivateAudits[0].count)).toBe(1);
+      }
+    });
+
+    it('R2: returns accurate createdAt within 1 minute of real time when DB session timezone differs from Node timezone', async () => {
+      // Pick a DB timezone guaranteed to differ from Node's local timezone by >= 2 hours.
+      const nodeOffsetMin = new Date().getTimezoneOffset();
+      const differentDbTz = nodeOffsetMin === 0 ? 'Pacific/Auckland' : 'UTC';
+
+      const withTz = (rawUrl: string): string => {
+        const parsed = new URL(rawUrl);
+        parsed.searchParams.set('options', `-c timezone=${differentDbTz}`);
+        return parsed.toString();
+      };
+
+      const origDbUrl = process.env.DATABASE_URL!;
+      const origPlatformDbUrl = process.env.PLATFORM_DATABASE_URL!;
+      process.env.DATABASE_URL = withTz(origDbUrl);
+      process.env.PLATFORM_DATABASE_URL = withTz(origPlatformDbUrl);
+
+      let tzApp: INestApplication<App> | undefined;
+      try {
+        const moduleFixture: TestingModule = await Test.createTestingModule({
+          imports: [AppModule],
+        }).compile();
+
+        tzApp = moduleFixture.createNestApplication();
+        tzApp.setGlobalPrefix('api/v1');
+        tzApp.useGlobalPipes(
+          new ValidationPipe({
+            whitelist: true,
+            forbidNonWhitelisted: true,
+            transform: true,
+          }),
+        );
+        await tzApp.init();
+
+        const beforeMs = Date.now();
+        const orgName = `TzCheck-${randomUUID().slice(0, 8)}`;
+        const reg = await request(tzApp.getHttpServer())
+          .post('/api/v1/auth/register')
+          .send({
+            email: uniqueEmail('tz-user'),
+            password: 'TzSecretPassword!1',
+            fullName: 'TZ Owner',
+          })
+          .expect(201);
+
+        const createdOrg = await request(tzApp.getHttpServer())
+          .post('/api/v1/organizations')
+          .set('Authorization', `Bearer ${reg.body.accessToken as string}`)
+          .send({ name: orgName, countryCode: 'US', baseCurrency: 'USD' })
+          .expect(201);
+        const orgId = createdOrg.body.id as string;
+
+        const listRes = await request(tzApp.getHttpServer())
+          .get(`/api/v1/platform/organizations?search=${encodeURIComponent(orgName)}`)
+          .set('Authorization', `Bearer ${platformToken}`)
+          .expect(200);
+        const listRow = (listRes.body.data as Array<{ id: string; createdAt: string }>).find(
+          (r) => r.id === orgId,
+        );
+        expect(listRow).toBeDefined();
+        expect(Math.abs(new Date(listRow!.createdAt).getTime() - beforeMs)).toBeLessThan(60_000);
+
+        const detailRes = await request(tzApp.getHttpServer())
+          .get(`/api/v1/platform/organizations/${orgId}`)
+          .set('Authorization', `Bearer ${platformToken}`)
+          .expect(200);
+        expect(Math.abs(new Date(detailRes.body.createdAt as string).getTime() - beforeMs)).toBeLessThan(
+          60_000,
+        );
+        expect(
+          Math.abs(new Date(detailRes.body.members[0].createdAt as string).getTime() - beforeMs),
+        ).toBeLessThan(60_000);
+      } finally {
+        process.env.DATABASE_URL = origDbUrl;
+        process.env.PLATFORM_DATABASE_URL = origPlatformDbUrl;
+        if (tzApp) {
+          await tzApp.close();
+        }
+      }
+    });
+
+    it('R3: rejects NUL characters in search and suspension reason with 400 (never 500)', async () => {
+      const org = await registerAndCreateOrg(`NulCheck-${randomUUID().slice(0, 6)}`);
+
+      await request(app.getHttpServer())
+        .get('/api/v1/platform/organizations?search=abc%00def')
+        .set('Authorization', `Bearer ${platformToken}`)
+        .expect(400);
+
+      await request(app.getHttpServer())
+        .post(`/api/v1/platform/organizations/${org.organizationId}/suspend`)
+        .set('Authorization', `Bearer ${platformToken}`)
+        .send({ reason: 'Invalid\u0000reason' })
+        .expect(400);
+    });
+  });
 });
