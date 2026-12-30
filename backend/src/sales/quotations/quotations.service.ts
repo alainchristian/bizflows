@@ -62,6 +62,10 @@ export class QuotationsService {
     return quotation;
   }
 
+  lockForUpdate(id: string): Promise<Quotation> {
+    return this.findByIdForUpdate(id);
+  }
+
   async findDetailById(id: string): Promise<QuotationDetail> {
     const quotation = await this.findById(id);
     const items = await this.quotationItemsRepository.listForQuotation(id);

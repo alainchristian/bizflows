@@ -29,14 +29,14 @@ export class AuthController {
   ) {}
 
   @UseGuards(ThrottlerGuard)
-  @SkipThrottle({ refresh: true })
+  @SkipThrottle({ refresh: true, publicShare: true })
   @Post('register')
   register(@Body() dto: RegisterDto) {
     return this.authService.register(dto);
   }
 
   @UseGuards(ThrottlerGuard)
-  @SkipThrottle({ refresh: true })
+  @SkipThrottle({ refresh: true, publicShare: true })
   @HttpCode(HttpStatus.OK)
   @Post('login')
   login(@Body() dto: LoginDto) {
@@ -44,7 +44,7 @@ export class AuthController {
   }
 
   @UseGuards(ThrottlerGuard)
-  @SkipThrottle({ auth: true })
+  @SkipThrottle({ auth: true, publicShare: true })
   @HttpCode(HttpStatus.OK)
   @Post('refresh')
   refresh(@Body() dto: RefreshDto) {
@@ -52,7 +52,7 @@ export class AuthController {
   }
 
   @UseGuards(ThrottlerGuard)
-  @SkipThrottle({ refresh: true })
+  @SkipThrottle({ refresh: true, publicShare: true })
   @HttpCode(HttpStatus.OK)
   @Post('forgot-password')
   forgotPassword(@Body() dto: ForgotPasswordDto) {
@@ -60,7 +60,7 @@ export class AuthController {
   }
 
   @UseGuards(ThrottlerGuard)
-  @SkipThrottle({ refresh: true })
+  @SkipThrottle({ refresh: true, publicShare: true })
   @HttpCode(HttpStatus.OK)
   @Post('reset-password')
   resetPassword(@Body() dto: ResetPasswordDto) {
@@ -68,7 +68,7 @@ export class AuthController {
   }
 
   @UseGuards(ThrottlerGuard)
-  @SkipThrottle({ refresh: true })
+  @SkipThrottle({ refresh: true, publicShare: true })
   @HttpCode(HttpStatus.OK)
   @Post('verify-email')
   verifyEmail(@Body() dto: VerifyEmailDto) {
@@ -76,7 +76,7 @@ export class AuthController {
   }
 
   @UseGuards(ThrottlerGuard, JwtAuthGuard)
-  @SkipThrottle({ refresh: true })
+  @SkipThrottle({ refresh: true, publicShare: true })
   @HttpCode(HttpStatus.OK)
   @Post('resend-verification')
   resendVerification(@CurrentUser() user: JwtPayload) {

@@ -138,6 +138,11 @@ const BillingPage = lazy(() =>
 const NotFoundPage = lazy(() =>
   import('./pages/NotFoundPage.tsx').then((m) => ({ default: m.NotFoundPage })),
 )
+const PublicDocumentPage = lazy(() =>
+  import('./pages/public/PublicDocumentPage.tsx').then((m) => ({
+    default: m.PublicDocumentPage,
+  })),
+)
 
 // Isolated platform admin shell -- lazy-loaded and kept completely separate
 // from tenant auth and navigation.
@@ -187,6 +192,7 @@ export function App() {
     <Suspense fallback={<RouteFallback />}>
       <Routes>
         <Route index element={<HomePage />} />
+        <Route path="d/:token" element={<PublicDocumentPage />} />
 
         {/* Dedicated Design Reference Section (separate from business navigation) */}
         <Route path="design-guidelines" element={<DesignGuidelinesLayout />}>

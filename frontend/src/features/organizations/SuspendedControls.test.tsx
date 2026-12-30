@@ -41,6 +41,15 @@ vi.mock('../auth/api.ts', async () => {
   return { ...actual, meRequest: vi.fn() }
 })
 
+vi.mock('../document-sharing/api.ts', () => ({
+  getInvoiceShareLink: vi.fn().mockResolvedValue({ active: false, url: null, createdAt: null }),
+  createInvoiceShareLink: vi.fn(),
+  revokeInvoiceShareLink: vi.fn(),
+  getQuotationShareLink: vi.fn().mockResolvedValue({ active: false, url: null, createdAt: null }),
+  createQuotationShareLink: vi.fn(),
+  revokeQuotationShareLink: vi.fn(),
+}))
+
 vi.mock('../invoicing/api.ts', async () => {
   const actual = await vi.importActual<typeof import('../invoicing/api.ts')>('../invoicing/api.ts')
   return {
@@ -341,7 +350,7 @@ describe('Suspended business read-only controls (Part C)', () => {
     const r1 = renderAt('/invoices/inv-1', <InvoiceDetailPage />, '/invoices/:id')
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /record payment/i })).toBeDisabled()
-      expect(screen.getByRole('button', { name: /payment link/i })).toBeDisabled()
+      expect(screen.getByRole('button', { name: /share link/i })).toBeDisabled()
       expect(screen.getByRole('button', { name: /void invoice/i })).toBeDisabled()
       expect(screen.getByRole('button', { name: /issue credit note/i })).toBeDisabled()
       // Download PDF stays enabled for viewing/exporting

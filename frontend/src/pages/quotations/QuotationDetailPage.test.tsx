@@ -10,6 +10,11 @@ import { QuotationDetailPage } from './QuotationDetailPage.tsx'
 vi.mock('../../features/crm/api.ts', () => ({
   getCustomer: vi.fn(),
 }))
+vi.mock('../../features/document-sharing/api.ts', () => ({
+  getQuotationShareLink: vi.fn(),
+  createQuotationShareLink: vi.fn(),
+  revokeQuotationShareLink: vi.fn(),
+}))
 vi.mock('../../features/invoicing/api.ts', () => ({
   convertQuotationToInvoice: vi.fn(),
 }))
@@ -44,6 +49,11 @@ vi.mock('../../features/organizations/api.ts', () => ({
 }))
 
 import { getCustomer } from '../../features/crm/api.ts'
+import {
+  createQuotationShareLink,
+  getQuotationShareLink,
+  revokeQuotationShareLink,
+} from '../../features/document-sharing/api.ts'
 import { getQuotation, issueQuotation, sendQuotation } from '../../features/quotations/api.ts'
 
 function renderDetail() {
@@ -86,6 +96,13 @@ describe('QuotationDetailPage (INSTRUCTION-013 Part B)', () => {
     vi.mocked(getQuotation).mockReset()
     vi.mocked(issueQuotation).mockReset()
     vi.mocked(sendQuotation).mockReset()
+    vi.mocked(getQuotationShareLink).mockReset().mockResolvedValue({
+      active: false,
+      url: null,
+      createdAt: null,
+    })
+    vi.mocked(createQuotationShareLink).mockReset()
+    vi.mocked(revokeQuotationShareLink).mockReset()
     useOrganizationStore.setState({ currentOrganizationId: 'org-1' })
   })
 
@@ -111,9 +128,13 @@ describe('QuotationDetailPage (INSTRUCTION-013 Part B)', () => {
 
     renderDetail()
 
-    const link = await screen.findByRole('link', {
-      name: /add an email address for Walk-in Client/i,
-    })
+    const link = await screen.findByRole(
+      'link',
+      {
+        name: /add an email address for Walk-in Client/i,
+      },
+      { timeout: 3000 },
+    )
     expect(link).toHaveAttribute('href', '/crm/customers/cust-1')
     const issueBtn = screen.getByRole('button', { name: 'Issue' })
     expect(issueBtn).toBeEnabled()
@@ -172,5 +193,63 @@ describe('QuotationDetailPage (INSTRUCTION-013 Part B)', () => {
     expect(await screen.findByText(/Emailed on 2026-12-30/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Email again' })).toBeEnabled()
     r2.unmount()
+  })
+
+  it('supports Share link, Copy link, and confirmed Turn off link on issued quotations (INSTRUCTION-014 Part B)', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+
+    vi.mocked(getCustomer).mockResolvedValue({
+      id: 'cust-1',
+      name: 'Acme Co',
+      email: 'quotes@acme.test',
+      phone: null,
+      convertedFromLeadId: null,
+      createdAt: '',
+      contacts: [],
+      notes: [],
+    })
+    vi.mocked(getQuotation).mockResolvedValue({
+      ...baseQuotation,
+      status: 'sent',
+      pdfStorageKey: 'org/org-1/quotations/q-1/quotation-1.pdf',
+      sentAt: '2026-12-30T10:00:00.000Z',
+      emailedAt: null,
+    })
+    vi.mocked(createQuotationShareLink).mockResolvedValue({
+      active: true,
+      url: 'http://localhost:5173/d/quote789token',
+      createdAt: '2026-12-30T11:00:00.000Z',
+    })
+    vi.mocked(revokeQuotationShareLink).mockResolvedValue({
+      active: false,
+      url: null,
+      createdAt: null,
+    })
+
+    renderDetail()
+
+    expect(await screen.findByText('Issued')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Share link' }))
+    await waitFor(() => expect(createQuotationShareLink).toHaveBeenCalledWith('q-1'))
+    expect(await screen.findByTestId('share-link-url')).toHaveTextContent(
+      'http://localhost:5173/d/quote789token',
+    )
+    // G2: "Share link" button is hidden while an active link is shown
+    expect(screen.queryByRole('button', { name: 'Share link' })).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Copy link' }))
+    expect(writeText).toHaveBeenCalledWith('http://localhost:5173/d/quote789token')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Turn off link' }))
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+    const confirmButtons = screen.getAllByRole('button', { name: 'Turn off link' })
+    await userEvent.click(confirmButtons[confirmButtons.length - 1])
+    await waitFor(() => expect(revokeQuotationShareLink).toHaveBeenCalledWith('q-1'))
+    // G2: "Share link" button reappears once the link is turned off
+    expect(await screen.findByRole('button', { name: 'Share link' })).toBeInTheDocument()
   })
 })

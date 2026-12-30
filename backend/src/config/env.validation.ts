@@ -36,6 +36,8 @@ export const envValidationSchema = Joi.object({
   AUTH_THROTTLE_LIMIT: Joi.number().integer().positive().default(10),
   AUTH_REFRESH_THROTTLE_TTL_MS: Joi.number().integer().positive().default(60_000),
   AUTH_REFRESH_THROTTLE_LIMIT: Joi.number().integer().positive().default(60),
+  PUBLIC_SHARE_THROTTLE_TTL_MS: Joi.number().integer().positive().default(60_000),
+  PUBLIC_SHARE_THROTTLE_LIMIT: Joi.number().integer().positive().default(30),
   TRUST_PROXY_HOPS: Joi.number().integer().min(0).default(0),
 
   // Both default to an in-memory driver so CI/unit/e2e tests never need a

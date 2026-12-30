@@ -12,7 +12,7 @@ export class PlatformAuthController {
   constructor(private readonly platformAuthService: PlatformAuthService) {}
 
   @UseGuards(ThrottlerGuard)
-  @SkipThrottle({ refresh: true })
+  @SkipThrottle({ refresh: true, publicShare: true })
   @HttpCode(HttpStatus.OK)
   @Post('login')
   login(@Body() dto: PlatformLoginDto, @Req() req: Request) {
