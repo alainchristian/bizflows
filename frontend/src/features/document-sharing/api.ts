@@ -45,6 +45,9 @@ export interface PublicQuotation {
   status: 'sent' | 'accepted' | 'rejected' | 'expired'
   totalAmount: number
   currency: string
+  canRespond: boolean
+  respondedAt: string | null
+  responseOutcome: 'accepted' | 'declined' | null
 }
 
 export type PublicDocument = PublicActiveInvoice | PublicVoidInvoice | PublicQuotation
@@ -158,4 +161,54 @@ export async function downloadPublicDocumentPdf(
   const blob = await response.blob()
   const filename = parseFilename(response.headers.get('Content-Disposition'), fallbackFilename)
   return { blob, filename }
+}
+
+async function postPublicQuotationResponse(
+  token: string,
+  action: 'accept' | 'decline',
+  body: { responderName: string; reason?: string },
+): Promise<PublicQuotation> {
+  const response = await fetch(
+    `${API_URL}/public/documents/${encodeURIComponent(token)}/${action}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(body),
+    },
+  )
+
+  const text = await response.text()
+  let payload: Record<string, unknown> | undefined
+  try {
+    payload = text ? (JSON.parse(text) as Record<string, unknown>) : undefined
+  } catch {
+    payload = undefined
+  }
+
+  if (!response.ok) {
+    const rawMsg = payload?.message
+    const parsedMessage = Array.isArray(rawMsg)
+      ? rawMsg.join('; ')
+      : typeof rawMsg === 'string'
+        ? rawMsg
+        : response.statusText || 'Could not submit response'
+    const message = response.status === 429 ? RATE_LIMIT_MESSAGE : parsedMessage
+    throw new ApiError(message, response.status)
+  }
+
+  return payload as unknown as PublicQuotation
+}
+
+export function acceptPublicQuotation(token: string, responderName: string) {
+  return postPublicQuotationResponse(token, 'accept', { responderName })
+}
+
+export function declinePublicQuotation(token: string, responderName: string, reason?: string) {
+  return postPublicQuotationResponse(token, 'decline', {
+    responderName,
+    ...(reason && reason.trim().length > 0 ? { reason } : {}),
+  })
 }

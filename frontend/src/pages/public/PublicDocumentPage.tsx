@@ -1,59 +1,20 @@
-import { Button, Callout, Theme } from '@radix-ui/themes'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { Button, Callout, Dialog, TextField, Theme } from '@radix-ui/themes'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
 import {
+  acceptPublicQuotation,
+  declinePublicQuotation,
   downloadPublicDocumentPdf,
   getPublicDocument,
   type PublicDocument,
 } from '../../features/document-sharing/api.ts'
 import { ApiError } from '../../lib/api.ts'
+import { useDeviceColorScheme } from '../../lib/device-theme.ts'
 import { formatMoney } from '../../lib/intl.ts'
 import { formatReportLabel } from '../../lib/report-money.ts'
-import { useThemeStore, type ThemeMode } from '../../stores/theme-store.ts'
-
-function readDeviceColorScheme(): ThemeMode {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-    return 'light'
-  }
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-}
-
-/**
- * Follows the visitor's device color scheme (`prefers-color-scheme`) on the
- * public `/d/:token` page without reading, changing, or saving the app's
- * persisted theme preference.
- */
-function useDeviceThemeMode(): ThemeMode {
-  const [mode, setMode] = useState<ThemeMode>(readDeviceColorScheme)
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return
-    }
-    const mql = window.matchMedia('(prefers-color-scheme: dark)')
-    const onChange = (event: MediaQueryListEvent) => {
-      setMode(event.matches ? 'dark' : 'light')
-    }
-    mql.addEventListener?.('change', onChange)
-    return () => {
-      mql.removeEventListener?.('change', onChange)
-    }
-  }, [])
-
-  useEffect(() => {
-    const root = document.documentElement
-    root.classList.toggle('dark', mode === 'dark')
-    return () => {
-      // Restore the app's own theme class if the user navigates back into the app.
-      const appMode = useThemeStore.getState().mode
-      root.classList.toggle('dark', appMode === 'dark')
-    }
-  }, [mode])
-
-  return mode
-}
+import { useThemeStore } from '../../stores/theme-store.ts'
 
 function getStatusDisplay(doc: PublicDocument): { label: string; tone: StatusTone } {
   if (doc.status === 'void') {
@@ -77,9 +38,33 @@ function getStatusDisplay(doc: PublicDocument): { label: string; tone: StatusTon
   }
 }
 
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return true
+  }
+  return false
+}
+
 export function PublicDocumentPage() {
   const { token } = useParams<{ token: string }>()
-  const deviceMode = useDeviceThemeMode()
+  const queryClient = useQueryClient()
+  const deviceMode = useDeviceColorScheme()
+
+  const [dialogAction, setDialogAction] = useState<'accept' | 'decline' | null>(null)
+  const [responderName, setResponderName] = useState('')
+  const [declineReason, setDeclineReason] = useState('')
+  const [formError, setFormError] = useState<string | null>(null)
+  const [conflictMessage, setConflictMessage] = useState<string | null>(null)
+
+  useEffect(() => {
+    const root = document.documentElement
+    root.classList.toggle('dark', deviceMode === 'dark')
+    return () => {
+      const appMode = useThemeStore.getState().mode
+      root.classList.toggle('dark', appMode === 'dark')
+    }
+  }, [deviceMode])
 
   const {
     data: doc,
@@ -112,6 +97,85 @@ export function PublicDocumentPage() {
       }
     },
   })
+
+  const respondMutation = useMutation({
+    mutationFn: async ({
+      action,
+      name,
+      reason,
+    }: {
+      action: 'accept' | 'decline'
+      name: string
+      reason?: string
+    }) => {
+      if (!token) throw new Error('Missing share token')
+      return action === 'accept'
+        ? acceptPublicQuotation(token, name)
+        : declinePublicQuotation(token, name, reason)
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['public-document', token], updated)
+      setDialogAction(null)
+      setResponderName('')
+      setDeclineReason('')
+      setFormError(null)
+      setConflictMessage(null)
+    },
+    onError: (err) => {
+      if (err instanceof ApiError && err.status === 409) {
+        setDialogAction(null)
+        setFormError(null)
+        setConflictMessage(err.message || 'This quotation could not be answered.')
+        void queryClient.invalidateQueries({ queryKey: ['public-document', token] })
+      } else {
+        setFormError(
+          err instanceof ApiError ? err.message : 'Could not submit your response. Please try again.',
+        )
+      }
+    },
+  })
+
+  const openResponseDialog = (action: 'accept' | 'decline') => {
+    setFormError(null)
+    setConflictMessage(null)
+    setResponderName('')
+    setDeclineReason('')
+    setDialogAction(action)
+  }
+
+  const handleResponseSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!dialogAction || respondMutation.isPending) return
+
+    const trimmedName = responderName.replace(/^ +| +$/g, '')
+    if (trimmedName.length < 2 || trimmedName.length > 100) {
+      setFormError('Please enter your name (2 to 100 characters).')
+      return
+    }
+    if (hasControlChars(trimmedName)) {
+      setFormError('Your name must contain plain text only.')
+      return
+    }
+
+    const trimmedReason = declineReason.replace(/^ +| +$/g, '')
+    if (dialogAction === 'decline') {
+      if (trimmedReason.length > 500) {
+        setFormError('Reason must be 500 characters or fewer.')
+        return
+      }
+      if (trimmedReason.length > 0 && hasControlChars(trimmedReason)) {
+        setFormError('Reason must contain plain text only.')
+        return
+      }
+    }
+
+    setFormError(null)
+    respondMutation.mutate({
+      action: dialogAction,
+      name: trimmedName,
+      reason: dialogAction === 'decline' && trimmedReason.length > 0 ? trimmedReason : undefined,
+    })
+  }
 
   const renderShell = (content: React.ReactNode) => (
     <Theme
@@ -154,112 +218,259 @@ export function PublicDocumentPage() {
 
   const isInvoice = doc.documentType === 'invoice'
   const isVoidInvoice = isInvoice && doc.status === 'void'
+  const isQuotation = doc.documentType === 'quotation'
   const statusDisplay = getStatusDisplay(doc)
   const typeLabel = isInvoice ? 'Invoice' : 'Quotation'
+  const formattedTotal = formatMoney(doc.totalAmount, doc.currency)
 
   return renderShell(
-    <article className="bf-card overflow-hidden">
-      <header className="border-b border-[var(--bf-border)] bg-[var(--bf-bg)]/60 px-5 py-5 sm:px-6">
-        <p className="text-xs font-medium uppercase tracking-wider text-[var(--bf-text-muted)]">
-          {doc.businessName}
-        </p>
-        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
-          <h1 className="font-numeric text-xl font-semibold text-[var(--bf-text)] sm:text-2xl">
-            {typeLabel} {doc.documentNumber}
-          </h1>
-          <StatusBadge tone={statusDisplay.tone}>{statusDisplay.label}</StatusBadge>
-        </div>
-      </header>
-
-      <div className="space-y-5 p-5 sm:p-6">
-        {isVoidInvoice && (
-          <Callout.Root color="gray" role="status">
-            <Callout.Text>
-              This invoice has been cancelled. No payment is due and the PDF is no longer available.
-            </Callout.Text>
-          </Callout.Root>
-        )}
-
-        {downloadMutation.isError && (
-          <Callout.Root color="red" role="alert">
-            <Callout.Text>
-              {downloadMutation.error instanceof ApiError
-                ? downloadMutation.error.message
-                : 'Could not download PDF. Please try again.'}
-            </Callout.Text>
-          </Callout.Root>
-        )}
-
-        <dl className="divide-y divide-[var(--bf-border)] text-sm">
-          <div className="flex items-center justify-between gap-4 py-2.5">
-            <dt className="text-[var(--bf-text-muted)]">Customer</dt>
-            <dd className="text-right font-medium text-[var(--bf-text)]">{doc.customerName}</dd>
+    <>
+      <article className="bf-card overflow-hidden">
+        <header className="border-b border-[var(--bf-border)] bg-[var(--bf-bg)]/60 px-5 py-5 sm:px-6">
+          <p className="text-xs font-medium uppercase tracking-wider text-[var(--bf-text-muted)]">
+            {doc.businessName}
+          </p>
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+            <h1 className="font-numeric text-xl font-semibold text-[var(--bf-text)] sm:text-2xl">
+              {typeLabel} {doc.documentNumber}
+            </h1>
+            <StatusBadge tone={statusDisplay.tone}>{statusDisplay.label}</StatusBadge>
           </div>
-          <div className="flex items-center justify-between gap-4 py-2.5">
-            <dt className="text-[var(--bf-text-muted)]">Issue date</dt>
-            <dd className="font-numeric text-right text-[var(--bf-text)]">{doc.issueDate}</dd>
-          </div>
-          {isInvoice ? (
+        </header>
+
+        <div className="space-y-5 p-5 sm:p-6">
+          {isVoidInvoice && (
+            <Callout.Root color="gray" role="status">
+              <Callout.Text>
+                This invoice has been cancelled. No payment is due and the PDF is no longer
+                available.
+              </Callout.Text>
+            </Callout.Root>
+          )}
+
+          {conflictMessage && (
+            <Callout.Root color="amber" role="alert">
+              <Callout.Text>{conflictMessage}</Callout.Text>
+            </Callout.Root>
+          )}
+
+          {isQuotation && doc.responseOutcome && (
+            <Callout.Root
+              color={doc.responseOutcome === 'accepted' ? 'green' : 'red'}
+              role="status"
+            >
+              <Callout.Text>
+                Quotation {doc.responseOutcome === 'accepted' ? 'accepted' : 'declined'}
+                {doc.respondedAt ? ` on ${doc.respondedAt}` : ''}.
+              </Callout.Text>
+            </Callout.Root>
+          )}
+
+          {isQuotation &&
+            !doc.responseOutcome &&
+            !doc.canRespond &&
+            (doc.status === 'sent' || doc.status === 'expired') && (
+              <Callout.Root color="gray" role="status">
+                <Callout.Text>
+                  This quotation is no longer open for a response. Please contact {doc.businessName}
+                  .
+                </Callout.Text>
+              </Callout.Root>
+            )}
+
+          {downloadMutation.isError && (
+            <Callout.Root color="red" role="alert">
+              <Callout.Text>
+                {downloadMutation.error instanceof ApiError
+                  ? downloadMutation.error.message
+                  : 'Could not download PDF. Please try again.'}
+              </Callout.Text>
+            </Callout.Root>
+          )}
+
+          <dl className="divide-y divide-[var(--bf-border)] text-sm">
             <div className="flex items-center justify-between gap-4 py-2.5">
-              <dt className="text-[var(--bf-text-muted)]">Due date</dt>
-              <dd className="font-numeric text-right text-[var(--bf-text)]">{doc.dueDate}</dd>
+              <dt className="text-[var(--bf-text-muted)]">Customer</dt>
+              <dd className="text-right font-medium text-[var(--bf-text)]">{doc.customerName}</dd>
             </div>
-          ) : (
             <div className="flex items-center justify-between gap-4 py-2.5">
-              <dt className="text-[var(--bf-text-muted)]">Valid until</dt>
-              <dd className="font-numeric text-right text-[var(--bf-text)]">
-                {doc.validUntil ?? '—'}
+              <dt className="text-[var(--bf-text-muted)]">Issue date</dt>
+              <dd className="font-numeric text-right text-[var(--bf-text)]">{doc.issueDate}</dd>
+            </div>
+            {isInvoice ? (
+              <div className="flex items-center justify-between gap-4 py-2.5">
+                <dt className="text-[var(--bf-text-muted)]">Due date</dt>
+                <dd className="font-numeric text-right text-[var(--bf-text)]">{doc.dueDate}</dd>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-4 py-2.5">
+                <dt className="text-[var(--bf-text-muted)]">Valid until</dt>
+                <dd className="font-numeric text-right text-[var(--bf-text)]">
+                  {doc.validUntil ?? '—'}
+                </dd>
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-4 py-2.5">
+              <dt className="text-[var(--bf-text-muted)]">Currency</dt>
+              <dd className="font-numeric text-right text-[var(--bf-text)]">{doc.currency}</dd>
+            </div>
+            <div className="flex items-center justify-between gap-4 py-2.5">
+              <dt className="text-[var(--bf-text-muted)]">Total</dt>
+              <dd className="font-numeric text-right font-semibold text-[var(--bf-text)]">
+                {formattedTotal}
               </dd>
             </div>
-          )}
-          <div className="flex items-center justify-between gap-4 py-2.5">
-            <dt className="text-[var(--bf-text-muted)]">Currency</dt>
-            <dd className="font-numeric text-right text-[var(--bf-text)]">{doc.currency}</dd>
-          </div>
-          <div className="flex items-center justify-between gap-4 py-2.5">
-            <dt className="text-[var(--bf-text-muted)]">Total</dt>
-            <dd className="font-numeric text-right font-semibold text-[var(--bf-text)]">
-              {formatMoney(doc.totalAmount, doc.currency)}
-            </dd>
-          </div>
 
-          {isInvoice && !isVoidInvoice && (
-            <>
-              <div className="flex items-center justify-between gap-4 py-2.5">
-                <dt className="text-[var(--bf-text-muted)]">Paid</dt>
-                <dd className="font-numeric text-right text-[var(--bf-text)]">
-                  {formatMoney(doc.paidAmount, doc.currency)}
-                </dd>
-              </div>
-              <div className="flex items-center justify-between gap-4 py-2.5">
-                <dt className="text-[var(--bf-text-muted)]">Credited</dt>
-                <dd className="font-numeric text-right text-[var(--bf-text)]">
-                  {formatMoney(doc.creditedAmount, doc.currency)}
-                </dd>
-              </div>
-              <div className="flex items-center justify-between gap-4 pt-3">
-                <dt className="font-semibold text-[var(--bf-text)]">Balance due</dt>
-                <dd className="font-numeric text-right text-base font-semibold text-[var(--bf-text)]">
-                  {formatMoney(doc.balanceDue, doc.currency)}
-                </dd>
-              </div>
-            </>
-          )}
-        </dl>
+            {isInvoice && !isVoidInvoice && (
+              <>
+                <div className="flex items-center justify-between gap-4 py-2.5">
+                  <dt className="text-[var(--bf-text-muted)]">Paid</dt>
+                  <dd className="font-numeric text-right text-[var(--bf-text)]">
+                    {formatMoney(doc.paidAmount, doc.currency)}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-4 py-2.5">
+                  <dt className="text-[var(--bf-text-muted)]">Credited</dt>
+                  <dd className="font-numeric text-right text-[var(--bf-text)]">
+                    {formatMoney(doc.creditedAmount, doc.currency)}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-4 pt-3">
+                  <dt className="font-semibold text-[var(--bf-text)]">Balance due</dt>
+                  <dd className="font-numeric text-right text-base font-semibold text-[var(--bf-text)]">
+                    {formatMoney(doc.balanceDue, doc.currency)}
+                  </dd>
+                </div>
+              </>
+            )}
+          </dl>
 
-        {!isVoidInvoice && (
-          <div className="pt-2">
-            <Button
-              size="3"
-              className="w-full sm:w-auto"
-              onClick={() => downloadMutation.mutate()}
-              disabled={downloadMutation.isPending}
-            >
-              {downloadMutation.isPending ? 'Downloading PDF...' : 'Download PDF'}
-            </Button>
-          </div>
-        )}
-      </div>
-    </article>,
+          {!isVoidInvoice && (
+            <div className="flex flex-col gap-2.5 pt-2 sm:flex-row sm:flex-wrap sm:items-center">
+              {isQuotation && doc.canRespond && (
+                <>
+                  <Button
+                    size="3"
+                    color="green"
+                    className="w-full sm:w-auto"
+                    onClick={() => openResponseDialog('accept')}
+                    disabled={respondMutation.isPending}
+                  >
+                    Accept
+                  </Button>
+                  <Button
+                    size="3"
+                    color="red"
+                    variant="soft"
+                    className="w-full sm:w-auto"
+                    onClick={() => openResponseDialog('decline')}
+                    disabled={respondMutation.isPending}
+                  >
+                    Decline
+                  </Button>
+                </>
+              )}
+              <Button
+                size="3"
+                variant={isQuotation && doc.canRespond ? 'outline' : 'solid'}
+                color={isQuotation && doc.canRespond ? 'gray' : undefined}
+                className="w-full sm:w-auto"
+                onClick={() => downloadMutation.mutate()}
+                disabled={downloadMutation.isPending}
+              >
+                {downloadMutation.isPending ? 'Downloading PDF...' : 'Download PDF'}
+              </Button>
+            </div>
+          )}
+        </div>
+      </article>
+
+      {isQuotation && (
+        <Dialog.Root
+          open={dialogAction !== null}
+          onOpenChange={(open) => {
+            if (!open && !respondMutation.isPending) {
+              setDialogAction(null)
+              setFormError(null)
+            }
+          }}
+        >
+          <Dialog.Content maxWidth="440px">
+            <Dialog.Title>
+              {dialogAction === 'accept'
+                ? `Accept quotation ${doc.documentNumber}`
+                : `Decline quotation ${doc.documentNumber}`}
+            </Dialog.Title>
+            <Dialog.Description size="2" mb="3">
+              Quotation {doc.documentNumber} · Total {formattedTotal}. This answer cannot be changed
+              once submitted.
+            </Dialog.Description>
+
+            <form className="flex flex-col gap-3.5" onSubmit={handleResponseSubmit} noValidate>
+              {formError && (
+                <Callout.Root color="red" role="alert">
+                  <Callout.Text>{formError}</Callout.Text>
+                </Callout.Root>
+              )}
+
+              <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
+                Your name
+                <TextField.Root
+                  name="responderName"
+                  required
+                  minLength={2}
+                  maxLength={100}
+                  autoFocus
+                  placeholder="Enter your full name"
+                  value={responderName}
+                  onChange={(e) => setResponderName(e.target.value)}
+                  disabled={respondMutation.isPending}
+                />
+              </label>
+
+              {dialogAction === 'decline' && (
+                <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
+                  Reason (optional)
+                  <TextField.Root
+                    name="reason"
+                    maxLength={500}
+                    placeholder="Optional note for the business"
+                    value={declineReason}
+                    onChange={(e) => setDeclineReason(e.target.value)}
+                    disabled={respondMutation.isPending}
+                  />
+                </label>
+              )}
+
+              <div className="mt-2 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <Button
+                  type="button"
+                  variant="outline"
+                  color="gray"
+                  disabled={respondMutation.isPending}
+                  onClick={() => {
+                    setDialogAction(null)
+                    setFormError(null)
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  color={dialogAction === 'accept' ? 'green' : 'red'}
+                  disabled={respondMutation.isPending}
+                >
+                  {respondMutation.isPending
+                    ? 'Sending...'
+                    : dialogAction === 'accept'
+                      ? 'Confirm accept'
+                      : 'Confirm decline'}
+                </Button>
+              </div>
+            </form>
+          </Dialog.Content>
+        </Dialog.Root>
+      )}
+    </>,
   )
 }

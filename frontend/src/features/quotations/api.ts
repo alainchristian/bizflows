@@ -35,6 +35,9 @@ export interface Quotation {
   sentAt: string | null
   emailedAt?: string | null
   respondedAt: string | null
+  responseSource?: 'staff' | 'share_link' | null
+  responderName?: string | null
+  responseReason?: string | null
   createdAt: string
 }
 
