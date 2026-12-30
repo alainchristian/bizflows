@@ -1,4 +1,11 @@
-import { IsOptional, IsString, Matches, MinLength } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { IsOptional, IsString, MinLength } from 'class-validator';
+import { canonicalizeIanaTimezone } from '../../common/intl/reference-data.js';
+import {
+  IsSupportedCurrencyCode,
+  IsValidCountryCode,
+  IsValidIanaTimezone,
+} from '../../common/intl/validators.js';
 
 export class CreateOrganizationDto {
   @IsString()
@@ -6,19 +13,19 @@ export class CreateOrganizationDto {
   name!: string;
 
   @IsString()
-  @Matches(/^[A-Z]{2}$/, {
-    message: 'countryCode must be a 2-letter uppercase ISO 3166-1 alpha-2 code',
-  })
+  @IsValidCountryCode()
   countryCode!: string;
 
   @IsString()
-  @Matches(/^[A-Z]{3}$/, {
-    message: 'baseCurrency must be a 3-letter uppercase ISO 4217 currency code',
-  })
+  @IsSupportedCurrencyCode()
   baseCurrency!: string;
 
   @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? (canonicalizeIanaTimezone(value) ?? value.trim()) : value,
+  )
   @IsString()
+  @IsValidIanaTimezone()
   timezone?: string;
 
   @IsOptional()

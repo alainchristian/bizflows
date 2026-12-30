@@ -43,11 +43,17 @@ export interface CurrentOrganization {
   settings: OrganizationSettings
 }
 
+export interface TenantPlanPrice {
+  currency: string
+  monthlyPrice: number | null
+}
+
 export interface TenantPlanInfo {
   code: PlanCode
   name: string
-  monthlyPriceRwf: number | null
-  monthlyPriceUsd: number | null
+  displayCurrency: string
+  displayMonthlyPrice: number | null
+  prices: TenantPlanPrice[]
   maxUsers: number | null
   maxInvoicesPerMonth: number | null
 }
@@ -66,6 +72,7 @@ export interface OrganizationBillingInfo {
   upcomingPlanName?: string | null
   upcomingPlanStartsAt?: string | null
   isOwner: boolean
+  organizationCurrency: string
   limits: { maxUsers: number | null; maxInvoicesPerMonth: number | null }
   usage: {
     users: number
@@ -80,6 +87,7 @@ export function createOrganization(input: {
   name: string
   countryCode: string
   baseCurrency: string
+  timezone?: string
 }) {
   return apiRequest<OrganizationSummary>('/organizations', {
     method: 'POST',
@@ -90,6 +98,12 @@ export function createOrganization(input: {
 
 export function listMyOrganizations() {
   return apiRequest<OrganizationSummary[]>('/organizations', { auth: true })
+}
+
+export function getCanCreateOrganization() {
+  return apiRequest<{ canCreate: boolean; reason: string | null }>('/organizations/can-create', {
+    auth: true,
+  })
 }
 
 export function getCurrentOrganization() {
@@ -103,6 +117,7 @@ export function updateOrganizationSettings(input: {
   dateFormat?: string
   invoiceNumberPrefix?: string
   taxInclusivePricing?: boolean
+  timezone?: string
 }) {
   return apiRequest<OrganizationSettings>('/organizations/current/settings', {
     method: 'PATCH',

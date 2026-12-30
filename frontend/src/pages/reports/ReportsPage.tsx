@@ -4,6 +4,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { PageHeader } from '../../components/PageHeader.tsx'
 import { QueryErrorBanner } from '../../components/QueryErrorBanner.tsx'
+import { getCurrentOrganization } from '../../features/organizations/api.ts'
 import { useCurrentOrganizationRole } from '../../features/organizations/use-current-org-role.ts'
 import {
   exportReportCsv,
@@ -138,16 +139,21 @@ function UpdatingNotice({ displayedCurrency }: { displayedCurrency?: string }) {
   )
 }
 
-function CustomRangePrompt() {
+function CustomRangePrompt({ timezone }: { timezone: string }) {
   return (
     <div className="bf-card p-6 text-sm text-[var(--bf-text-secondary)]">
-      Select both a From date and a To date (UTC) to load this report.
+      Select both a From date and a To date ({timezone}) to load this report.
     </div>
   )
 }
 
 function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: string }) {
   const [searchParams, setSearchParams] = useSearchParams()
+  const { data: organization } = useQuery({
+    queryKey: ['organizations', 'current', currentOrganizationId],
+    queryFn: getCurrentOrganization,
+  })
+  const businessTz = organization?.timezone || 'UTC'
 
   const rawTab = searchParams.get('tab')
   const activeTab: ReportTab = isValidTab(rawTab) ? rawTab : 'revenue'
@@ -328,7 +334,7 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
       <PageHeader
         eyebrow="Finance"
         title="Reports"
-        description="Revenue, collections, receivables aging, customer performance, and tax summaries. All dates are in UTC."
+        description={`Revenue, collections, receivables aging, customer performance, and tax summaries. All dates are in ${businessTz}.`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {activeTab === 'receivables' ? (
@@ -395,7 +401,7 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
       <div className="bf-card flex flex-wrap items-end gap-3 p-4">
         {activeTab === 'receivables' ? (
           <label className="flex flex-col gap-1 text-xs font-medium text-[var(--bf-text-secondary)]">
-            As of date (UTC)
+            As of date ({businessTz})
             <input
               type="date"
               aria-label="As of date"
@@ -407,7 +413,7 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
         ) : (
           <>
             <label className="flex flex-col gap-1 text-xs font-medium text-[var(--bf-text-secondary)]">
-              Date range (UTC)
+              Date range ({businessTz})
               <select
                 aria-label="Date preset"
                 value={preset}
@@ -432,7 +438,7 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
             {preset === 'custom' ? (
               <>
                 <label className="flex flex-col gap-1 text-xs font-medium text-[var(--bf-text-secondary)]">
-                  From (UTC)
+                  From ({businessTz})
                   <input
                     type="date"
                     aria-label="From date"
@@ -442,7 +448,7 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
                   />
                 </label>
                 <label className="flex flex-col gap-1 text-xs font-medium text-[var(--bf-text-secondary)]">
-                  To (UTC)
+                  To ({businessTz})
                   <input
                     type="date"
                     aria-label="To date"
@@ -528,10 +534,10 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
           </>
         ) : null}
 
-        <p className="ml-auto text-xs text-[var(--bf-text-muted)]">All dates are in UTC.</p>
+        <p className="ml-auto text-xs text-[var(--bf-text-muted)]">All dates are in {businessTz}.</p>
       </div>
 
-      {isCustomRangeIncomplete ? <CustomRangePrompt /> : null}
+      {isCustomRangeIncomplete ? <CustomRangePrompt timezone={businessTz} /> : null}
 
       {/* REVENUE TAB */}
       {!isCustomRangeIncomplete && activeTab === 'revenue' ? (
@@ -599,7 +605,7 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
                 {revenueQuery.data.series.points.length > 0 ? (
                   <div className="bf-card space-y-4 p-5">
                     <h2 className="text-base font-semibold text-[var(--bf-text)]">
-                      Revenue trend ({revenueQuery.data.series.groupBy}, UTC)
+                      Revenue trend ({revenueQuery.data.series.groupBy}, {businessTz})
                     </h2>
                     <Suspense
                       fallback={<p className="text-xs text-[var(--bf-text-muted)]">Loading chart...</p>}
@@ -615,7 +621,7 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
                       <table className="min-w-full divide-y divide-[var(--bf-border)] text-left text-xs">
                         <thead>
                           <tr className="text-[var(--bf-text-muted)]">
-                            <th className="py-2 pr-4">Period (UTC)</th>
+                            <th className="py-2 pr-4">Period ({businessTz})</th>
                             <th className="py-2 pr-4">Invoices</th>
                             <th className="py-2">Amount</th>
                           </tr>
@@ -705,8 +711,8 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
                             <th className="px-4 py-2.5">Invoice</th>
                             <th className="px-4 py-2.5">Customer</th>
                             <th className="px-4 py-2.5">Status</th>
-                            <th className="px-4 py-2.5">Issued (UTC)</th>
-                            <th className="px-4 py-2.5">Due (UTC)</th>
+                            <th className="px-4 py-2.5">Issued ({businessTz})</th>
+                            <th className="px-4 py-2.5">Due ({businessTz})</th>
                             <th className="px-4 py-2.5">Total</th>
                           </tr>
                         </thead>
@@ -724,10 +730,10 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
                               <td className="px-4 py-2.5">{inv.customerName}</td>
                               <td className="px-4 py-2.5">{formatReportLabel(inv.status)}</td>
                               <td className="font-numeric px-4 py-2.5">
-                                {formatUtcDate(inv.issuedAt)}
+                                {formatUtcDate(inv.issuedAt, businessTz)}
                               </td>
                               <td className="font-numeric px-4 py-2.5">
-                                {formatUtcDate(inv.dueDate)}
+                                {formatUtcDate(inv.dueDate, businessTz)}
                               </td>
                               <td className="font-numeric px-4 py-2.5">
                                 {formatReportMoney(
@@ -808,7 +814,7 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
                 {collectionsQuery.data.series.points.length > 0 ? (
                   <div className="bf-card space-y-4 p-5">
                     <h2 className="text-base font-semibold text-[var(--bf-text)]">
-                      Collections trend ({collectionsQuery.data.series.groupBy}, UTC)
+                      Collections trend ({collectionsQuery.data.series.groupBy}, {businessTz})
                     </h2>
                     <Suspense
                       fallback={<p className="text-xs text-[var(--bf-text-muted)]">Loading chart...</p>}
@@ -824,7 +830,7 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
                       <table className="min-w-full divide-y divide-[var(--bf-border)] text-left text-xs">
                         <thead>
                           <tr className="text-[var(--bf-text-muted)]">
-                            <th className="py-2 pr-4">Period (UTC)</th>
+                            <th className="py-2 pr-4">Period ({businessTz})</th>
                             <th className="py-2 pr-4">Payments</th>
                             <th className="py-2">Amount</th>
                           </tr>
@@ -909,8 +915,8 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
                           <tr>
                             <th className="px-4 py-2.5">Invoice</th>
                             <th className="px-4 py-2.5">Customer</th>
-                            <th className="px-4 py-2.5">Paid (UTC)</th>
-                            <th className="px-4 py-2.5">Refunded (UTC)</th>
+                            <th className="px-4 py-2.5">Paid ({businessTz})</th>
+                            <th className="px-4 py-2.5">Refunded ({businessTz})</th>
                             <th className="px-4 py-2.5">Method</th>
                             <th className="px-4 py-2.5">Status</th>
                             <th className="px-4 py-2.5">Amount</th>
@@ -922,10 +928,10 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
                               <td className="px-4 py-2.5 font-medium">{tx.invoiceNumber}</td>
                               <td className="px-4 py-2.5">{tx.customerName}</td>
                               <td className="font-numeric px-4 py-2.5">
-                                {formatUtcDate(tx.paidAt)}
+                                {formatUtcDate(tx.paidAt, businessTz)}
                               </td>
                               <td className="font-numeric px-4 py-2.5">
-                                {tx.refundedAt ? formatUtcDate(tx.refundedAt) : '—'}
+                                {tx.refundedAt ? formatUtcDate(tx.refundedAt, businessTz) : '—'}
                               </td>
                               <td className="px-4 py-2.5">{formatReportLabel(tx.method)}</td>
                               <td className="px-4 py-2.5">{formatReportLabel(tx.status)}</td>
@@ -1001,7 +1007,7 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
                       receivablesQuery.data.summary.totalOutstanding,
                       receivablesQuery.data.meta.currencyCode,
                     )}
-                    detail={`${receivablesQuery.data.summary.outstandingInvoiceCount} open invoices (as of ${receivablesQuery.data.meta.asOfDate} UTC)`}
+                    detail={`${receivablesQuery.data.summary.outstandingInvoiceCount} open invoices (as of ${receivablesQuery.data.meta.asOfDate}, ${businessTz})`}
                   />
                   <SummaryCard
                     label="Overdue Balance"
@@ -1022,7 +1028,7 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
 
                 <div className="bf-card space-y-4 p-5">
                   <h2 className="text-base font-semibold text-[var(--bf-text)]">
-                    Receivables aging (as of {agingQuery.data.meta.asOfDate} UTC)
+                    Receivables aging (as of {agingQuery.data.meta.asOfDate}, {businessTz})
                   </h2>
                   <Suspense
                     fallback={<p className="text-xs text-[var(--bf-text-muted)]">Loading chart...</p>}
@@ -1067,7 +1073,7 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
                   </div>
                   {receivablesQuery.data.items.data.length === 0 ? (
                     <p className="p-5 text-sm text-[var(--bf-text-muted)]">
-                      No open receivables as of {receivablesQuery.data.meta.asOfDate} UTC.
+                      No open receivables as of {receivablesQuery.data.meta.asOfDate} ({businessTz}).
                     </p>
                   ) : (
                     <div className="overflow-x-auto">
@@ -1076,7 +1082,7 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
                           <tr>
                             <th className="px-4 py-2.5">Invoice</th>
                             <th className="px-4 py-2.5">Customer</th>
-                            <th className="px-4 py-2.5">Due (UTC)</th>
+                            <th className="px-4 py-2.5">Due ({businessTz})</th>
                             <th className="px-4 py-2.5">Days overdue</th>
                             <th className="px-4 py-2.5">Outstanding</th>
                           </tr>
@@ -1087,7 +1093,7 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
                               <td className="px-4 py-2.5 font-medium">{inv.invoiceNumber}</td>
                               <td className="px-4 py-2.5">{inv.customerName}</td>
                               <td className="font-numeric px-4 py-2.5">
-                                {formatUtcDate(inv.dueDate)}
+                                {formatUtcDate(inv.dueDate, businessTz)}
                               </td>
                               <td className="font-numeric px-4 py-2.5">
                                 {inv.daysOverdue > 0 ? inv.daysOverdue : '—'}
@@ -1368,7 +1374,7 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
                           <tr>
                             <th className="px-4 py-2.5">Invoice</th>
                             <th className="px-4 py-2.5">Customer</th>
-                            <th className="px-4 py-2.5">Issued (UTC)</th>
+                            <th className="px-4 py-2.5">Issued ({businessTz})</th>
                             <th className="px-4 py-2.5">Taxable</th>
                             <th className="px-4 py-2.5">Tax</th>
                             <th className="px-4 py-2.5">Gross</th>
@@ -1380,7 +1386,7 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
                               <td className="px-4 py-2.5 font-medium">{inv.invoiceNumber}</td>
                               <td className="px-4 py-2.5">{inv.customerName}</td>
                               <td className="font-numeric px-4 py-2.5">
-                                {formatUtcDate(inv.issuedAt)}
+                                {formatUtcDate(inv.issuedAt, businessTz)}
                               </td>
                               <td className="font-numeric px-4 py-2.5">
                                 {formatReportMoney(

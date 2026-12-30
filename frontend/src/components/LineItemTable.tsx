@@ -7,8 +7,8 @@ import {
   type FieldPath,
 } from 'react-hook-form'
 import type { CatalogItem } from '../features/catalog/api.ts'
-import { fromPriceAmount } from '../features/catalog/schemas.ts'
 import type { LineItemsFormValues } from '../features/shared/line-items.ts'
+import { formatMoney } from '../lib/intl.ts'
 
 export interface LineItemTableProps {
   catalogItems: CatalogItem[]
@@ -82,7 +82,7 @@ export function LineItemTable<T extends LineItemsFormValues>({
                             .filter((item) => item.isActive)
                             .map((item) => (
                               <Select.Item key={item.id} value={item.id}>
-                                {item.name} ({fromPriceAmount(item.priceAmount)} {item.currencyCode})
+                                {item.name} ({formatMoney(item.priceAmount, item.currencyCode)})
                               </Select.Item>
                             ))}
                         </Select.Content>
@@ -110,7 +110,7 @@ export function LineItemTable<T extends LineItemsFormValues>({
                 </Table.Cell>
                 <Table.Cell className="font-numeric text-sm text-[var(--bf-text)]">
                   {lineAmount(index) !== null
-                    ? `${fromPriceAmount(lineAmount(index)!)} ${currencyCode}`
+                    ? formatMoney(lineAmount(index)!, currencyCode)
                     : '—'}
                 </Table.Cell>
                 <Table.Cell>
@@ -132,7 +132,7 @@ export function LineItemTable<T extends LineItemsFormValues>({
             <Table.Row className="bg-[var(--bf-bg)]/50">
               <Table.Cell colSpan={2} />
               <Table.Cell className="font-numeric text-sm font-medium text-[var(--bf-text)]">
-                Subtotal (preview): {fromPriceAmount(subtotalPreview)} {currencyCode}
+                Subtotal (preview): {formatMoney(subtotalPreview, currencyCode)}
               </Table.Cell>
               <Table.Cell />
             </Table.Row>

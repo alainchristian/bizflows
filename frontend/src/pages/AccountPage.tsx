@@ -1,4 +1,4 @@
-import { Button, Callout, Checkbox, Select, TextField } from '@radix-ui/themes'
+import { Button, Callout, Checkbox, TextField } from '@radix-ui/themes'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -8,7 +8,13 @@ import {
   getCurrentOrganization,
   updateOrganizationSettings,
 } from '../features/organizations/api.ts'
+import { useCurrentOrganizationRole } from '../features/organizations/use-current-org-role.ts'
+import {
+  useCanCreateOrganization,
+  useOrganizationWriteAccess,
+} from '../features/organizations/use-organization-write-access.ts'
 import { ApiError } from '../lib/api.ts'
+import { TIMEZONE_OPTIONS } from '../lib/intl.ts'
 import { useAuthStore } from '../stores/auth-store.ts'
 import { useOrganizationStore } from '../stores/organization-store.ts'
 
@@ -22,6 +28,9 @@ export function AccountPage() {
   const clearCurrentOrganizationId = useOrganizationStore(
     (state) => state.clearCurrentOrganizationId,
   )
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
+  const { canCreate: canCreateOrg, disabledReason: createOrgDisabledReason } =
+    useCanCreateOrganization()
 
   const { data: user, isLoading, isError } = useQuery({
     queryKey: ['auth', 'me'],
@@ -33,16 +42,20 @@ export function AccountPage() {
     queryFn: getCurrentOrganization,
     enabled: currentOrganizationId !== null,
   })
+  const { role: currentRole } = useCurrentOrganizationRole()
+  const isOwner = currentRole === 'owner'
 
   const [invoicePrefix, setInvoicePrefix] = useState('')
   const [dateFormat, setDateFormat] = useState('DD/MM/YYYY')
   const [taxInclusive, setTaxInclusive] = useState(false)
+  const [timezone, setTimezone] = useState('UTC')
 
   useEffect(() => {
     if (!organization?.settings) return
     setInvoicePrefix(organization.settings.invoiceNumberPrefix)
     setDateFormat(organization.settings.dateFormat)
     setTaxInclusive(organization.settings.taxInclusivePricing)
+    setTimezone(organization.timezone || 'UTC')
   }, [organization])
 
   const settingsMutation = useMutation({
@@ -51,6 +64,7 @@ export function AccountPage() {
         invoiceNumberPrefix: invoicePrefix,
         dateFormat,
         taxInclusivePricing: taxInclusive,
+        ...(isOwner ? { timezone } : {}),
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({
@@ -102,12 +116,23 @@ export function AccountPage() {
             <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--bf-text-muted)]">
               Organization
             </h2>
-            <Link
-              to="/organizations/new"
-              className="text-xs font-medium text-[var(--bf-brand)] hover:underline"
-            >
-              + New organization
-            </Link>
+            {canCreateOrg ? (
+              <Link
+                to="/organizations/new"
+                className="text-xs font-medium text-[var(--bf-brand)] hover:underline"
+              >
+                + New organization
+              </Link>
+            ) : (
+              <button
+                type="button"
+                disabled
+                title={createOrgDisabledReason}
+                className="cursor-not-allowed text-xs font-medium text-[var(--bf-text-muted)] opacity-60"
+              >
+                + New organization
+              </button>
+            )}
           </div>
 
           {currentOrganizationId === null ? (
@@ -125,7 +150,7 @@ export function AccountPage() {
               <div className="mt-3 space-y-1">
                 <p className="text-lg font-semibold text-[var(--bf-text)]">{organization.name}</p>
                 <p className="font-numeric text-xs text-[var(--bf-text-secondary)]">
-                  {organization.countryCode} · {organization.baseCurrency} · Next invoice #
+                  {organization.countryCode} · {organization.baseCurrency} · {organization.timezone || 'UTC'} · Next invoice #
                   {organization.settings?.invoiceNumberNext ?? 1}
                 </p>
               </div>
@@ -170,37 +195,76 @@ export function AccountPage() {
                 <TextField.Root
                   placeholder="e.g. INV-"
                   value={invoicePrefix}
+                  disabled={!canWrite}
                   onChange={(e) => setInvoicePrefix(e.target.value)}
                 />
               </label>
 
               <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
                 Date format
-                <Select.Root value={dateFormat} onValueChange={setDateFormat}>
-                  <Select.Trigger />
-                  <Select.Content>
-                    {DATE_FORMATS.map((fmt) => (
-                      <Select.Item key={fmt} value={fmt}>
-                        {fmt}
-                      </Select.Item>
-                    ))}
-                  </Select.Content>
-                </Select.Root>
+                <select
+                  aria-label="Date format"
+                  value={dateFormat}
+                  disabled={!canWrite}
+                  title={writeDisabledReason}
+                  onChange={(e) => setDateFormat(e.target.value)}
+                  className="h-9 rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-3 text-sm font-normal text-[var(--bf-text)] disabled:opacity-60"
+                >
+                  {DATE_FORMATS.map((fmt) => (
+                    <option key={fmt} value={fmt}>
+                      {fmt}
+                    </option>
+                  ))}
+                </select>
               </label>
             </div>
+
+            <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
+              Business time zone
+              <select
+                aria-label="Business time zone"
+                value={timezone}
+                onChange={(e) => setTimezone(e.target.value)}
+                disabled={!isOwner || !canWrite}
+                title={writeDisabledReason}
+                className="h-9 rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-3 text-sm font-normal text-[var(--bf-text)] disabled:opacity-60"
+              >
+                {timezone && !TIMEZONE_OPTIONS.includes(timezone) ? (
+                  <option value={timezone}>{timezone}</option>
+                ) : null}
+                {TIMEZONE_OPTIONS.map((tz) => (
+                  <option key={tz} value={tz}>
+                    {tz}
+                  </option>
+                ))}
+              </select>
+              {!isOwner && (
+                <span className="text-[11px] font-normal text-[var(--bf-text-muted)]">
+                  Only the organization owner can change the business time zone.
+                </span>
+              )}
+            </label>
 
             <label className="flex items-center gap-2.5 text-sm text-[var(--bf-text-secondary)]">
               <Checkbox
                 checked={taxInclusive}
+                disabled={!canWrite}
                 onCheckedChange={(checked) => setTaxInclusive(checked === true)}
               />
               Default to tax-inclusive pricing
             </label>
 
-            <div>
-              <Button type="submit" disabled={settingsMutation.isPending}>
+            <div className="space-y-1.5">
+              <Button
+                type="submit"
+                disabled={settingsMutation.isPending || !canWrite}
+                title={writeDisabledReason}
+              >
                 {settingsMutation.isPending ? 'Saving...' : 'Save settings'}
               </Button>
+              {writeDisabledReason && (
+                <p className="text-xs text-[var(--bf-text-muted)]">{writeDisabledReason}</p>
+              )}
             </div>
           </form>
         </section>

@@ -1,9 +1,9 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Badge, Button, Callout, Select, TextField } from '@radix-ui/themes'
+import { Badge, Button, Callout, TextField } from '@radix-ui/themes'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
 import { useEffect, useState } from 'react'
-import { Controller, useForm } from 'react-hook-form'
+import { useForm } from 'react-hook-form'
 import { DataTable } from '../../components/DataTable.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
 import { SlideOver } from '../../components/SlideOver.tsx'
@@ -22,9 +22,11 @@ import {
 } from '../../features/catalog/schemas.ts'
 import { CURRENCY_OPTIONS } from '../../features/organizations/schemas.ts'
 import { listMyOrganizations } from '../../features/organizations/api.ts'
+import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import { listTaxRules } from '../../features/tax/api.ts'
 import { fromRateBasisPoints } from '../../features/tax/schemas.ts'
 import { ApiError } from '../../lib/api.ts'
+import { formatMoney } from '../../lib/intl.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 const NO_TAX_RULE = 'none'
@@ -42,6 +44,7 @@ const EMPTY_FORM: CatalogItemFormValues = {
 export function CatalogPage() {
   const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
   const [showForm, setShowForm] = useState(false)
   const [editingItem, setEditingItem] = useState<CatalogItem | null>(null)
 
@@ -65,7 +68,6 @@ export function CatalogPage() {
   })
 
   const {
-    control,
     register,
     handleSubmit,
     reset,
@@ -81,7 +83,7 @@ export function CatalogPage() {
         name: editingItem.name,
         description: editingItem.description ?? undefined,
         type: editingItem.type,
-        price: fromPriceAmount(editingItem.priceAmount),
+        price: fromPriceAmount(editingItem.priceAmount, editingItem.currencyCode),
         currencyCode: editingItem.currencyCode,
         sku: editingItem.sku ?? undefined,
         taxRuleId: editingItem.taxRuleId ?? NO_TAX_RULE,
@@ -97,7 +99,7 @@ export function CatalogPage() {
         name: values.name,
         description: values.description,
         type: values.type,
-        priceAmount: toPriceAmount(values.price),
+        priceAmount: toPriceAmount(values.price, values.currencyCode),
         currencyCode: values.currencyCode,
         sku: values.sku,
         taxRuleId: values.taxRuleId === NO_TAX_RULE ? null : values.taxRuleId,
@@ -139,7 +141,7 @@ export function CatalogPage() {
     },
     {
       header: 'Price',
-      accessorFn: (item) => `${fromPriceAmount(item.priceAmount)} ${item.currencyCode}`,
+      accessorFn: (item) => formatMoney(item.priceAmount, item.currencyCode),
       cell: (c) => <span className="font-numeric">{c.getValue() as string}</span>,
     },
     {
@@ -172,14 +174,21 @@ export function CatalogPage() {
               const item = row.original
               return (
                 <div className="flex gap-2">
-                  <Button variant="soft" size="1" onClick={() => openEditForm(item)}>
+                  <Button
+                    variant="soft"
+                    size="1"
+                    disabled={!canWrite}
+                    title={writeDisabledReason}
+                    onClick={() => openEditForm(item)}
+                  >
                     Edit
                   </Button>
                   <Button
                     variant="soft"
                     color={item.isActive ? 'red' : 'green'}
                     size="1"
-                    disabled={toggleActiveMutation.isPending}
+                    disabled={toggleActiveMutation.isPending || !canWrite}
+                    title={writeDisabledReason}
                     onClick={() => toggleActiveMutation.mutate(item)}
                   >
                     {item.isActive ? 'Deactivate' : 'Activate'}
@@ -206,7 +215,13 @@ export function CatalogPage() {
         eyebrow="Sales & Billing"
         title="Catalog"
         description="Standardized services and products with default pricing and tax rules."
-        actions={canManage ? <Button onClick={openCreateForm}>New item</Button> : undefined}
+        actions={
+          canManage ? (
+            <Button disabled={!canWrite} title={writeDisabledReason} onClick={openCreateForm}>
+              New item
+            </Button>
+          ) : undefined
+        }
       />
 
       {canManage && (
@@ -246,19 +261,17 @@ export function CatalogPage() {
 
             <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               Type
-              <Controller
-                control={control}
-                name="type"
-                render={({ field }) => (
-                  <Select.Root value={field.value} onValueChange={field.onChange}>
-                    <Select.Trigger />
-                    <Select.Content>
-                      <Select.Item value="product">Product</Select.Item>
-                      <Select.Item value="service">Service</Select.Item>
-                    </Select.Content>
-                  </Select.Root>
-                )}
-              />
+              <select
+                aria-label="Type"
+                className="h-9 rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-3 text-sm font-normal text-[var(--bf-text)]"
+                {...register('type')}
+              >
+                <option value="product">Product</option>
+                <option value="service">Service</option>
+              </select>
+              {errors.type && (
+                <span className="text-xs font-normal text-red-600">{errors.type.message}</span>
+              )}
             </label>
 
             <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
@@ -271,22 +284,18 @@ export function CatalogPage() {
 
             <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               Currency
-              <Controller
-                control={control}
-                name="currencyCode"
-                render={({ field }) => (
-                  <Select.Root value={field.value} onValueChange={field.onChange}>
-                    <Select.Trigger placeholder="Select a currency" />
-                    <Select.Content>
-                      {CURRENCY_OPTIONS.map((option) => (
-                        <Select.Item key={option.code} value={option.code}>
-                          {option.label}
-                        </Select.Item>
-                      ))}
-                    </Select.Content>
-                  </Select.Root>
-                )}
-              />
+              <select
+                aria-label="Currency"
+                className="h-9 rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-3 text-sm font-normal text-[var(--bf-text)]"
+                {...register('currencyCode')}
+              >
+                <option value="">Select a currency</option>
+                {CURRENCY_OPTIONS.map((option) => (
+                  <option key={option.code} value={option.code}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
               {errors.currencyCode && (
                 <span className="text-xs font-normal text-red-600">
                   {errors.currencyCode.message}
@@ -301,29 +310,31 @@ export function CatalogPage() {
 
             <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               Tax rule
-              <Controller
-                control={control}
-                name="taxRuleId"
-                render={({ field }) => (
-                  <Select.Root value={field.value} onValueChange={field.onChange}>
-                    <Select.Trigger />
-                    <Select.Content>
-                      <Select.Item value={NO_TAX_RULE}>No tax rule</Select.Item>
-                      {(taxRules ?? [])
-                        .filter((rule) => rule.isActive)
-                        .map((rule) => (
-                          <Select.Item key={rule.id} value={rule.id}>
-                            {rule.name} ({fromRateBasisPoints(rule.rateBasisPoints)}%)
-                          </Select.Item>
-                        ))}
-                    </Select.Content>
-                  </Select.Root>
-                )}
-              />
+              <select
+                aria-label="Tax rule"
+                className="h-9 rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-3 text-sm font-normal text-[var(--bf-text)]"
+                {...register('taxRuleId')}
+              >
+                <option value={NO_TAX_RULE}>No tax rule</option>
+                {(taxRules ?? [])
+                  .filter((rule) => rule.isActive || rule.id === editingItem?.taxRuleId)
+                  .map((rule) => (
+                    <option key={rule.id} value={rule.id}>
+                      {rule.name} ({fromRateBasisPoints(rule.rateBasisPoints)}%)
+                    </option>
+                  ))}
+              </select>
+              {errors.taxRuleId && (
+                <span className="text-xs font-normal text-red-600">{errors.taxRuleId.message}</span>
+              )}
             </label>
 
             <div className="mt-2 flex items-center gap-3 border-t border-[var(--bf-border)] pt-4">
-              <Button type="submit" disabled={saveMutation.isPending}>
+              <Button
+                type="submit"
+                disabled={saveMutation.isPending || !canWrite}
+                title={writeDisabledReason}
+              >
                 {saveMutation.isPending
                   ? 'Saving...'
                   : editingItem

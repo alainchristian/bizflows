@@ -6,14 +6,16 @@ import { QueryErrorBanner } from '../components/QueryErrorBanner.tsx'
 import {
   formatBillingMoney,
   parseBillingInputToMinor,
-  type BillingCurrency,
 } from '../lib/billing-money.ts'
+import { CURRENCY_OPTIONS, getCurrencyDecimals } from '../lib/intl.ts'
 import {
+  cancelPlatformSubscriptionPayment,
   getPlatformOrganization,
   PlatformApiError,
   reactivatePlatformOrganization,
   recordPlatformSubscriptionPayment,
   suspendPlatformOrganization,
+  type PlatformSubscriptionPaymentItem,
   type SubscriptionPaymentMethod,
 } from './api.ts'
 
@@ -36,13 +38,19 @@ export function PlatformOrganizationDetailPage() {
 
   // Record subscription payment form state
   const [payPlan, setPayPlan] = useState<'starter' | 'business'>('starter')
-  const [payCurrency, setPayCurrency] = useState<BillingCurrency>('RWF')
+  const [payCurrency, setPayCurrency] = useState<string>('')
   const [payMonths, setPayMonths] = useState('1')
-  const [payMethod, setPayMethod] = useState<SubscriptionPaymentMethod>('mobile_money')
+  const [payMethod, setPayMethod] = useState<SubscriptionPaymentMethod>('card')
   const [payReference, setPayReference] = useState('')
   const [payAmount, setPayAmount] = useState('')
   const [payError, setPayError] = useState<string | null>(null)
   const [paySuccess, setPaySuccess] = useState(false)
+
+  // Cancel subscription payment dialog state
+  const [cancelTarget, setCancelTarget] = useState<PlatformSubscriptionPaymentItem | null>(null)
+  const [cancelReason, setCancelReason] = useState('')
+  const [cancelValidationError, setCancelValidationError] = useState<string | null>(null)
+  const [cancelError, setCancelError] = useState<string | null>(null)
 
   const orgQuery = useQuery({
     queryKey: ['platform', 'organizations', id],
@@ -92,7 +100,7 @@ export function PlatformOrganizationDetailPage() {
   const paymentMutation = useMutation({
     mutationFn: (payload: {
       planCode: 'starter' | 'business'
-      currency: BillingCurrency
+      currency: string
       months: number
       method: SubscriptionPaymentMethod
       reference: string
@@ -128,6 +136,28 @@ export function PlatformOrganizationDetailPage() {
     },
   })
 
+  const cancelPaymentMutation = useMutation({
+    mutationFn: ({ paymentId, reason }: { paymentId: string; reason: string }) =>
+      cancelPlatformSubscriptionPayment(id!, paymentId, reason),
+    onSuccess: ({ organization }) => {
+      queryClient.setQueryData(['platform', 'organizations', id], organization)
+      void queryClient.invalidateQueries({
+        queryKey: ['platform', 'organizations'],
+        predicate: (query) => query.queryKey[2] !== id,
+      })
+      void queryClient.invalidateQueries({ queryKey: ['platform', 'overview'] })
+      setCancelTarget(null)
+      setCancelReason('')
+      setCancelValidationError(null)
+      setCancelError(null)
+    },
+    onError: (err) => {
+      setCancelError(
+        err instanceof PlatformApiError ? err.message : 'Failed to cancel payment.',
+      )
+    },
+  })
+
   const handleSuspendSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const trimmed = suspendReason.trim()
@@ -144,6 +174,11 @@ export function PlatformOrganizationDetailPage() {
     e.preventDefault()
     setPayError(null)
     setPaySuccess(false)
+
+    if (!payCurrency) {
+      setPayError('Select a currency for this payment.')
+      return
+    }
 
     const monthsNum = Number(payMonths)
     if (!Number.isInteger(monthsNum) || monthsNum < 1 || monthsNum > 24) {
@@ -178,7 +213,21 @@ export function PlatformOrganizationDetailPage() {
     })
   }
 
+  const handleCancelPaymentSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (!cancelTarget) return
+    const trimmed = cancelReason.trim()
+    if (trimmed.length < 1 || trimmed.length > 500) {
+      setCancelValidationError('Reason must be between 1 and 500 characters.')
+      return
+    }
+    setCancelValidationError(null)
+    setCancelError(null)
+    cancelPaymentMutation.mutate({ paymentId: cancelTarget.id, reason: trimmed })
+  }
+
   const org = orgQuery.data
+  const latestActivePaymentId = org?.subscriptionPayments?.find((p) => !p.cancelledAt)?.id ?? null
 
   return (
     <div className="space-y-6">
@@ -287,7 +336,8 @@ export function PlatformOrganizationDetailPage() {
           >
             <h2 className="text-base font-semibold text-slate-900">Record subscription payment</h2>
             <p className="mt-1 text-xs text-slate-500">
-              Enter RWF as whole francs (e.g. 10000) or USD with two decimals (e.g. 25.00).
+              Record a payment in any currency that has a configured monthly price for the selected
+              plan.
             </p>
 
             {payError ? (
@@ -332,11 +382,15 @@ export function PlatformOrganizationDetailPage() {
                 <select
                   id="pay-currency"
                   value={payCurrency}
-                  onChange={(e) => setPayCurrency(e.target.value as BillingCurrency)}
+                  onChange={(e) => setPayCurrency(e.target.value)}
                   className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900"
                 >
-                  <option value="RWF">RWF</option>
-                  <option value="USD">USD</option>
+                  <option value="">Select a currency</option>
+                  {CURRENCY_OPTIONS.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -371,6 +425,7 @@ export function PlatformOrganizationDetailPage() {
                   onChange={(e) => setPayMethod(e.target.value as SubscriptionPaymentMethod)}
                   className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900"
                 >
+                  <option value="card">Card</option>
                   <option value="mobile_money">Mobile Money</option>
                   <option value="bank_transfer">Bank Transfer</option>
                   <option value="cash">Cash</option>
@@ -383,15 +438,19 @@ export function PlatformOrganizationDetailPage() {
                   htmlFor="pay-amount"
                   className="mb-1 block text-xs font-medium text-slate-700"
                 >
-                  Amount ({payCurrency === 'RWF' ? 'whole francs' : 'USD'})
+                  Amount{payCurrency ? ` (${payCurrency})` : ''}
                 </label>
                 <input
                   id="pay-amount"
                   type="text"
-                  inputMode={payCurrency === 'RWF' ? 'numeric' : 'decimal'}
+                  inputMode={
+                    payCurrency && getCurrencyDecimals(payCurrency) === 0 ? 'numeric' : 'decimal'
+                  }
                   value={payAmount}
                   onChange={(e) => setPayAmount(e.target.value)}
-                  placeholder={payCurrency === 'RWF' ? '10000' : '25.00'}
+                  placeholder={
+                    payCurrency && getCurrencyDecimals(payCurrency) === 0 ? '10000' : '25.00'
+                  }
                   className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-900"
                 />
               </div>
@@ -408,7 +467,7 @@ export function PlatformOrganizationDetailPage() {
                   type="text"
                   value={payReference}
                   onChange={(e) => setPayReference(e.target.value)}
-                  placeholder="MoMo / bank reference"
+                  placeholder="Payment reference"
                   className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-900"
                 />
               </div>
@@ -432,35 +491,73 @@ export function PlatformOrganizationDetailPage() {
               <div className="p-6 text-sm text-slate-500">No subscription payments recorded yet.</div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
-                  <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <table className="w-full divide-y divide-slate-200 text-left text-xs">
+                  <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
-                      <th className="px-4 py-3">Recorded</th>
-                      <th className="px-4 py-3">Plan</th>
-                      <th className="px-4 py-3">Amount</th>
-                      <th className="px-4 py-3">Months</th>
-                      <th className="px-4 py-3">Method</th>
-                      <th className="px-4 py-3">Reference</th>
-                      <th className="px-4 py-3">Period</th>
+                      <th className="px-3 py-2.5">Recorded</th>
+                      <th className="px-3 py-2.5">Plan</th>
+                      <th className="px-3 py-2.5">Amount</th>
+                      <th className="px-3 py-2.5">Method</th>
+                      <th className="px-3 py-2.5">Reference</th>
+                      <th className="px-3 py-2.5">Period</th>
+                      <th className="px-3 py-2.5">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 bg-white">
                     {org.subscriptionPayments.map((p) => (
-                      <tr key={p.id}>
-                        <td className="whitespace-nowrap px-4 py-3 text-slate-600">
+                      <tr key={p.id} className={p.cancelledAt ? 'bg-slate-50/70 text-slate-500' : undefined}>
+                        <td className="px-3 py-2.5 text-slate-600">
                           {formatDateTime(p.recordedAt)}
                         </td>
-                        <td className="px-4 py-3 capitalize font-medium text-slate-900">
-                          {p.planCode}
+                        <td className="px-3 py-2.5 font-medium text-slate-900">
+                          <span className="capitalize">{p.planCode}</span>
+                          <span className="ml-1 font-normal text-slate-500">({p.months} mo)</span>
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-slate-900">
-                          {formatBillingMoney(p.amount, p.currency)}
+                        <td className="whitespace-nowrap px-3 py-2.5 text-slate-900">
+                          <span className={p.cancelledAt ? 'line-through text-slate-500' : undefined}>
+                            {formatBillingMoney(p.amount, p.currency)}
+                          </span>
                         </td>
-                        <td className="px-4 py-3 text-slate-700">{p.months}</td>
-                        <td className="px-4 py-3 text-slate-600">{p.method.replace('_', ' ')}</td>
-                        <td className="px-4 py-3 font-mono text-xs text-slate-700">{p.reference}</td>
-                        <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-600">
-                          {formatDateTime(p.periodStart)} → {formatDateTime(p.periodEnd)}
+                        <td className="px-3 py-2.5 text-slate-600">{p.method.replace('_', ' ')}</td>
+                        <td className="max-w-[160px] break-all px-3 py-2.5 font-mono text-[11px] text-slate-700">
+                          {p.reference}
+                        </td>
+                        <td className="px-3 py-2.5 text-[11px] leading-snug text-slate-600">
+                          <div>{formatDateTime(p.periodStart)}</div>
+                          <div>→ {formatDateTime(p.periodEnd)}</div>
+                        </td>
+                        <td className="px-3 py-2.5 text-xs">
+                          {p.cancelledAt ? (
+                            <div className="space-y-0.5">
+                              <span className="inline-flex rounded-full bg-red-100 px-2 py-0.5 font-medium text-red-800">
+                                Cancelled
+                              </span>
+                              {p.cancellationReason ? (
+                                <p className="max-w-[180px] break-words text-slate-600">
+                                  Reason: {p.cancellationReason}
+                                </p>
+                              ) : null}
+                            </div>
+                          ) : p.id === latestActivePaymentId ? (
+                            <Button
+                              type="button"
+                              size="1"
+                              color="red"
+                              variant="soft"
+                              onClick={() => {
+                                setCancelTarget(p)
+                                setCancelReason('')
+                                setCancelValidationError(null)
+                                setCancelError(null)
+                              }}
+                            >
+                              Cancel payment
+                            </Button>
+                          ) : (
+                            <span className="inline-flex rounded-full bg-emerald-100 px-2 py-0.5 font-medium text-emerald-800">
+                              Active
+                            </span>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -598,6 +695,83 @@ export function PlatformOrganizationDetailPage() {
                     {reactivateMutation.isPending ? 'Reactivating...' : 'Confirm reactivation'}
                   </Button>
                 </div>
+              </div>
+            </div>
+          ) : null}
+
+          {cancelTarget ? (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="cancel-payment-dialog-title"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+            >
+              <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+                <h2
+                  id="cancel-payment-dialog-title"
+                  className="text-lg font-semibold text-slate-900"
+                >
+                  Cancel subscription payment
+                </h2>
+                <p className="mt-1 text-sm text-slate-600">
+                  Cancel payment <span className="font-mono">{cancelTarget.reference}</span> (
+                  {formatBillingMoney(cancelTarget.amount, cancelTarget.currency)},{' '}
+                  {cancelTarget.planCode}) and restore the subscription to its previous state?
+                </p>
+
+                {cancelError ? (
+                  <div className="mt-3">
+                    <Callout.Root color="red" role="alert">
+                      <Callout.Text>{cancelError}</Callout.Text>
+                    </Callout.Root>
+                  </div>
+                ) : null}
+
+                <form onSubmit={handleCancelPaymentSubmit} className="mt-4 space-y-4">
+                  <div>
+                    <label
+                      htmlFor="cancel-payment-reason"
+                      className="mb-1 block text-sm font-medium text-slate-800"
+                    >
+                      Reason (required, 1–500 characters)
+                    </label>
+                    <textarea
+                      id="cancel-payment-reason"
+                      rows={3}
+                      value={cancelReason}
+                      onChange={(e) => {
+                        setCancelReason(e.target.value)
+                        if (cancelValidationError) setCancelValidationError(null)
+                      }}
+                      placeholder="Explain why this payment is being cancelled..."
+                      className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-slate-900 focus:outline-none"
+                    />
+                    {cancelValidationError ? (
+                      <p role="alert" className="mt-1 text-xs text-red-600">
+                        {cancelValidationError}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="soft"
+                      color="gray"
+                      onClick={() => setCancelTarget(null)}
+                      disabled={cancelPaymentMutation.isPending}
+                    >
+                      Keep payment
+                    </Button>
+                    <Button
+                      type="submit"
+                      color="red"
+                      disabled={cancelPaymentMutation.isPending}
+                    >
+                      {cancelPaymentMutation.isPending ? 'Cancelling...' : 'Confirm cancellation'}
+                    </Button>
+                  </div>
+                </form>
               </div>
             </div>
           ) : null}

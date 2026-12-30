@@ -3,9 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiErrorMessage } from '../../components/ApiErrorMessage.tsx'
 import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
-import { fromPriceAmount } from '../../features/catalog/schemas.ts'
 import { getCustomer } from '../../features/crm/api.ts'
 import { convertQuotationToInvoice } from '../../features/invoicing/api.ts'
+import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import {
   acceptQuotation,
   expireQuotation,
@@ -16,6 +16,7 @@ import {
   type QuotationStatus,
 } from '../../features/quotations/api.ts'
 import { fromRateBasisPoints } from '../../features/tax/schemas.ts'
+import { formatMoney } from '../../lib/intl.ts'
 
 const STATUS_TONE: Record<QuotationStatus, StatusTone> = {
   draft: 'neutral',
@@ -29,6 +30,7 @@ export function QuotationDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
 
   const { data: quotation, isLoading } = useQuery({
     queryKey: ['quotations', id],
@@ -127,17 +129,27 @@ export function QuotationDetailPage() {
                 <Button
                   variant="outline"
                   color="gray"
+                  disabled={!canWrite}
+                  title={writeDisabledReason}
                   onClick={() => navigate(`/quotations/${quotation.id}/edit`)}
                 >
                   Edit draft
                 </Button>
-                <Button onClick={() => sendMutation.mutate()} disabled={sendMutation.isPending}>
+                <Button
+                  onClick={() => sendMutation.mutate()}
+                  disabled={sendMutation.isPending || !canWrite}
+                  title={writeDisabledReason}
+                >
                   {sendMutation.isPending ? 'Sending...' : 'Send to customer'}
                 </Button>
               </>
             )}
             {quotation.status === 'accepted' && (
-              <Button onClick={() => convertMutation.mutate()} disabled={convertMutation.isPending}>
+              <Button
+                onClick={() => convertMutation.mutate()}
+                disabled={convertMutation.isPending || !canWrite}
+                title={writeDisabledReason}
+              >
                 {convertMutation.isPending ? 'Converting...' : 'Convert to invoice'}
               </Button>
             )}
@@ -168,7 +180,7 @@ export function QuotationDetailPage() {
                     <Table.Cell className="font-medium">{item.name}</Table.Cell>
                     <Table.Cell className="font-numeric">{item.quantity}</Table.Cell>
                     <Table.Cell className="font-numeric">
-                      {fromPriceAmount(item.unitPriceAmount)} {quotation.currencyCode}
+                      {formatMoney(item.unitPriceAmount, quotation.currencyCode)}
                     </Table.Cell>
                     <Table.Cell className="font-numeric text-[var(--bf-text-muted)]">
                       {item.taxRuleName
@@ -176,7 +188,7 @@ export function QuotationDetailPage() {
                         : '—'}
                     </Table.Cell>
                     <Table.Cell className="font-numeric font-medium">
-                      {fromPriceAmount(item.lineTotalAmount)} {quotation.currencyCode}
+                      {formatMoney(item.lineTotalAmount, quotation.currencyCode)}
                     </Table.Cell>
                   </Table.Row>
                 ))}
@@ -188,19 +200,19 @@ export function QuotationDetailPage() {
             <div className="flex w-64 justify-between">
               <span>Subtotal</span>
               <span className="font-numeric">
-                {fromPriceAmount(quotation.subtotalAmount)} {quotation.currencyCode}
+                {formatMoney(quotation.subtotalAmount, quotation.currencyCode)}
               </span>
             </div>
             <div className="flex w-64 justify-between">
               <span>Tax</span>
               <span className="font-numeric">
-                {fromPriceAmount(quotation.taxTotalAmount)} {quotation.currencyCode}
+                {formatMoney(quotation.taxTotalAmount, quotation.currencyCode)}
               </span>
             </div>
             <div className="mt-1 flex w-64 justify-between border-t border-[var(--bf-border)] pt-2 text-base font-semibold text-[var(--bf-text)]">
               <span>Total</span>
               <span className="font-numeric">
-                {fromPriceAmount(quotation.totalAmount)} {quotation.currencyCode}
+                {formatMoney(quotation.totalAmount, quotation.currencyCode)}
               </span>
             </div>
           </div>
@@ -211,7 +223,8 @@ export function QuotationDetailPage() {
             <Button
               color="green"
               onClick={() => acceptMutation.mutate()}
-              disabled={acceptMutation.isPending}
+              disabled={acceptMutation.isPending || !canWrite}
+              title={writeDisabledReason}
             >
               Mark accepted
             </Button>
@@ -219,7 +232,8 @@ export function QuotationDetailPage() {
               color="red"
               variant="soft"
               onClick={() => rejectMutation.mutate()}
-              disabled={rejectMutation.isPending}
+              disabled={rejectMutation.isPending || !canWrite}
+              title={writeDisabledReason}
             >
               Mark rejected
             </Button>
@@ -227,10 +241,14 @@ export function QuotationDetailPage() {
               variant="soft"
               color="amber"
               onClick={() => expireMutation.mutate()}
-              disabled={expireMutation.isPending}
+              disabled={expireMutation.isPending || !canWrite}
+              title={writeDisabledReason}
             >
               Mark expired
             </Button>
+            {writeDisabledReason && (
+              <span className="text-xs text-[var(--bf-text-muted)]">{writeDisabledReason}</span>
+            )}
           </div>
         )}
       </div>

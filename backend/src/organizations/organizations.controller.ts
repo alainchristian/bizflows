@@ -30,6 +30,12 @@ export class OrganizationsController {
     return this.organizationsService.listForUser(user.sub);
   }
 
+  @UseGuards(JwtAuthGuard)
+  @Get('can-create')
+  canCreateOrganization() {
+    return this.organizationsService.canCreateOrganization();
+  }
+
   @UseGuards(JwtAuthGuard, OrganizationContextGuard)
   @Get('current')
   getCurrentOrganization() {
@@ -39,8 +45,11 @@ export class OrganizationsController {
   @UseGuards(JwtAuthGuard, OrganizationContextGuard, PermissionGuard)
   @RequirePermission(Permission.ORGANIZATIONS_SETTINGS_MANAGE)
   @Patch('current/settings')
-  updateCurrentOrganizationSettings(@Body() dto: UpdateOrganizationSettingsDto) {
-    return this.organizationsService.updateCurrentOrganizationSettings(dto);
+  updateCurrentOrganizationSettings(
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: UpdateOrganizationSettingsDto,
+  ) {
+    return this.organizationsService.updateCurrentOrganizationSettings(dto, user.sub);
   }
 
   @UseGuards(JwtAuthGuard, OrganizationContextGuard)

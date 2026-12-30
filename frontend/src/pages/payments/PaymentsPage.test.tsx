@@ -12,7 +12,10 @@ vi.mock('../../features/payments/api.ts', async () => {
 })
 vi.mock('../../features/invoicing/api.ts', () => ({ listInvoices: vi.fn() }))
 vi.mock('../../features/crm/api.ts', () => ({ listCustomers: vi.fn() }))
-vi.mock('../../features/organizations/api.ts', () => ({ listMyOrganizations: vi.fn() }))
+vi.mock('../../features/organizations/api.ts', () => ({
+  getCurrentOrganization: vi.fn().mockResolvedValue({ id: 'org-1', status: 'active' }),
+  listMyOrganizations: vi.fn(),
+}))
 
 import { listCustomers } from '../../features/crm/api.ts'
 import { listInvoices } from '../../features/invoicing/api.ts'
@@ -87,7 +90,7 @@ describe('PaymentsPage', () => {
 
     expect(await screen.findByText('INV-0001')).toBeInTheDocument()
     expect(screen.getByText('Acme Co')).toBeInTheDocument()
-    expect(screen.getByText('500.00 USD')).toBeInTheDocument()
+    expect(screen.getAllByText('500.00 USD').length).toBeGreaterThanOrEqual(1)
     expect(await screen.findByRole('button', { name: 'Refund' })).toBeInTheDocument()
   })
 
@@ -101,5 +104,38 @@ describe('PaymentsPage', () => {
 
     expect(await screen.findByText('INV-0001')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Refund' })).not.toBeInTheDocument()
+  })
+
+  it('R3: renders payment date in the business time zone rather than slicing UTC', async () => {
+    const { getCurrentOrganization } = await import('../../features/organizations/api.ts')
+    vi.mocked(getCurrentOrganization).mockResolvedValueOnce({
+      id: ORG_ID,
+      name: 'Tokyo Co',
+      countryCode: 'JP',
+      baseCurrency: 'JPY',
+      timezone: 'Asia/Tokyo',
+      industry: null,
+      status: 'active',
+      settings: {
+        id: 's-1',
+        organizationId: ORG_ID,
+        dateFormat: 'YYYY-MM-DD',
+        invoiceNumberPrefix: 'INV-',
+        invoiceNumberNext: 1,
+        taxInclusivePricing: false,
+        logoUrl: null,
+      },
+    })
+    vi.mocked(listMyOrganizations).mockResolvedValue([
+      { id: ORG_ID, name: 'Tokyo Co', countryCode: 'JP', baseCurrency: 'JPY', role: 'owner' },
+    ])
+    // 2026-12-20 22:30 UTC is 2026-12-21 07:30 in Asia/Tokyo
+    vi.mocked(listPayments).mockResolvedValue([
+      { ...samplePayment, paidAt: '2026-12-20T22:30:00.000Z' },
+    ])
+
+    renderWithProviders(<PaymentsPage />)
+
+    expect(await screen.findByText('2026-12-21')).toBeInTheDocument()
   })
 })

@@ -9,7 +9,6 @@ import { ConfirmDialog } from '../../components/ConfirmDialog.tsx'
 import { MetricStrip } from '../../components/MetricStrip.tsx'
 import { SlideOver } from '../../components/SlideOver.tsx'
 import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
-import { fromPriceAmount } from '../../features/catalog/schemas.ts'
 import { getCustomer } from '../../features/crm/api.ts'
 import {
   createCreditNote,
@@ -21,7 +20,8 @@ import {
   type InvoiceStatus,
 } from '../../features/invoicing/api.ts'
 import { canCreateCreditNotes, canVoidInvoices } from '../../features/invoicing/schemas.ts'
-import { listMyOrganizations } from '../../features/organizations/api.ts'
+import { getCurrentOrganization, listMyOrganizations } from '../../features/organizations/api.ts'
+import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import {
   createPaymentLink,
   listInvoicePayments,
@@ -31,6 +31,8 @@ import {
 } from '../../features/payments/api.ts'
 import { fromRateBasisPoints } from '../../features/tax/schemas.ts'
 import { ApiError } from '../../lib/api.ts'
+import { formatAmountInput, formatMoney, parseAmountToMinor } from '../../lib/intl.ts'
+import { formatUtcDate } from '../../lib/report-money.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 const STATUS_TONE: Record<InvoiceStatus, StatusTone> = {
@@ -43,12 +45,7 @@ const STATUS_TONE: Record<InvoiceStatus, StatusTone> = {
 }
 
 const creditNoteFormSchema = z.object({
-  amount: z
-    .string()
-    .min(1, 'Required')
-    .refine((value) => !Number.isNaN(Number(value)) && Number(value) > 0, {
-      message: 'Enter a valid, positive amount',
-    }),
+  amount: z.string().min(1, 'Required'),
   reason: z.string().min(1, 'Reason is required'),
 })
 type CreditNoteFormValues = z.infer<typeof creditNoteFormSchema>
@@ -58,6 +55,7 @@ export function InvoiceDetailPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
   const [confirmVoidOpen, setConfirmVoidOpen] = useState(false)
   const [paymentDrawerOpen, setPaymentDrawerOpen] = useState(false)
   const [paymentAmount, setPaymentAmount] = useState('')
@@ -80,6 +78,11 @@ export function InvoiceDetailPage() {
     queryKey: ['crm', 'customers', invoice?.customerId],
     queryFn: () => getCustomer(invoice!.customerId),
     enabled: !!invoice?.customerId,
+  })
+  const { data: organization } = useQuery({
+    queryKey: ['organizations', 'current', currentOrganizationId],
+    queryFn: getCurrentOrganization,
+    enabled: currentOrganizationId !== null,
   })
   const { data: organizations } = useQuery({
     queryKey: ['organizations'],
@@ -115,14 +118,19 @@ export function InvoiceDetailPage() {
     onSuccess: ({ url }) => setGeneratedLink(url),
   })
   const recordPaymentMutation = useMutation({
-    mutationFn: () =>
-      recordPayment({
+    mutationFn: () => {
+      const parsed = parseAmountToMinor(paymentAmount, invoice!.currencyCode)
+      if (parsed === null || parsed <= 0) {
+        throw new Error('Enter a valid, positive payment amount')
+      }
+      return recordPayment({
         invoiceId: id!,
-        amount: Math.round(Number(paymentAmount) * 100),
+        amount: parsed,
         method: paymentMethod,
         providerReference: paymentReference || undefined,
         notes: paymentNotes || undefined,
-      }),
+      })
+    },
     onSuccess: () => {
       setPaymentDrawerOpen(false)
       setPaymentAmount('')
@@ -142,11 +150,16 @@ export function InvoiceDetailPage() {
     defaultValues: { amount: '', reason: '' },
   })
   const creditNoteMutation = useMutation({
-    mutationFn: (values: CreditNoteFormValues) =>
-      createCreditNote(id!, {
-        amount: Math.round(Number(values.amount) * 100),
+    mutationFn: (values: CreditNoteFormValues) => {
+      const parsed = parseAmountToMinor(values.amount, invoice!.currencyCode)
+      if (parsed === null || parsed <= 0) {
+        throw new Error('Enter a valid, positive credit note amount')
+      }
+      return createCreditNote(id!, {
+        amount: parsed,
         reason: values.reason,
-      }),
+      })
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['invoices', id, 'credit-notes'] })
       invalidate()
@@ -173,7 +186,7 @@ export function InvoiceDetailPage() {
     balanceDue > 0
 
   const openPaymentDrawer = () => {
-    setPaymentAmount(fromPriceAmount(balanceDue))
+    setPaymentAmount(formatAmountInput(balanceDue, invoice.currencyCode))
     setPaymentDrawerOpen(true)
   }
 
@@ -207,21 +220,19 @@ export function InvoiceDetailPage() {
       {/* Balance Summary Strip */}
       <MetricStrip
         items={[
-          { label: 'Invoice Total', value: fromPriceAmount(invoice.totalAmount), unit: invoice.currencyCode },
+          { label: 'Invoice Total', value: formatMoney(invoice.totalAmount, invoice.currencyCode) },
           {
             label: 'Paid to Date',
-            value: fromPriceAmount(paidAmount),
-            unit: invoice.currencyCode,
+            value: formatMoney(paidAmount, invoice.currencyCode),
             detail:
               creditedAmount > 0
-                ? `Credited: ${fromPriceAmount(creditedAmount)} ${invoice.currencyCode}`
+                ? `Credited: ${formatMoney(creditedAmount, invoice.currencyCode)}`
                 : undefined,
             accent: paidAmount > 0 ? 'success' : 'default',
           },
           {
             label: 'Balance Due',
-            value: fromPriceAmount(balanceDue),
-            unit: invoice.currencyCode,
+            value: formatMoney(balanceDue, invoice.currencyCode),
             accent: balanceDue > 0 && invoice.status === 'overdue' ? 'danger' : 'brand',
           },
           { label: 'Due Date', value: invoice.dueDate },
@@ -272,11 +283,18 @@ export function InvoiceDetailPage() {
                   variant="outline"
                   color="gray"
                   onClick={() => linkMutation.mutate()}
-                  disabled={linkMutation.isPending}
+                  disabled={linkMutation.isPending || !canWrite}
+                  title={writeDisabledReason}
                 >
                   {linkMutation.isPending ? 'Generating...' : 'Payment link'}
                 </Button>
-                <Button onClick={openPaymentDrawer}>Record payment</Button>
+                <Button
+                  disabled={!canWrite}
+                  title={writeDisabledReason}
+                  onClick={openPaymentDrawer}
+                >
+                  Record payment
+                </Button>
               </>
             )}
             {invoice.status === 'draft' && (
@@ -284,11 +302,17 @@ export function InvoiceDetailPage() {
                 <Button
                   variant="outline"
                   color="gray"
+                  disabled={!canWrite}
+                  title={writeDisabledReason}
                   onClick={() => navigate(`/invoices/${invoice.id}/edit`)}
                 >
                   Edit draft
                 </Button>
-                <Button onClick={() => sendMutation.mutate()} disabled={sendMutation.isPending}>
+                <Button
+                  onClick={() => sendMutation.mutate()}
+                  disabled={sendMutation.isPending || !canWrite}
+                  title={writeDisabledReason}
+                >
                   {sendMutation.isPending ? 'Sending...' : 'Send to customer'}
                 </Button>
               </>
@@ -298,7 +322,8 @@ export function InvoiceDetailPage() {
                 color="red"
                 variant="soft"
                 onClick={() => setConfirmVoidOpen(true)}
-                disabled={voidMutation.isPending}
+                disabled={voidMutation.isPending || !canWrite}
+                title={writeDisabledReason}
               >
                 Void invoice
               </Button>
@@ -330,7 +355,7 @@ export function InvoiceDetailPage() {
                     <Table.Cell className="font-medium">{item.name}</Table.Cell>
                     <Table.Cell className="font-numeric">{item.quantity}</Table.Cell>
                     <Table.Cell className="font-numeric">
-                      {fromPriceAmount(item.unitPriceAmount)} {invoice.currencyCode}
+                      {formatMoney(item.unitPriceAmount, invoice.currencyCode)}
                     </Table.Cell>
                     <Table.Cell className="font-numeric text-[var(--bf-text-muted)]">
                       {item.taxRuleName
@@ -338,7 +363,7 @@ export function InvoiceDetailPage() {
                         : '—'}
                     </Table.Cell>
                     <Table.Cell className="font-numeric font-medium">
-                      {fromPriceAmount(item.lineTotalAmount)} {invoice.currencyCode}
+                      {formatMoney(item.lineTotalAmount, invoice.currencyCode)}
                     </Table.Cell>
                   </Table.Row>
                 ))}
@@ -350,26 +375,26 @@ export function InvoiceDetailPage() {
             <div className="flex w-64 justify-between">
               <span>Subtotal</span>
               <span className="font-numeric">
-                {fromPriceAmount(invoice.subtotalAmount)} {invoice.currencyCode}
+                {formatMoney(invoice.subtotalAmount, invoice.currencyCode)}
               </span>
             </div>
             <div className="flex w-64 justify-between">
               <span>Tax</span>
               <span className="font-numeric">
-                {fromPriceAmount(invoice.taxTotalAmount)} {invoice.currencyCode}
+                {formatMoney(invoice.taxTotalAmount, invoice.currencyCode)}
               </span>
             </div>
             <div className="mt-1 flex w-64 justify-between border-t border-[var(--bf-border)] pt-2 text-base font-semibold text-[var(--bf-text)]">
               <span>Total</span>
               <span className="font-numeric">
-                {fromPriceAmount(invoice.totalAmount)} {invoice.currencyCode}
+                {formatMoney(invoice.totalAmount, invoice.currencyCode)}
               </span>
             </div>
             {creditedAmount > 0 && (
               <div className="flex w-64 justify-between text-sm text-[var(--bf-text-secondary)]">
                 <span>Credited</span>
                 <span className="font-numeric">
-                  -{fromPriceAmount(creditedAmount)} {invoice.currencyCode}
+                  -{formatMoney(creditedAmount, invoice.currencyCode)}
                 </span>
               </div>
             )}
@@ -377,7 +402,7 @@ export function InvoiceDetailPage() {
               <div className="flex w-64 justify-between text-sm font-semibold text-[var(--bf-text)]">
                 <span>Balance due</span>
                 <span className="font-numeric">
-                  {fromPriceAmount(balanceDue)} {invoice.currencyCode}
+                  {formatMoney(balanceDue, invoice.currencyCode)}
                 </span>
               </div>
             )}
@@ -409,14 +434,14 @@ export function InvoiceDetailPage() {
                 {paymentSummary.payments.map((p) => (
                   <Table.Row key={p.id}>
                     <Table.Cell className="font-numeric text-xs">
-                      {new Date(p.paidAt).toISOString().slice(0, 10)}
+                      {formatUtcDate(p.paidAt, organization?.timezone)}
                     </Table.Cell>
                     <Table.Cell>{PAYMENT_METHOD_LABELS[p.method]}</Table.Cell>
                     <Table.Cell className="font-numeric text-xs text-[var(--bf-text-muted)]">
                       {p.providerReference ?? '—'}
                     </Table.Cell>
                     <Table.Cell className="font-numeric font-medium">
-                      {fromPriceAmount(p.amount)} {p.currencyCode}
+                      {formatMoney(p.amount, p.currencyCode)}
                     </Table.Cell>
                     <Table.Cell>
                       <StatusBadge tone={p.status === 'completed' ? 'success' : 'danger'}>
@@ -454,7 +479,7 @@ export function InvoiceDetailPage() {
                         CN-{String(creditNote.number).padStart(4, '0')}
                       </Table.Cell>
                       <Table.Cell className="font-numeric">
-                        {fromPriceAmount(creditNote.amount)} {creditNote.currencyCode}
+                        {formatMoney(creditNote.amount, creditNote.currencyCode)}
                       </Table.Cell>
                       <Table.Cell>{creditNote.reason}</Table.Cell>
                     </Table.Row>
@@ -478,7 +503,12 @@ export function InvoiceDetailPage() {
             <h3 className="text-sm font-semibold text-[var(--bf-text)]">Issue a credit note</h3>
             <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
               Amount
-              <TextField.Root inputMode="decimal" placeholder="0.00" {...register('amount')} />
+              <TextField.Root
+                inputMode="decimal"
+                placeholder="0.00"
+                disabled={!canWrite}
+                {...register('amount')}
+              />
               {errors.amount && (
                 <span className="text-xs font-normal text-[var(--bf-danger)]">
                   {errors.amount.message}
@@ -487,16 +517,24 @@ export function InvoiceDetailPage() {
             </label>
             <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
               Reason
-              <TextArea {...register('reason')} />
+              <TextArea disabled={!canWrite} {...register('reason')} />
               {errors.reason && (
                 <span className="text-xs font-normal text-[var(--bf-danger)]">
                   {errors.reason.message}
                 </span>
               )}
             </label>
-            <Button type="submit" disabled={creditNoteMutation.isPending} className="w-fit">
+            <Button
+              type="submit"
+              disabled={creditNoteMutation.isPending || !canWrite}
+              title={writeDisabledReason}
+              className="w-fit"
+            >
               {creditNoteMutation.isPending ? 'Issuing...' : 'Issue credit note'}
             </Button>
+            {writeDisabledReason && (
+              <p className="text-xs text-[var(--bf-text-muted)]">{writeDisabledReason}</p>
+            )}
           </form>
         )}
       </div>
@@ -507,7 +545,7 @@ export function InvoiceDetailPage() {
         onClose={() => setPaymentDrawerOpen(false)}
         eyebrow={`Invoice ${invoiceNumber}`}
         title="Record payment"
-        description={`Balance due: ${fromPriceAmount(balanceDue)} ${invoice.currencyCode}. Partial payments are supported.`}
+        description={`Balance due: ${formatMoney(balanceDue, invoice.currencyCode)}. Partial payments are supported.`}
       >
         <form
           className="flex flex-col gap-4"
@@ -567,7 +605,11 @@ export function InvoiceDetailPage() {
             />
           </label>
           <div className="flex gap-2.5 pt-2">
-            <Button type="submit" disabled={recordPaymentMutation.isPending}>
+            <Button
+              type="submit"
+              disabled={recordPaymentMutation.isPending || !canWrite}
+              title={writeDisabledReason}
+            >
               {recordPaymentMutation.isPending ? 'Recording...' : 'Save payment'}
             </Button>
             <Button

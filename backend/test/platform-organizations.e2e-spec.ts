@@ -10,7 +10,8 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { AppModule } from './../src/app.module.js';
-import { verifyUserEmailThroughApi } from './utils/tenant-fixtures.js';
+import { inviteAndAcceptMember, verifyUserEmailThroughApi } from './utils/tenant-fixtures.js';
+import { MembershipRole } from '../src/common/memberships/membership-role.enum.js';
 import { OrganizationContextGuard } from './../src/common/guards/organization-context.guard.js';
 import { OverdueInvoicesService } from './../src/invoicing/jobs/overdue-invoices.service.js';
 import { PlatformDataSourceService } from './../src/platform/platform-data-source.service.js';
@@ -217,6 +218,10 @@ describe('Platform Tenant Directory & Suspension (e2e)', () => {
         { table_name: 'organization_status', privilege_type: 'INSERT' },
         { table_name: 'organization_status', privilege_type: 'SELECT' },
         { table_name: 'organization_status', privilege_type: 'UPDATE' },
+        { table_name: 'plan_prices', privilege_type: 'DELETE' },
+        { table_name: 'plan_prices', privilege_type: 'INSERT' },
+        { table_name: 'plan_prices', privilege_type: 'SELECT' },
+        { table_name: 'plan_prices', privilege_type: 'UPDATE' },
         { table_name: 'plans', privilege_type: 'SELECT' },
         { table_name: 'platform_audit_logs', privilege_type: 'INSERT' },
         { table_name: 'platform_audit_logs', privilege_type: 'SELECT' },
@@ -250,6 +255,9 @@ describe('Platform Tenant Directory & Suspension (e2e)', () => {
         'organization_status:SELECT',
         'organization_status:UPDATE',
         'organizations:SELECT',
+        'plan_prices:INSERT',
+        'plan_prices:SELECT',
+        'plan_prices:UPDATE',
         'plans:SELECT',
         'plans:UPDATE',
         'platform_audit_logs:INSERT',
@@ -258,6 +266,7 @@ describe('Platform Tenant Directory & Suspension (e2e)', () => {
         'platform_users:UPDATE',
         'subscription_payments:INSERT',
         'subscription_payments:SELECT',
+        'subscription_payments:UPDATE',
         'subscriptions:SELECT',
         'subscriptions:UPDATE',
         'users:SELECT',
@@ -266,8 +275,6 @@ describe('Platform Tenant Directory & Suspension (e2e)', () => {
       expect(byTableAndPriv.get('plans:UPDATE')).toEqual([
         'max_invoices_per_month',
         'max_users',
-        'monthly_price_rwf',
-        'monthly_price_usd',
         'name',
         'updated_at',
       ]);
@@ -276,6 +283,11 @@ describe('Platform Tenant Directory & Suspension (e2e)', () => {
         'paid_until',
         'plan_code',
         'updated_at',
+      ]);
+      expect(byTableAndPriv.get('subscription_payments:UPDATE')).toEqual([
+        'cancellation_reason',
+        'cancelled_at',
+        'cancelled_by_platform_user_id',
       ]);
 
       expect(byTableAndPriv.get('organizations:SELECT')).toEqual([
@@ -817,6 +829,55 @@ describe('Platform Tenant Directory & Suspension (e2e)', () => {
         .set('Authorization', `Bearer ${platformToken}`)
         .send({ reason: 'Invalid\u0000reason' })
         .expect(400);
+    });
+
+    it('REVIEW-011 R10: GET /organizations/can-create returns false for owner of suspended business and true for member of suspended business', async () => {
+      const org = await registerAndCreateOrg(`CanCreate-${randomUUID().slice(0, 6)}`);
+      const meRes = await request(app.getHttpServer())
+        .get('/api/v1/auth/me')
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .expect(200);
+      const member = await inviteAndAcceptMember(
+        app,
+        {
+          organizationId: org.organizationId,
+          organizationName: org.organizationName,
+          accessToken: org.accessToken,
+          userId: meRes.body.id as string,
+          email: org.email,
+        },
+        MembershipRole.MEMBER,
+      );
+      const memberToken = member.accessToken;
+
+      // Before suspension: owner can create
+      const ownerBefore = await request(app.getHttpServer())
+        .get('/api/v1/organizations/can-create')
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .expect(200);
+      expect(ownerBefore.body.canCreate).toBe(true);
+
+      // Suspend the business
+      await request(app.getHttpServer())
+        .post(`/api/v1/platform/organizations/${org.organizationId}/suspend`)
+        .set('Authorization', `Bearer ${platformToken}`)
+        .send({ reason: 'R10 can-create verification' })
+        .expect(200);
+
+      // Owner of suspended business -> canCreate: false
+      const ownerAfter = await request(app.getHttpServer())
+        .get('/api/v1/organizations/can-create')
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .expect(200);
+      expect(ownerAfter.body.canCreate).toBe(false);
+      expect(ownerAfter.body.reason).toMatch(/suspended/i);
+
+      // Member of suspended business (owns no suspended business) -> canCreate: true
+      const memberAfter = await request(app.getHttpServer())
+        .get('/api/v1/organizations/can-create')
+        .set('Authorization', `Bearer ${memberToken}`)
+        .expect(200);
+      expect(memberAfter.body.canCreate).toBe(true);
     });
   });
 });

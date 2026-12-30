@@ -134,13 +134,17 @@ export function listPlatformAuditLogs(params: { page?: number; pageSize?: number
 export type OrganizationStatusValue = 'active' | 'suspended'
 export type PlatformPlanCode = 'free' | 'starter' | 'business'
 export type PlatformSubscriptionState = 'trialing' | 'active' | 'free' | 'expired'
-export type SubscriptionPaymentMethod = 'mobile_money' | 'bank_transfer' | 'cash' | 'other'
+export type SubscriptionPaymentMethod = 'card' | 'mobile_money' | 'bank_transfer' | 'cash' | 'other'
+
+export interface PlatformPlanPrice {
+  currency: string
+  monthlyPrice: number | null
+}
 
 export interface PlatformPlanItem {
   code: PlatformPlanCode
   name: string
-  monthlyPriceRwf: number | null
-  monthlyPriceUsd: number | null
+  prices: PlatformPlanPrice[]
   maxUsers: number | null
   maxInvoicesPerMonth: number | null
   updatedAt: string
@@ -150,7 +154,7 @@ export interface PlatformSubscriptionPaymentItem {
   id: string
   organizationId: string
   planCode: PlatformPlanCode
-  currency: 'RWF' | 'USD'
+  currency: string
   amount: number
   months: number
   method: SubscriptionPaymentMethod
@@ -159,6 +163,9 @@ export interface PlatformSubscriptionPaymentItem {
   periodEnd: string
   recordedByPlatformUserId: string
   recordedAt: string
+  cancelledAt: string | null
+  cancelledByPlatformUserId: string | null
+  cancellationReason: string | null
 }
 
 export interface PlatformOrganizationItem {
@@ -270,8 +277,7 @@ export function updatePlatformPlan(
   code: PlatformPlanCode,
   body: {
     name?: string
-    monthlyPriceRwf?: number | null
-    monthlyPriceUsd?: number | null
+    prices?: PlatformPlanPrice[]
     maxUsers?: number | null
     maxInvoicesPerMonth?: number | null
   },
@@ -287,7 +293,7 @@ export function recordPlatformSubscriptionPayment(
   organizationId: string,
   body: {
     planCode: 'starter' | 'business'
-    currency: 'RWF' | 'USD'
+    currency: string
     months: number
     method: SubscriptionPaymentMethod
     reference: string
@@ -300,6 +306,57 @@ export function recordPlatformSubscriptionPayment(
   }>(`/platform/organizations/${organizationId}/payments`, {
     method: 'POST',
     body,
+    auth: true,
+  })
+}
+
+export function cancelPlatformSubscriptionPayment(
+  organizationId: string,
+  paymentId: string,
+  reason: string,
+) {
+  return platformApiRequest<{
+    payment: PlatformSubscriptionPaymentItem
+    organization: PlatformOrganizationDetail
+  }>(`/platform/organizations/${organizationId}/payments/${paymentId}/cancel`, {
+    method: 'POST',
+    body: { reason },
+    auth: true,
+  })
+}
+
+export interface PlatformOverviewRevenueMonth {
+  month: string
+  totalsByCurrency: Record<string, { amount: number; paymentCount: number }>
+}
+
+export interface PlatformOverviewExpiringBusiness {
+  organizationId: string
+  organizationName: string
+  status: OrganizationStatusValue
+  subscriptionState: PlatformSubscriptionState
+  planCode: PlatformPlanCode
+  endingKind: 'trial' | 'paid'
+  endsAt: string
+}
+
+export interface PlatformOverviewResponse {
+  businesses: {
+    total: number
+    suspended: number
+    bySubscriptionState: Record<PlatformSubscriptionState, number>
+    byPlan: Record<PlatformPlanCode, number>
+  }
+  revenueLast12MonthsUtc: {
+    currencies: string[]
+    months: PlatformOverviewRevenueMonth[]
+  }
+  expiringNext14Days: PlatformOverviewExpiringBusiness[]
+}
+
+export function getPlatformOverview() {
+  return platformApiRequest<PlatformOverviewResponse>('/platform/overview', {
+    method: 'GET',
     auth: true,
   })
 }

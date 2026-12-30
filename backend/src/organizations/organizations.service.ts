@@ -50,6 +50,20 @@ export class OrganizationsService {
    * any of the three inserts run, satisfying their RLS policies from the
    * first statement rather than needing a bypass for creation.
    */
+  async canCreateOrganization(): Promise<{ canCreate: boolean; reason: string | null }> {
+    const suspendedCheck: Array<{ has_suspended: boolean }> =
+      await this.tenantContext.manager.query(
+        'SELECT public.user_owns_suspended_organization() AS has_suspended',
+      );
+    const hasSuspended = Boolean(suspendedCheck[0]?.has_suspended);
+    return {
+      canCreate: !hasSuspended,
+      reason: hasSuspended
+        ? 'You cannot create a new business while you own a suspended business.'
+        : null,
+    };
+  }
+
   async createOrganization(
     userId: string,
     dto: CreateOrganizationDto,
@@ -200,6 +214,7 @@ export class OrganizationsService {
     upcomingPlanName: string | null;
     upcomingPlanStartsAt: string | null;
     isOwner: boolean;
+    organizationCurrency: string;
     limits: { maxUsers: number | null; maxInvoicesPerMonth: number | null };
     usage: {
       users: number;
@@ -210,13 +225,19 @@ export class OrganizationsService {
     plans: Array<{
       code: PlanCode;
       name: string;
-      monthlyPriceRwf: number | null;
-      monthlyPriceUsd: number | null;
+      displayCurrency: string;
+      displayMonthlyPrice: number | null;
+      prices: Array<{ currency: string; monthlyPrice: number | null }>;
       maxUsers: number | null;
       maxInvoicesPerMonth: number | null;
     }>;
   }> {
     const organizationId = this.requireOrganizationId();
+    const orgRow = await this.organizationsRepository.findOne({
+      where: { id: organizationId },
+    });
+    const organizationCurrency = orgRow?.baseCurrency ?? 'USD';
+
     const { subscription, limits } = await getEffectivePlanLimits(
       this.tenantContext.manager,
       organizationId,
@@ -248,15 +269,33 @@ export class OrganizationsService {
     const planRows: Array<{
       code: PlanCode;
       name: string;
-      monthly_price_rwf: number | null;
-      monthly_price_usd: number | null;
       max_users: number | null;
       max_invoices_per_month: number | null;
     }> = await this.tenantContext.manager.query(
-      `SELECT code, name, monthly_price_rwf, monthly_price_usd, max_users, max_invoices_per_month
+      `SELECT code, name, max_users, max_invoices_per_month
        FROM plans
        ORDER BY CASE code::text WHEN 'free' THEN 0 WHEN 'starter' THEN 1 ELSE 2 END ASC`,
     );
+
+    const priceRows: Array<{
+      plan_code: PlanCode;
+      currency: string;
+      monthly_price: string | number | null;
+    }> = await this.tenantContext.manager.query(
+      `SELECT plan_code, currency, monthly_price FROM plan_prices`,
+    );
+    const pricesByPlan = new Map<
+      PlanCode,
+      Array<{ currency: string; monthlyPrice: number | null }>
+    >();
+    for (const row of priceRows) {
+      const list = pricesByPlan.get(row.plan_code) ?? [];
+      list.push({
+        currency: row.currency.trim(),
+        monthlyPrice: row.monthly_price === null ? null : Number(row.monthly_price),
+      });
+      pricesByPlan.set(row.plan_code, list);
+    }
 
     const members = Number(memberCountRows[0]?.count ?? 0);
     const pendingInvitations = Number(pendingInvRows[0]?.count ?? 0);
@@ -290,6 +329,7 @@ export class OrganizationsService {
         ? (subscription.trialEndsAt?.toISOString() ?? null)
         : null,
       isOwner,
+      organizationCurrency,
       limits: {
         maxUsers: limits?.maxUsers ?? null,
         maxInvoicesPerMonth: limits?.maxInvoicesPerMonth ?? null,
@@ -300,14 +340,30 @@ export class OrganizationsService {
         pendingInvitations,
         invoicesThisMonth,
       },
-      plans: planRows.map((p) => ({
-        code: p.code,
-        name: p.name,
-        monthlyPriceRwf: p.monthly_price_rwf,
-        monthlyPriceUsd: p.monthly_price_usd,
-        maxUsers: p.max_users,
-        maxInvoicesPerMonth: p.max_invoices_per_month,
-      })),
+      plans: planRows.map((p) => {
+        const prices = (pricesByPlan.get(p.code) ?? []).sort((a, b) => {
+          if (a.currency === 'USD' && b.currency !== 'USD') return -1;
+          if (b.currency === 'USD' && a.currency !== 'USD') return 1;
+          return a.currency.localeCompare(b.currency);
+        });
+        const localPrice = prices.find(
+          (pr) => pr.currency === organizationCurrency && pr.monthlyPrice !== null,
+        );
+        const usdPrice = prices.find((pr) => pr.currency === 'USD');
+        const displayCurrency = localPrice ? localPrice.currency : 'USD';
+        const displayMonthlyPrice = localPrice
+          ? localPrice.monthlyPrice
+          : (usdPrice?.monthlyPrice ?? null);
+        return {
+          code: p.code,
+          name: p.name,
+          displayCurrency,
+          displayMonthlyPrice,
+          prices,
+          maxUsers: p.max_users,
+          maxInvoicesPerMonth: p.max_invoices_per_month,
+        };
+      }),
     };
   }
 
@@ -348,13 +404,44 @@ export class OrganizationsService {
     return this.organizationSettings.reserveNextQuotationNumber();
   }
 
-  async updateCurrentOrganizationSettings(dto: UpdateOrganizationSettingsDto) {
+  async updateCurrentOrganizationSettings(
+    dto: UpdateOrganizationSettingsDto,
+    userId?: string,
+  ) {
+    const organizationId = this.requireOrganizationId();
     const settings = await this.organizationSettings.findForCurrentOrganization();
     if (!settings) {
       throw new NotFoundException('Organization settings not found');
     }
 
-    return this.organizationSettings.mergeAndSave(settings, dto);
+    const { timezone, ...settingsPatch } = dto;
+    let updatedTimezone: string | undefined;
+
+    if (timezone !== undefined) {
+      const membership = userId
+        ? await this.membershipsService.findMembership(userId, organizationId)
+        : null;
+      if (!membership || membership.role !== MembershipRole.OWNER) {
+        throw new ForbiddenException(
+          'Only an organization owner can change the business time zone',
+        );
+      }
+
+      const organization = await this.organizationsRepository.findOne({
+        where: { id: organizationId },
+      });
+      if (!organization) {
+        throw new NotFoundException('Organization not found');
+      }
+      organization.timezone = timezone;
+      await this.organizationsRepository.save(organization);
+      updatedTimezone = timezone;
+    }
+
+    const savedSettings = await this.organizationSettings.mergeAndSave(settings, settingsPatch);
+    return updatedTimezone !== undefined
+      ? { ...savedSettings, timezone: updatedTimezone }
+      : savedSettings;
   }
 
   private requireOrganizationId(): string {

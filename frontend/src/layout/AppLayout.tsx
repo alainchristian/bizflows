@@ -26,6 +26,10 @@ import { OrgSwitcher } from '../components/OrgSwitcher.tsx'
 import { meRequest, resendVerificationRequest } from '../features/auth/api.ts'
 import { getCurrentOrganization } from '../features/organizations/api.ts'
 import { useCurrentOrganizationRole } from '../features/organizations/use-current-org-role.ts'
+import {
+  useCanCreateOrganization,
+  useOrganizationWriteAccess,
+} from '../features/organizations/use-organization-write-access.ts'
 import { ORGANIZATION_SUSPENDED_MESSAGE } from '../lib/api.ts'
 import { useAuthStore } from '../stores/auth-store.ts'
 import { useOrganizationStore } from '../stores/organization-store.ts'
@@ -124,7 +128,11 @@ export function AppLayout() {
     mutationFn: resendVerificationRequest,
   })
   const isEmailUnverified = meQuery.data?.emailVerified === false
-  const isSuspended = currentOrgQuery.data?.status === 'suspended'
+  const { isSuspended, writeDisabledReason } = useOrganizationWriteAccess()
+  const {
+    canCreate: canCreateOrganization,
+    disabledReason: createOrgDisabledReason,
+  } = useCanCreateOrganization()
   const subscription = currentOrgQuery.data?.subscription
   const isExpired = !isSuspended && subscription?.state === 'expired'
   const hasPrepaidTrial =
@@ -292,17 +300,33 @@ export function AppLayout() {
                 </button>
               </DropdownMenu.Trigger>
               <DropdownMenu.Content align="end">
-                <DropdownMenu.Item disabled={isSuspended} onClick={() => navigate('/invoices/new')}>
+                <DropdownMenu.Item
+                  disabled={isSuspended}
+                  title={writeDisabledReason}
+                  onClick={() => navigate('/invoices/new')}
+                >
                   New Invoice
                 </DropdownMenu.Item>
-                <DropdownMenu.Item disabled={isSuspended} onClick={() => navigate('/quotations/new')}>
+                <DropdownMenu.Item
+                  disabled={isSuspended}
+                  title={writeDisabledReason}
+                  onClick={() => navigate('/quotations/new')}
+                >
                   New Quotation
                 </DropdownMenu.Item>
-                <DropdownMenu.Item disabled={isSuspended} onClick={() => navigate('/crm/leads')}>
+                <DropdownMenu.Item
+                  disabled={isSuspended}
+                  title={writeDisabledReason}
+                  onClick={() => navigate('/crm/leads')}
+                >
                   New Lead
                 </DropdownMenu.Item>
                 <DropdownMenu.Separator />
-                <DropdownMenu.Item onClick={() => navigate('/organizations/new')}>
+                <DropdownMenu.Item
+                  disabled={!canCreateOrganization}
+                  title={createOrgDisabledReason}
+                  onClick={() => navigate('/organizations/new')}
+                >
                   New Organization
                 </DropdownMenu.Item>
               </DropdownMenu.Content>

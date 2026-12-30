@@ -7,6 +7,33 @@ export type SubscriptionState = 'trialing' | 'active' | 'free' | 'expired';
 export const GRACE_PERIOD_DAYS = 7;
 export const GRACE_PERIOD_MS = GRACE_PERIOD_DAYS * 24 * 60 * 60 * 1000;
 
+/**
+ * SQL CASE expression mirroring `computeSubscription()`'s state rules verbatim
+ * so database-level aggregations (e.g. GET /platform/overview) use the exact
+ * same single definition as per-row TypeScript computation.
+ */
+export function buildSubscriptionStateSql(alias = 'sub'): string {
+  return `CASE
+    WHEN ${alias}.trial_ends_at IS NOT NULL AND now() < ${alias}.trial_ends_at THEN 'trialing'
+    WHEN ${alias}.paid_until IS NOT NULL AND now() <= ${alias}.paid_until + interval '${GRACE_PERIOD_DAYS} days' THEN 'active'
+    WHEN ${alias}.free_chosen_at IS NOT NULL THEN 'free'
+    ELSE 'expired'
+  END`;
+}
+
+/**
+ * SQL CASE expression mirroring `effectivePlanCode ?? storedPlanCode` from
+ * `computeSubscription()`.
+ */
+export function buildEffectivePlanSql(alias = 'sub'): string {
+  return `CASE
+    WHEN ${alias}.trial_ends_at IS NOT NULL AND now() < ${alias}.trial_ends_at THEN 'business'
+    WHEN ${alias}.paid_until IS NOT NULL AND now() <= ${alias}.paid_until + interval '${GRACE_PERIOD_DAYS} days' THEN ${alias}.plan_code::text
+    WHEN ${alias}.free_chosen_at IS NOT NULL THEN 'free'
+    ELSE COALESCE(${alias}.plan_code::text, 'free')
+  END`;
+}
+
 export const SUBSCRIPTION_REQUIRED_CODE = 'SUBSCRIPTION_REQUIRED';
 export const SUBSCRIPTION_REQUIRED_MESSAGE =
   'Your trial or subscription has expired. You can view and download records, or switch to the Free plan.';

@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { hasValidCurrencyDecimals } from '../common/intl/reference-data.js';
 import { CreateCatalogItemDto } from './dto/create-catalog-item.dto.js';
 import { UpdateCatalogItemDto } from './dto/update-catalog-item.dto.js';
 import { CatalogItem } from './entities/catalog-item.entity.js';
@@ -13,6 +14,11 @@ export class CatalogItemsService {
   ) {}
 
   async create(dto: CreateCatalogItemDto): Promise<CatalogItem> {
+    if (!hasValidCurrencyDecimals(dto.priceAmount, dto.currencyCode)) {
+      throw new BadRequestException(
+        `${dto.currencyCode} uses whole amounts only (no decimal places)`,
+      );
+    }
     if (dto.taxRuleId) {
       await this.assertTaxRuleExists(dto.taxRuleId);
     }
@@ -47,6 +53,13 @@ export class CatalogItemsService {
     }
 
     const item = await this.findById(id);
+    const nextCurrency = dto.currencyCode ?? item.currencyCode;
+    const nextPrice = dto.priceAmount ?? item.priceAmount;
+    if (!hasValidCurrencyDecimals(nextPrice, nextCurrency)) {
+      throw new BadRequestException(
+        `${nextCurrency} uses whole amounts only (no decimal places)`,
+      );
+    }
     return this.catalogItemsRepository.mergeAndSave(item, dto);
   }
 

@@ -5,9 +5,9 @@ import { ReportDatePreset, ReportGroupBy } from '../dto/report-query.dto.js';
 
 export interface DateRangeWindow {
   preset: ReportDatePreset;
-  from: string; // YYYY-MM-DD (UTC inclusive start)
-  to: string; // YYYY-MM-DD (UTC inclusive end)
-  timezone: 'UTC';
+  from: string; // YYYY-MM-DD (business timezone inclusive start)
+  to: string; // YYYY-MM-DD (business timezone inclusive end)
+  timezone: string;
 }
 
 export interface ComparisonWindow {

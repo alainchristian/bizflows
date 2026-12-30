@@ -9,6 +9,8 @@ import { PlatformAuthService } from './platform-auth.service.js';
 import { PlatformDataSourceService } from './platform-data-source.service.js';
 import { PlatformOrganizationsController } from './platform-organizations.controller.js';
 import { PlatformOrganizationsService } from './platform-organizations.service.js';
+import { PlatformOverviewController } from './platform-overview.controller.js';
+import { PlatformOverviewService } from './platform-overview.service.js';
 import { PlatformPlansController } from './platform-plans.controller.js';
 import { PlatformPlansService } from './platform-plans.service.js';
 
@@ -24,6 +26,7 @@ import { PlatformPlansService } from './platform-plans.service.js';
     PlatformAuthController,
     PlatformAuditController,
     PlatformOrganizationsController,
+    PlatformOverviewController,
     PlatformPlansController,
   ],
   providers: [
@@ -31,6 +34,7 @@ import { PlatformPlansService } from './platform-plans.service.js';
     PlatformAuditService,
     PlatformAuthService,
     PlatformOrganizationsService,
+    PlatformOverviewService,
     PlatformPlansService,
     PlatformAuthGuard,
     PlatformPermissionGuard,

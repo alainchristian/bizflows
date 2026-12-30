@@ -11,6 +11,7 @@ import { AppLayout } from './AppLayout.tsx'
 vi.mock('../features/organizations/api.ts', () => ({
   getCurrentOrganization: vi.fn(),
   listMyOrganizations: vi.fn(),
+  getCanCreateOrganization: vi.fn().mockResolvedValue({ canCreate: true, reason: null }),
 }))
 
 vi.mock('../features/auth/api.ts', () => ({

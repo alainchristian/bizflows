@@ -20,6 +20,7 @@ import { CreateInvoiceDto } from './dto/create-invoice.dto.js';
 import { UpdateInvoiceDto } from './dto/update-invoice.dto.js';
 import { InvoiceItem } from './entities/invoice-item.entity.js';
 import { Invoice } from './entities/invoice.entity.js';
+import { formatDateInTimezone } from '../common/intl/reference-data.js';
 import { computeBalanceDue, deriveReconciledInvoiceStatus } from './invoice-balance.js';
 import { buildInvoicePdfDocDefinition } from './invoice-pdf.builder.js';
 import { InvoiceStatus } from './invoice-status.enum.js';
@@ -176,7 +177,8 @@ export class InvoicesService {
 
     await this.organizationsService.assertCanCreateInvoice();
     const { number, prefix } = await this.organizationsService.reserveNextInvoiceNumber();
-    const dueDate = dto.dueDate ?? defaultDueDate();
+    const organization = await this.organizationsService.getCurrentOrganization();
+    const dueDate = dto.dueDate ?? defaultDueDate(organization?.timezone);
 
     const invoice = await this.invoicesRepository.create({
       number,
@@ -308,6 +310,7 @@ export class InvoicesService {
     const pdfBuffer = await this.pdfService.generate(
       buildInvoicePdfDocDefinition({
         organizationName: organization.name,
+        organizationTimezone: organization.timezone,
         customerName: customer.name,
         customerEmail: customer.email,
         invoice,
@@ -432,12 +435,16 @@ export class InvoicesService {
       return invoice;
     }
 
+    const organization = await this.organizationsService.getCurrentOrganization();
+    const todayIso = formatDateInTimezone(new Date(), organization?.timezone);
+
     const targetStatus = deriveReconciledInvoiceStatus({
       currentStatus: invoice.status,
       totalAmount: invoice.totalAmount,
       creditedAmount,
       paidAmount,
       dueDate: invoice.dueDate,
+      todayIso,
     });
 
     if (invoice.status === targetStatus) {
@@ -541,9 +548,10 @@ export class InvoicesService {
   }
 }
 
-function defaultDueDate(): string {
-  const date = new Date();
-  date.setDate(date.getDate() + DEFAULT_DUE_DAYS);
+function defaultDueDate(timezone?: string | null): string {
+  const todayStr = formatDateInTimezone(new Date(), timezone);
+  const [y, m, d] = todayStr.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d + DEFAULT_DUE_DAYS));
   return date.toISOString().slice(0, 10);
 }
 

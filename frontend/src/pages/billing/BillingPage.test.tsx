@@ -8,6 +8,14 @@ import { useOrganizationStore } from '../../stores/organization-store.ts'
 import { BillingPage } from './BillingPage.tsx'
 
 vi.mock('../../features/organizations/api.ts', () => ({
+  getCurrentOrganization: vi.fn().mockResolvedValue({
+    id: 'org-1',
+    name: 'Demo',
+    countryCode: 'US',
+    baseCurrency: 'JPY',
+    timezone: 'UTC',
+    status: 'active',
+  }),
   getCurrentOrganizationBilling: vi.fn(),
   chooseFreePlan: vi.fn(),
 }))
@@ -43,44 +51,51 @@ const expiredOwnerBilling = {
   graceEndsAt: null,
   freeChosenAt: null,
   isOwner: true,
+  organizationCurrency: 'JPY',
   limits: { maxUsers: null, maxInvoicesPerMonth: null },
   usage: { users: 1, members: 1, pendingInvitations: 0, invoicesThisMonth: 3 },
   plans: [
     {
       code: 'free' as const,
       name: 'Free',
-      monthlyPriceRwf: null,
-      monthlyPriceUsd: null,
+      displayCurrency: 'USD',
+      displayMonthlyPrice: null,
+      prices: [{ currency: 'USD', monthlyPrice: null }],
       maxUsers: 1,
       maxInvoicesPerMonth: 10,
     },
     {
       code: 'starter' as const,
       name: 'Starter',
-      monthlyPriceRwf: 1_000_000,
-      monthlyPriceUsd: 1500,
+      displayCurrency: 'JPY',
+      displayMonthlyPrice: 200_000, // 2,000 JPY
+      prices: [
+        { currency: 'USD', monthlyPrice: 1500 },
+        { currency: 'JPY', monthlyPrice: 200_000 },
+      ],
       maxUsers: 3,
       maxInvoicesPerMonth: null,
     },
     {
       code: 'business' as const,
       name: 'Business',
-      monthlyPriceRwf: 2_500_000,
-      monthlyPriceUsd: null,
+      displayCurrency: 'USD',
+      displayMonthlyPrice: 4900, // 49.00 USD fallback when JPY not set
+      prices: [{ currency: 'USD', monthlyPrice: 4900 }],
       maxUsers: 10,
       maxInvoicesPerMonth: null,
     },
   ],
 }
 
-describe('BillingPage (T4)', () => {
+describe('BillingPage (T4 & E5)', () => {
   beforeEach(() => {
     vi.mocked(getCurrentOrganizationBilling).mockReset()
     vi.mocked(chooseFreePlan).mockReset()
     useOrganizationStore.getState().setCurrentOrganizationId('org-1')
   })
 
-  it('displays plans, RWF/USD prices or Price not set, contact note, and lets owner switch to Free when expired', async () => {
+  it('displays business currency price when set, USD fallback otherwise, Price not set, contact note, and lets owner switch to Free when expired', async () => {
     vi.mocked(getCurrentOrganizationBilling).mockResolvedValue(expiredOwnerBilling)
     vi.mocked(chooseFreePlan).mockResolvedValue({
       ...expiredOwnerBilling,
@@ -90,8 +105,8 @@ describe('BillingPage (T4)', () => {
 
     renderBilling()
 
-    expect(await screen.findByText('10,000 RWF')).toBeInTheDocument()
-    expect(screen.getByText('$15.00')).toBeInTheDocument()
+    expect(await screen.findByText('2,000 JPY')).toBeInTheDocument()
+    expect(screen.getByText('49.00 USD')).toBeInTheDocument()
     expect(screen.getAllByText('Price not set').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText(/to pay, contact bizflow/i)).toBeInTheDocument()
     // R2: Expired business must NOT show "1 / Unlimited" or "3 / Unlimited"
@@ -113,7 +128,7 @@ describe('BillingPage (T4)', () => {
 
     renderBilling()
 
-    expect(await screen.findByText('10,000 RWF')).toBeInTheDocument()
+    expect(await screen.findByText('2,000 JPY')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /switch to free/i })).not.toBeInTheDocument()
   })
 

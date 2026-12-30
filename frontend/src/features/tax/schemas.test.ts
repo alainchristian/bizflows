@@ -9,7 +9,15 @@ describe('toRateBasisPoints', () => {
   })
 
   it('rounds away floating-point noise', () => {
-    expect(toRateBasisPoints('7.1')).toBe(710)
+    expect(toRateBasisPoints('7.1', 'en-US')).toBe(710)
+  })
+
+  it('R1: parses and formats localized rates for en-US, de-DE, and fr-FR', () => {
+    expect(toRateBasisPoints('7,25', 'de-DE')).toBe(725)
+    expect(toRateBasisPoints('7,25', 'fr-FR')).toBe(725)
+    expect(fromRateBasisPoints(725, 'de-DE')).toBe('7,25')
+    expect(fromRateBasisPoints(725, 'fr-FR')).toBe('7,25')
+    expect(() => toRateBasisPoints('7,25', 'en-US')).toThrow()
   })
 })
 

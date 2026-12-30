@@ -39,8 +39,14 @@ export class OverdueInvoicesService {
       const eligible: EligibleInvoiceRow[] = await query(
         `SELECT i.id, i.organization_id, i.status
          FROM invoices i
+         INNER JOIN organizations o ON o.id = i.organization_id
          WHERE i.status IN ('sent', 'partially_paid')
-           AND i.due_date < (now() AT TIME ZONE 'UTC')::date
+           AND i.due_date < (
+             now() AT TIME ZONE COALESCE(
+               (SELECT name FROM pg_timezone_names WHERE name = o.timezone LIMIT 1),
+               'UTC'
+             )
+           )::date
            AND NOT EXISTS (
              SELECT 1 FROM organization_status os
              WHERE os.organization_id = i.organization_id

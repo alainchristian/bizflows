@@ -6,18 +6,17 @@ import {
   IsOptional,
   IsString,
   IsUUID,
-  Length,
-  Matches,
   ValidateNested,
 } from 'class-validator';
+import { IsSupportedCurrencyCode } from '../../../common/intl/validators.js';
 import { CreateQuotationItemDto } from './create-quotation-item.dto.js';
 
 export class CreateQuotationDto {
   @IsUUID()
   customerId!: string;
 
-  @Length(3, 3)
-  @Matches(/^[A-Z]{3}$/, { message: 'currencyCode must be a 3-letter uppercase ISO 4217 code' })
+  @IsString()
+  @IsSupportedCurrencyCode()
   currencyCode!: string;
 
   @IsOptional()

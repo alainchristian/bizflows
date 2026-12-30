@@ -23,10 +23,12 @@ const INITIAL_LINES: SpecimenLine[] = [
 const TAX_BPS = 825
 
 function formatMoney(cents: number): string {
-  return `$${(cents / 100).toLocaleString('en-US', {
+  return new Intl.NumberFormat(undefined, {
+    style: 'currency',
+    currency: 'USD',
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  })}`
+  }).format(cents / 100)
 }
 
 const CAPABILITIES = [

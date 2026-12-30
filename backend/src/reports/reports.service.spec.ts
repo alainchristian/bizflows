@@ -127,6 +127,59 @@ describe('ReportsService', () => {
         service.resolveWindow({ preset: ReportDatePreset.CUSTOM, from: '2026-06-01' }),
       ).toThrow(BadRequestException);
     });
+
+    it('resolves today and period bounds in ahead/behind zones, DST days, and falls back invalid zones to UTC', () => {
+      // 2026-07-01 02:30 UTC: Tokyo is 2026-07-01 (UTC+9), New York is 2026-06-30 (UTC-4)
+      const boundaryNow = new Date('2026-07-01T02:30:00.000Z');
+      const tokyoToday = service.resolveWindow(
+        { preset: ReportDatePreset.TODAY },
+        boundaryNow,
+        'Asia/Tokyo',
+      );
+      expect(tokyoToday.period).toMatchObject({
+        from: '2026-07-01',
+        to: '2026-07-01',
+        timezone: 'Asia/Tokyo',
+      });
+      expect(tokyoToday.fromTs).toBe('2026-06-30T15:00:00.000Z');
+      expect(tokyoToday.toExclusiveTs).toBe('2026-07-01T15:00:00.000Z');
+
+      const nyToday = service.resolveWindow(
+        { preset: ReportDatePreset.TODAY },
+        boundaryNow,
+        'America/New_York',
+      );
+      expect(nyToday.period).toMatchObject({
+        from: '2026-06-30',
+        to: '2026-06-30',
+        timezone: 'America/New_York',
+      });
+      expect(nyToday.fromTs).toBe('2026-06-30T04:00:00.000Z');
+      expect(nyToday.toExclusiveTs).toBe('2026-07-01T04:00:00.000Z');
+
+      // DST spring-forward day in America/New_York (2026-03-08)
+      const dstDay = service.resolveWindow(
+        { preset: ReportDatePreset.CUSTOM, from: '2026-03-08', to: '2026-03-08' },
+        boundaryNow,
+        'America/New_York',
+      );
+      expect(dstDay.fromTs).toBe('2026-03-08T05:00:00.000Z');
+      expect(dstDay.toExclusiveTs).toBe('2026-03-09T04:00:00.000Z');
+
+      // Invalid timezone behaves as UTC
+      const fallback = service.resolveWindow(
+        { preset: ReportDatePreset.TODAY },
+        boundaryNow,
+        'Invalid/Zone',
+      );
+      expect(fallback.period).toMatchObject({
+        from: '2026-07-01',
+        to: '2026-07-01',
+        timezone: 'UTC',
+      });
+      expect(service.resolveAsOfDate(undefined, boundaryNow, 'America/New_York')).toBe('2026-06-30');
+      expect(service.resolveAsOfDate(undefined, boundaryNow, 'Invalid/Zone')).toBe('2026-07-01');
+    });
   });
 
   describe('buildDelta and collection rate', () => {

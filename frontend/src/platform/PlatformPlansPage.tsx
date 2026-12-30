@@ -7,18 +7,38 @@ import {
   minorToBillingInput,
   parseBillingInputToMinor,
 } from '../lib/billing-money.ts'
+import { CURRENCY_OPTIONS, getCurrencyDecimals } from '../lib/intl.ts'
 import {
   listPlatformPlans,
   PlatformApiError,
   updatePlatformPlan,
   type PlatformPlanItem,
+  type PlatformPlanPrice,
 } from './api.ts'
+
+interface PriceRowState {
+  currency: string
+  input: string
+}
+
+function buildInitialPriceRows(prices: PlatformPlanPrice[]): PriceRowState[] {
+  const hasUsd = prices.some((p) => p.currency === 'USD')
+  const normalized = hasUsd
+    ? prices
+    : [{ currency: 'USD', monthlyPrice: null }, ...prices]
+  return normalized.map((p) => ({
+    currency: p.currency,
+    input: minorToBillingInput(p.monthlyPrice, p.currency),
+  }))
+}
 
 function PlanEditorCard({ plan }: { plan: PlatformPlanItem }) {
   const queryClient = useQueryClient()
   const [name, setName] = useState(plan.name)
-  const [rwfInput, setRwfInput] = useState(minorToBillingInput(plan.monthlyPriceRwf, 'RWF'))
-  const [usdInput, setUsdInput] = useState(minorToBillingInput(plan.monthlyPriceUsd, 'USD'))
+  const [priceRows, setPriceRows] = useState<PriceRowState[]>(() =>
+    buildInitialPriceRows(plan.prices),
+  )
+  const [newCurrency, setNewCurrency] = useState('')
   const [maxUsersInput, setMaxUsersInput] = useState(
     plan.maxUsers === null ? '' : String(plan.maxUsers),
   )
@@ -28,11 +48,13 @@ function PlanEditorCard({ plan }: { plan: PlatformPlanItem }) {
   const [error, setError] = useState<string | null>(null)
   const [savedNotice, setSavedNotice] = useState(false)
 
+  const existingCurrencies = new Set(priceRows.map((r) => r.currency))
+  const addableCurrencies = CURRENCY_OPTIONS.filter((c) => !existingCurrencies.has(c.code))
+
   const mutation = useMutation({
     mutationFn: (payload: {
       name: string
-      monthlyPriceRwf: number | null
-      monthlyPriceUsd: number | null
+      prices: PlatformPlanPrice[]
       maxUsers: number | null
       maxInvoicesPerMonth: number | null
     }) => updatePlatformPlan(plan.code, payload),
@@ -40,6 +62,7 @@ function PlanEditorCard({ plan }: { plan: PlatformPlanItem }) {
       queryClient.setQueryData<PlatformPlanItem[]>(['platform', 'plans'], (prev) =>
         prev ? prev.map((p) => (p.code === updated.code ? updated : p)) : [updated],
       )
+      setPriceRows(buildInitialPriceRows(updated.prices))
       setError(null)
       setSavedNotice(true)
     },
@@ -48,6 +71,19 @@ function PlanEditorCard({ plan }: { plan: PlatformPlanItem }) {
       setError(err instanceof PlatformApiError ? err.message : 'Failed to update plan.')
     },
   })
+
+  const handleAddCurrency = () => {
+    if (!newCurrency || existingCurrencies.has(newCurrency)) return
+    setPriceRows((prev) => [...prev, { currency: newCurrency, input: '' }])
+    setNewCurrency('')
+    setSavedNotice(false)
+  }
+
+  const handleRemoveCurrency = (currency: string) => {
+    if (currency === 'USD') return
+    setPriceRows((prev) => prev.filter((r) => r.currency !== currency))
+    setSavedNotice(false)
+  }
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -60,11 +96,14 @@ function PlanEditorCard({ plan }: { plan: PlatformPlanItem }) {
       return
     }
 
-    let monthlyPriceRwf: number | null
-    let monthlyPriceUsd: number | null
+    const parsedPrices: PlatformPlanPrice[] = []
     try {
-      monthlyPriceRwf = parseBillingInputToMinor(rwfInput, 'RWF')
-      monthlyPriceUsd = parseBillingInputToMinor(usdInput, 'USD')
+      for (const row of priceRows) {
+        parsedPrices.push({
+          currency: row.currency,
+          monthlyPrice: parseBillingInputToMinor(row.input, row.currency),
+        })
+      }
     } catch (parseErr) {
       setError(parseErr instanceof Error ? parseErr.message : 'Invalid price.')
       return
@@ -91,8 +130,7 @@ function PlanEditorCard({ plan }: { plan: PlatformPlanItem }) {
 
     mutation.mutate({
       name: trimmedName,
-      monthlyPriceRwf,
-      monthlyPriceUsd,
+      prices: parsedPrices,
       maxUsers,
       maxInvoicesPerMonth,
     })
@@ -109,8 +147,11 @@ function PlanEditorCard({ plan }: { plan: PlatformPlanItem }) {
           <p className="font-mono text-xs text-slate-500">code: {plan.code}</p>
         </div>
         <div className="text-right text-xs text-slate-600">
-          <div>RWF: {formatBillingMoney(plan.monthlyPriceRwf, 'RWF')}</div>
-          <div>USD: {formatBillingMoney(plan.monthlyPriceUsd, 'USD')}</div>
+          {plan.prices.map((p) => (
+            <div key={p.currency}>
+              {p.currency}: {formatBillingMoney(p.monthlyPrice, p.currency)}
+            </div>
+          ))}
         </div>
       </div>
 
@@ -147,40 +188,79 @@ function PlanEditorCard({ plan }: { plan: PlatformPlanItem }) {
           />
         </div>
 
-        <div>
-          <label
-            htmlFor={`plan-${plan.code}-rwf`}
-            className="mb-1 block text-xs font-medium text-slate-700"
-          >
-            Monthly price (RWF, whole francs — blank = not set)
-          </label>
-          <input
-            id={`plan-${plan.code}-rwf`}
-            type="text"
-            inputMode="numeric"
-            value={rwfInput}
-            onChange={(e) => setRwfInput(e.target.value)}
-            placeholder="e.g. 10000"
-            className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-900"
-          />
-        </div>
+        <div className="space-y-3 sm:col-span-2">
+          <div className="text-xs font-medium text-slate-700">
+            Monthly prices by currency (USD is always present; leave blank for not set)
+          </div>
+          <div className="space-y-2">
+            {priceRows.map((row) => {
+              const decimals = getCurrencyDecimals(row.currency)
+              return (
+                <div key={row.currency} className="flex flex-wrap items-center gap-2">
+                  <label
+                    htmlFor={`plan-${plan.code}-price-${row.currency}`}
+                    className="w-20 text-xs font-semibold text-slate-700"
+                  >
+                    {row.currency}
+                    {row.currency === 'USD' ? ' (default)' : ''}
+                  </label>
+                  <input
+                    id={`plan-${plan.code}-price-${row.currency}`}
+                    aria-label={`Monthly price (${row.currency})`}
+                    type="text"
+                    inputMode={decimals === 0 ? 'numeric' : 'decimal'}
+                    value={row.input}
+                    onChange={(e) => {
+                      const nextVal = e.target.value
+                      setPriceRows((prev) =>
+                        prev.map((r) =>
+                          r.currency === row.currency ? { ...r, input: nextVal } : r,
+                        ),
+                      )
+                    }}
+                    placeholder={decimals === 0 ? 'e.g. 10000' : 'e.g. 15.00'}
+                    className="w-48 rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-900"
+                  />
+                  {row.currency !== 'USD' ? (
+                    <Button
+                      type="button"
+                      size="1"
+                      variant="soft"
+                      color="red"
+                      onClick={() => handleRemoveCurrency(row.currency)}
+                    >
+                      Remove {row.currency}
+                    </Button>
+                  ) : null}
+                </div>
+              )
+            })}
+          </div>
 
-        <div>
-          <label
-            htmlFor={`plan-${plan.code}-usd`}
-            className="mb-1 block text-xs font-medium text-slate-700"
-          >
-            Monthly price (USD, two decimals — blank = not set)
-          </label>
-          <input
-            id={`plan-${plan.code}-usd`}
-            type="text"
-            inputMode="decimal"
-            value={usdInput}
-            onChange={(e) => setUsdInput(e.target.value)}
-            placeholder="e.g. 15.00"
-            className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-900"
-          />
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <select
+              aria-label={`Add currency for ${plan.code}`}
+              value={newCurrency}
+              onChange={(e) => setNewCurrency(e.target.value)}
+              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900"
+            >
+              <option value="">Add currency...</option>
+              {addableCurrencies.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+            <Button
+              type="button"
+              size="2"
+              variant="soft"
+              disabled={!newCurrency}
+              onClick={handleAddCurrency}
+            >
+              Add currency
+            </Button>
+          </div>
         </div>
 
         <div>
@@ -241,7 +321,8 @@ export function PlatformPlansPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Plans</h1>
         <p className="mt-1 text-sm text-slate-600">
-          Configure monthly prices in RWF and USD and usage limits for Free, Starter, and Business.
+          Configure monthly prices per currency (USD default plus any additional currencies) and
+          usage limits for Free, Starter, and Business.
         </p>
       </div>
 

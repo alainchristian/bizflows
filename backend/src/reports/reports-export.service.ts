@@ -1,5 +1,9 @@
 import { BadRequestException, Inject, Injectable, Optional } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
+import {
+  localMidnightToUtcIso,
+  normalizeTimezoneOrUtc,
+} from '../common/intl/reference-data.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
 import {
   csvNumber,
@@ -36,14 +40,17 @@ export class ReportsExportService {
   ): Promise<{ buffer: Buffer; filename: string }> {
     const org = await this.organizationsService.getCurrentOrganization();
     const currencyCode = query.currencyCode ?? org.baseCurrency;
+    const timezone = normalizeTimezoneOrUtc(org.timezone);
 
     const isAsOfReport =
       query.type === ReportExportType.RECEIVABLES ||
       query.type === ReportExportType.RECEIVABLES_AGING;
 
-    const resolvedWindow = isAsOfReport ? null : this.reportsService.resolveWindow(query);
-    const asOfDate = this.reportsService.resolveAsOfDate(query.asOf);
-    const asOfExclusiveTs = `${addOneUtcDay(asOfDate)}T00:00:00.000Z`;
+    const resolvedWindow = isAsOfReport
+      ? null
+      : this.reportsService.resolveWindow(query, new Date(), timezone);
+    const asOfDate = this.reportsService.resolveAsOfDate(query.asOf, new Date(), timezone);
+    const asOfExclusiveTs = localMidnightToUtcIso(addOneUtcDay(asOfDate), timezone);
 
     const filename = isAsOfReport
       ? `bizflow-${query.type}-${currencyCode}-asof-${asOfDate}.csv`
@@ -52,6 +59,7 @@ export class ReportsExportService {
     const { headers, lines } = await this.fetchAllRows(
       query,
       currencyCode,
+      timezone,
       resolvedWindow,
       asOfDate,
       asOfExclusiveTs,
@@ -81,7 +89,7 @@ export class ReportsExportService {
   private assertWithinRowLimit(rowCount: number): void {
     if (rowCount > this.maxRows) {
       throw new BadRequestException(
-        `Export exceeds the maximum of ${this.maxRows.toLocaleString('en-US')} rows. Please choose a narrower date range or filter and try again.`,
+        `Export exceeds the maximum of ${this.maxRows} rows. Please choose a narrower date range or filter and try again.`,
       );
     }
   }
@@ -89,6 +97,7 @@ export class ReportsExportService {
   private async fetchAllRows(
     query: ReportExportQueryDto,
     currencyCode: string,
+    timezone: string,
     resolvedWindow: ReturnType<ReportsService['resolveWindow']> | null,
     asOfDate: string,
     asOfExclusiveTs: string,
@@ -115,8 +124,8 @@ export class ReportsExportService {
             'Invoice Number',
             'Customer',
             'Status',
-            'Issued Date (UTC)',
-            'Due Date (UTC)',
+            'Issued Date',
+            'Due Date',
             'Subtotal',
             'Tax',
             'Total',
@@ -127,11 +136,11 @@ export class ReportsExportService {
               csvText(r.invoiceNumber),
               csvText(r.customerName),
               csvText(r.status),
-              csvText(formatCsvDate(r.issuedAt)),
-              csvText(formatCsvDate(r.dueDate)),
-              csvNumber(formatCsvAmount(r.subtotalAmount)),
-              csvNumber(formatCsvAmount(r.taxTotalAmount)),
-              csvNumber(formatCsvAmount(r.totalAmount)),
+              csvText(formatCsvDate(r.issuedAt, timezone)),
+              csvText(formatCsvDate(r.dueDate, timezone)),
+              csvNumber(formatCsvAmount(r.subtotalAmount, currencyCode)),
+              csvNumber(formatCsvAmount(r.taxTotalAmount, currencyCode)),
+              csvNumber(formatCsvAmount(r.totalAmount, currencyCode)),
               csvText(currencyCode),
             ]),
           ),
@@ -157,8 +166,8 @@ export class ReportsExportService {
             'Customer',
             'Payment Method',
             'Status',
-            'Paid Date (UTC)',
-            'Refunded Date (UTC)',
+            'Paid Date',
+            'Refunded Date',
             'Reference',
             'Amount',
             'Currency',
@@ -169,10 +178,10 @@ export class ReportsExportService {
               csvText(r.customerName),
               csvText(r.method),
               csvText(r.status),
-              csvText(formatCsvDate(r.paidAt)),
-              csvText(formatCsvDate(r.refundedAt)),
+              csvText(formatCsvDate(r.paidAt, timezone)),
+              csvText(formatCsvDate(r.refundedAt, timezone)),
               csvText(r.providerReference),
-              csvNumber(formatCsvAmount(r.amount)),
+              csvNumber(formatCsvAmount(r.amount, currencyCode)),
               csvText(currencyCode),
             ]),
           ),
@@ -197,8 +206,8 @@ export class ReportsExportService {
             'Invoice Number',
             'Customer',
             'Status',
-            'Issued Date (UTC)',
-            'Due Date (UTC)',
+            'Issued Date',
+            'Due Date',
             'Days Overdue',
             'Aging Bucket',
             'Total',
@@ -212,14 +221,14 @@ export class ReportsExportService {
               csvText(r.invoiceNumber),
               csvText(r.customerName),
               csvText(r.status),
-              csvText(formatCsvDate(r.issuedAt)),
-              csvText(formatCsvDate(r.dueDate)),
+              csvText(formatCsvDate(r.issuedAt, timezone)),
+              csvText(formatCsvDate(r.dueDate, timezone)),
               csvNumber(Math.max(0, r.daysOverdue)),
               csvText(r.agingBucket),
-              csvNumber(formatCsvAmount(r.totalAmount)),
-              csvNumber(formatCsvAmount(r.creditedAmount)),
-              csvNumber(formatCsvAmount(r.paidAmount)),
-              csvNumber(formatCsvAmount(r.outstandingAmount)),
+              csvNumber(formatCsvAmount(r.totalAmount, currencyCode)),
+              csvNumber(formatCsvAmount(r.creditedAmount, currencyCode)),
+              csvNumber(formatCsvAmount(r.paidAmount, currencyCode)),
+              csvNumber(formatCsvAmount(r.outstandingAmount, currencyCode)),
               csvText(currencyCode),
             ]),
           ),
@@ -235,7 +244,7 @@ export class ReportsExportService {
             formatCsvRow([
               csvText(b.label),
               csvNumber(b.invoiceCount),
-              csvNumber(formatCsvAmount(b.outstandingAmount)),
+              csvNumber(formatCsvAmount(b.outstandingAmount, currencyCode)),
               csvNumber(b.sharePercent.toFixed(2)),
               csvText(currencyCode),
             ]),
@@ -272,7 +281,7 @@ export class ReportsExportService {
             'Outstanding Balance',
             'Overdue Balance',
             'Average Invoice Value',
-            'Last Transaction Date (UTC)',
+            'Last Transaction Date',
             'Currency',
           ],
           lines: res.rows.map((r) =>
@@ -280,12 +289,12 @@ export class ReportsExportService {
               csvText(r.customerName),
               csvText(r.customerEmail),
               csvNumber(r.invoiceCount),
-              csvNumber(formatCsvAmount(r.totalInvoiced)),
-              csvNumber(formatCsvAmount(r.totalCollected)),
-              csvNumber(formatCsvAmount(r.outstandingBalance)),
-              csvNumber(formatCsvAmount(r.overdueBalance)),
-              csvNumber(formatCsvAmount(r.averageInvoiceValue)),
-              csvText(formatCsvDate(r.lastTransactionDate)),
+              csvNumber(formatCsvAmount(r.totalInvoiced, currencyCode)),
+              csvNumber(formatCsvAmount(r.totalCollected, currencyCode)),
+              csvNumber(formatCsvAmount(r.outstandingBalance, currencyCode)),
+              csvNumber(formatCsvAmount(r.overdueBalance, currencyCode)),
+              csvNumber(formatCsvAmount(r.averageInvoiceValue, currencyCode)),
+              csvText(formatCsvDate(r.lastTransactionDate, timezone)),
               csvText(currencyCode),
             ]),
           ),
@@ -310,7 +319,7 @@ export class ReportsExportService {
             'Invoice Number',
             'Customer',
             'Status',
-            'Issued Date (UTC)',
+            'Issued Date',
             'Taxable Amount',
             'Tax Amount',
             'Gross Amount',
@@ -321,10 +330,10 @@ export class ReportsExportService {
               csvText(r.invoiceNumber),
               csvText(r.customerName),
               csvText(r.status),
-              csvText(formatCsvDate(r.issuedAt)),
-              csvNumber(formatCsvAmount(r.taxableAmount)),
-              csvNumber(formatCsvAmount(r.taxAmount)),
-              csvNumber(formatCsvAmount(r.grossAmount)),
+              csvText(formatCsvDate(r.issuedAt, timezone)),
+              csvNumber(formatCsvAmount(r.taxableAmount, currencyCode)),
+              csvNumber(formatCsvAmount(r.taxAmount, currencyCode)),
+              csvNumber(formatCsvAmount(r.grossAmount, currencyCode)),
               csvText(currencyCode),
             ]),
           ),

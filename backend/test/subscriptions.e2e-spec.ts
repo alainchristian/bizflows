@@ -168,14 +168,16 @@ describe('Plans, Trial & Subscriptions (e2e)', () => {
 
   afterAll(async () => {
     // Restore default plan prices to NULL so subsequent tests see clean defaults
+    await ownerDataSource.query(`DELETE FROM plan_prices WHERE currency <> 'USD'`);
+    await ownerDataSource.query(`UPDATE plan_prices SET monthly_price = NULL`);
     await ownerDataSource.query(
-      `UPDATE plans SET monthly_price_rwf = NULL, monthly_price_usd = NULL, max_users = 1, max_invoices_per_month = 10 WHERE code = 'free'`,
+      `UPDATE plans SET max_users = 1, max_invoices_per_month = 10 WHERE code = 'free'`,
     );
     await ownerDataSource.query(
-      `UPDATE plans SET monthly_price_rwf = NULL, monthly_price_usd = NULL, max_users = 3, max_invoices_per_month = NULL WHERE code = 'starter'`,
+      `UPDATE plans SET max_users = 3, max_invoices_per_month = NULL WHERE code = 'starter'`,
     );
     await ownerDataSource.query(
-      `UPDATE plans SET monthly_price_rwf = NULL, monthly_price_usd = NULL, max_users = 10, max_invoices_per_month = NULL WHERE code = 'business'`,
+      `UPDATE plans SET max_users = 10, max_invoices_per_month = NULL WHERE code = 'business'`,
     );
     await app.close();
     await ownerDataSource.destroy();
@@ -201,26 +203,34 @@ describe('Plans, Trial & Subscriptions (e2e)', () => {
   }
 
   describe('T1: Billing table privileges & tenant cannot tamper with subscriptions', () => {
-    it('enforces exact privileges on plans, subscriptions, and subscription_payments and blocks tenant writes', async () => {
+    it('enforces exact privileges on plans, plan_prices, subscriptions, and subscription_payments and blocks tenant writes', async () => {
       const privs: Array<{ grantee: string; table_name: string; privilege_type: string }> =
         await ownerDataSource.query(
           `SELECT grantee, table_name, privilege_type
            FROM information_schema.role_table_grants
            WHERE table_schema = 'public'
-             AND table_name IN ('plans', 'subscriptions', 'subscription_payments')
+             AND table_name IN ('plans', 'plan_prices', 'subscriptions', 'subscription_payments')
              AND grantee IN ('bizflow_app', 'bizflow_system', 'PUBLIC')
            ORDER BY grantee, table_name, privilege_type`,
         );
 
       expect(privs).toEqual([
+        { grantee: 'bizflow_app', table_name: 'plan_prices', privilege_type: 'SELECT' },
         { grantee: 'bizflow_app', table_name: 'plans', privilege_type: 'SELECT' },
         { grantee: 'bizflow_app', table_name: 'subscriptions', privilege_type: 'SELECT' },
+        { grantee: 'bizflow_system', table_name: 'plan_prices', privilege_type: 'SELECT' },
         { grantee: 'bizflow_system', table_name: 'plans', privilege_type: 'SELECT' },
         { grantee: 'bizflow_system', table_name: 'subscriptions', privilege_type: 'SELECT' },
       ]);
 
       await expect(
-        appDataSource.query(`UPDATE plans SET monthly_price_usd = 0 WHERE code = 'starter'`),
+        appDataSource.query(`UPDATE plans SET name = 'Hacked' WHERE code = 'starter'`),
+      ).rejects.toThrow(/permission denied/i);
+
+      await expect(
+        appDataSource.query(
+          `UPDATE plan_prices SET monthly_price = 0 WHERE plan_code = 'starter' AND currency = 'USD'`,
+        ),
       ).rejects.toThrow(/permission denied/i);
 
       await expect(
@@ -457,7 +467,7 @@ describe('Plans, Trial & Subscriptions (e2e)', () => {
       await request(app.getHttpServer())
         .patch('/api/v1/platform/plans/starter')
         .set('Authorization', `Bearer ${tenant.accessToken}`)
-        .send({ monthlyPriceUsd: 1500 })
+        .send({ prices: [{ currency: 'USD', monthlyPrice: 1500 }] })
         .expect(401);
       await request(app.getHttpServer())
         .post(`/api/v1/platform/organizations/${orgId}/payments`)
@@ -474,7 +484,10 @@ describe('Plans, Trial & Subscriptions (e2e)', () => {
 
       // Recording payment before price is set -> 409
       await ownerDataSource.query(
-        `UPDATE plans SET monthly_price_rwf = NULL, monthly_price_usd = NULL WHERE code = 'starter'`,
+        `DELETE FROM plan_prices WHERE plan_code = 'starter' AND currency <> 'USD'`,
+      );
+      await ownerDataSource.query(
+        `UPDATE plan_prices SET monthly_price = NULL WHERE plan_code = 'starter' AND currency = 'USD'`,
       );
       await request(app.getHttpServer())
         .post(`/api/v1/platform/organizations/${orgId}/payments`)
@@ -493,18 +506,25 @@ describe('Plans, Trial & Subscriptions (e2e)', () => {
       await request(app.getHttpServer())
         .patch('/api/v1/platform/plans/starter')
         .set('Authorization', `Bearer ${platformToken}`)
-        .send({ code: 'hacked', monthlyPriceRwf: 1000000 })
+        .send({ code: 'hacked', prices: [{ currency: 'USD', monthlyPrice: 1500 }] })
         .expect(400);
 
       const updatedPlan = await request(app.getHttpServer())
         .patch('/api/v1/platform/plans/starter')
         .set('Authorization', `Bearer ${platformToken}`)
-        .send({ monthlyPriceRwf: 1000000, monthlyPriceUsd: 1500 })
+        .send({
+          prices: [
+            { currency: 'USD', monthlyPrice: 1500 },
+            { currency: 'RWF', monthlyPrice: 1000000 },
+          ],
+        })
         .expect(200);
       expect(updatedPlan.body).toMatchObject({
         code: 'starter',
-        monthlyPriceRwf: 1000000,
-        monthlyPriceUsd: 1500,
+        prices: [
+          { currency: 'USD', monthlyPrice: 1500 },
+          { currency: 'RWF', monthlyPrice: 1000000 },
+        ],
       });
 
       // Parallel duplicate payment with mismatched amount (discount): exactly ONE 201 and FIVE 409s
@@ -803,10 +823,14 @@ describe('Plans, Trial & Subscriptions (e2e)', () => {
   describe('INSTRUCTION-006: Plan changes at renewal & payment during trial', () => {
     beforeAll(async () => {
       await ownerDataSource.query(
-        `UPDATE plans SET monthly_price_rwf = 1000000, monthly_price_usd = 1500 WHERE code = 'starter'`,
-      );
-      await ownerDataSource.query(
-        `UPDATE plans SET monthly_price_rwf = 2500000, monthly_price_usd = 3500 WHERE code = 'business'`,
+        `INSERT INTO plan_prices (plan_code, currency, monthly_price)
+         VALUES
+           ('starter', 'USD', 1500),
+           ('starter', 'RWF', 1000000),
+           ('business', 'USD', 3500),
+           ('business', 'RWF', 2500000)
+         ON CONFLICT (plan_code, currency)
+         DO UPDATE SET monthly_price = EXCLUDED.monthly_price`,
       );
     });
 

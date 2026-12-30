@@ -6,10 +6,9 @@ import {
   IsOptional,
   IsString,
   IsUUID,
-  Length,
-  Matches,
   ValidateNested,
 } from 'class-validator';
+import { IsSupportedCurrencyCode } from '../../common/intl/validators.js';
 import { CreateInvoiceItemDto } from './create-invoice-item.dto.js';
 
 /** Only ever applied while the invoice is still `draft` -- see InvoicesService.update. */
@@ -19,8 +18,8 @@ export class UpdateInvoiceDto {
   customerId?: string;
 
   @IsOptional()
-  @Length(3, 3)
-  @Matches(/^[A-Z]{3}$/, { message: 'currencyCode must be a 3-letter uppercase ISO 4217 code' })
+  @IsString()
+  @IsSupportedCurrencyCode()
   currencyCode?: string;
 
   @IsOptional()

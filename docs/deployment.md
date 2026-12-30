@@ -132,6 +132,7 @@ If a database password contains URL-reserved characters (`'`, `"`, `$`, `#`, `%`
    ```bash
    cd backend && npm run migration:run
    ```
+   > **Rollback note (`PerCurrencyPlanPricesAndBigintBilling1788600000014`)**: Reverting migration `014` restores the legacy `RWF`/`USD`-only 32-bit `plans` and `subscription_payments` schema without the `'card'` payment method. Its `down()` migration refuses to run if any `card` payments, non-`RWF`/`USD` payments or plan prices, or amounts exceeding 32-bit integer range (`2,147,483,647`) exist, so non-RWF/USD data is never silently dropped.
 
 3. **Set database role passwords** (connects with `MIGRATION_DATABASE_URL` and sets `bizflow_app`, `bizflow_system`, and `bizflow_platform` to the passwords in `DATABASE_URL`, `SYSTEM_DATABASE_URL`, and `PLATFORM_DATABASE_URL`):
    ```bash
@@ -179,11 +180,16 @@ pg_dump \
 ### PostgreSQL restore (`pg_restore`)
 
 > **Warning — never restore into an existing or already-migrated database.**
-> Migrations configure `ALTER DEFAULT PRIVILEGES` granting `SELECT, INSERT, UPDATE, DELETE` on new tables to `bizflow_app` and `bizflow_system`. If you run `npm run migration:run` first or use `pg_restore --clean` over an existing database, tables recreated during restore inherit those default grants and the dump does not revoke them — leaving `bizflow_app` and `bizflow_system` able to read `platform_users` (platform admin emails and password hashes) and write to `plans`, `subscriptions`, `subscription_payments`, `organization_status`, `platform_audit_logs`, and `user_owner_history`. Always restore into a **brand-new, empty database** with no migrations run on it.
+> Migrations configure `ALTER DEFAULT PRIVILEGES` granting `SELECT, INSERT, UPDATE, DELETE` on new tables to `bizflow_app` and `bizflow_system`. If you run `npm run migration:run` first or use `pg_restore --clean` over an existing database, tables recreated during restore inherit those default grants and the dump does not revoke them — leaving `bizflow_app` and `bizflow_system` able to read `platform_users` (platform admin emails and password hashes) and write to `plans`, `plan_prices`, `subscriptions`, `subscription_payments`, `organization_status`, `platform_audit_logs`, and `user_owner_history`. Always restore into a **brand-new, empty database** with no migrations run on it.
 
 1. **Stop the running API process** so no writes occur during restore.
-2. **On a new PostgreSQL server only** (skip if the cluster already has these roles), create the three application roles with the exact attributes set by the migrations (passwords are set in step 5):
+2. **On a new PostgreSQL server only** (skip if the cluster already has these roles), connect as the PostgreSQL superuser to the built-in `postgres` database and create:
+   - The **administrator / migration role with the exact same name** as on the source server (e.g. `bizflow` — `pg_restore` replays `ALTER DEFAULT PRIVILEGES FOR ROLE <source_admin_role>`, which fails if that role name does not exist on the target server).
+   - The three application roles with the exact attributes set by the migrations (their passwords are set in step 5):
    ```sql
+   -- Must match the source server's migration/owner role name (e.g. bizflow):
+   CREATE ROLE bizflow LOGIN SUPERUSER PASSWORD '<strong_migration_password>';
+
    CREATE ROLE bizflow_app LOGIN
      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
 
@@ -193,9 +199,10 @@ pg_dump \
    CREATE ROLE bizflow_platform LOGIN
      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
    ```
-3. **Create a new, empty target database** (do **not** run `npm run migration:run` on it):
+3. **Create a new, empty target database** while connected to the built-in `postgres` database (not `bizflow`, which may not exist yet on a new server). Do **not** run `npm run migration:run` on it:
    ```bash
-   psql -d "$MIGRATION_DATABASE_URL" -c "CREATE DATABASE bizflow_restored;"
+   psql -d "postgres://<migration_user>:<migration_password>@<host>:5432/postgres" \
+     -c "CREATE DATABASE bizflow_restored;"
    ```
 4. **Restore the dump into the empty database** (no `--clean`):
    ```bash
@@ -218,7 +225,7 @@ pg_dump \
      WHERE table_schema = 'public'
        AND grantee IN ('bizflow_app', 'bizflow_system', 'bizflow_platform')
        AND table_name IN (
-         'platform_users', 'platform_audit_logs', 'plans',
+         'platform_users', 'platform_audit_logs', 'plans', 'plan_prices',
          'subscriptions', 'subscription_payments',
          'organization_status', 'user_owner_history'
        )
@@ -226,11 +233,14 @@ pg_dump \
      ORDER BY table_name, grantee;
    "
    ```
-   Expected output (exactly these 10 rows — `bizflow_app` and `bizflow_system` must have only `SELECT` on `plans` and `subscriptions`, and no table-level grants on any of the other five tables):
+   Expected output (exactly these 13 rows — `bizflow_app` and `bizflow_system` must have only `SELECT` on `plans`, `plan_prices`, and `subscriptions`, and no table-level grants on any of the other five tables):
    ```text
-         table_name       |     grantee      |       privileges
-   -----------------------+------------------+------------------------
+         table_name       |     grantee      |           privileges
+   -----------------------+------------------+--------------------------------
     organization_status   | bizflow_platform | INSERT, SELECT, UPDATE
+    plan_prices           | bizflow_app      | SELECT
+    plan_prices           | bizflow_platform | DELETE, INSERT, SELECT, UPDATE
+    plan_prices           | bizflow_system   | SELECT
     plans                 | bizflow_app      | SELECT
     plans                 | bizflow_platform | SELECT
     plans                 | bizflow_system   | SELECT
@@ -240,7 +250,7 @@ pg_dump \
     subscriptions         | bizflow_app      | SELECT
     subscriptions         | bizflow_platform | SELECT
     subscriptions         | bizflow_system   | SELECT
-   (10 rows)
+   (13 rows)
    ```
 7. **Restore the documents** (`S3_BUCKET` or `STORAGE_LOCAL_DIR`) to match the backup point in time.
 8. **Point the API at the restored database** (update `DATABASE_URL`, `SYSTEM_DATABASE_URL`, `PLATFORM_DATABASE_URL`, and `MIGRATION_DATABASE_URL` to target `bizflow_restored`, or rename the databases while the API is stopped) and **start the API**.

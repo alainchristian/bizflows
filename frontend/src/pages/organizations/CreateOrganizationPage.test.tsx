@@ -23,6 +23,7 @@ vi.mock('react-router-dom', async () => {
 vi.mock('../../features/organizations/api.ts', () => ({
   createOrganization: vi.fn(),
   listMyOrganizations: vi.fn(),
+  getCanCreateOrganization: vi.fn().mockResolvedValue({ canCreate: true, reason: null }),
 }))
 
 import { createOrganization, listMyOrganizations } from '../../features/organizations/api.ts'
@@ -45,14 +46,18 @@ describe('CreateOrganizationPage', () => {
     useOrganizationStore.setState({ currentOrganizationId: null })
   })
 
-  it('lists Rwanda and RWF first with all regional options and preselects nothing (A1)', () => {
-    expect(COUNTRY_OPTIONS[0].code).toBe('RW')
-    expect(CURRENCY_OPTIONS[0].code).toBe('RWF')
-    for (const code of ['RW', 'UG', 'TZ', 'BI', 'CD', 'SS', 'ET', 'ZM']) {
+  it('lists worldwide ISO 3166 countries and ISO 4217 currencies (<=2 decimals) and preselects nothing (E1)', () => {
+    expect(COUNTRY_OPTIONS.length).toBeGreaterThan(200)
+    expect(CURRENCY_OPTIONS.length).toBeGreaterThan(140)
+    for (const code of ['US', 'GB', 'JP', 'BR', 'RW', 'KE', 'DE', 'AU']) {
       expect(COUNTRY_OPTIONS.some((c) => c.code === code)).toBe(true)
     }
-    for (const code of ['RWF', 'UGX', 'TZS', 'BIF', 'CDF', 'SSP', 'ETB', 'ZMW']) {
+    for (const code of ['USD', 'EUR', 'JPY', 'BRL', 'RWF', 'KES', 'GBP']) {
       expect(CURRENCY_OPTIONS.some((c) => c.code === code)).toBe(true)
+    }
+    // >2-decimal currencies are excluded
+    for (const code of ['BHD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND']) {
+      expect(CURRENCY_OPTIONS.some((c) => c.code === code)).toBe(false)
     }
   })
 
@@ -64,8 +69,8 @@ describe('CreateOrganizationPage', () => {
     expect(
       await screen.findByText('Organization name is required'),
     ).toBeInTheDocument()
-    expect(screen.getAllByText('Select a country').length).toBeGreaterThanOrEqual(2)
-    expect(screen.getAllByText('Select a currency').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText('Select a valid country')).toBeInTheDocument()
+    expect(screen.getByText('Select a supported currency')).toBeInTheDocument()
     expect(createOrganization).not.toHaveBeenCalled()
   })
 
@@ -87,11 +92,12 @@ describe('CreateOrganizationPage', () => {
 
     await waitFor(() => expect(navigateMock).toHaveBeenCalledWith('/account'))
     expect(useOrganizationStore.getState().currentOrganizationId).toBe('org-1')
-    expect(vi.mocked(createOrganization).mock.calls[0][0]).toEqual({
+    expect(vi.mocked(createOrganization).mock.calls[0][0]).toMatchObject({
       name: 'Acme Consulting',
       countryCode: 'US',
       baseCurrency: 'USD',
     })
+    expect(typeof vi.mocked(createOrganization).mock.calls[0][0].timezone).toBe('string')
   })
 
   it('A1 & A2: keeps the newly created second RWF business selected when a business list is already cached with OrgSwitcher mounted', async () => {

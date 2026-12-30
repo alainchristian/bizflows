@@ -1,14 +1,16 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Button, Callout, Select, TextArea, TextField } from '@radix-ui/themes'
+import { Button, Callout, TextArea, TextField } from '@radix-ui/themes'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
-import { Controller, FormProvider, useForm } from 'react-hook-form'
+import { FormProvider, useForm } from 'react-hook-form'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { LineItemTable } from '../../components/LineItemTable.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
+import { SuspendedReadOnlyNotice } from '../../components/SuspendedReadOnlyNotice.tsx'
 import { listCatalogItems } from '../../features/catalog/api.ts'
 import { listCustomers } from '../../features/crm/api.ts'
 import { CURRENCY_OPTIONS } from '../../features/organizations/schemas.ts'
+import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import { createQuotation, getQuotation, updateQuotation } from '../../features/quotations/api.ts'
 import { quotationFormSchema, type QuotationFormValues } from '../../features/quotations/schemas.ts'
 import { ApiError } from '../../lib/api.ts'
@@ -20,6 +22,7 @@ export function QuotationBuilderPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
 
   const { data: existingQuotation } = useQuery({
     queryKey: ['quotations', id],
@@ -48,7 +51,6 @@ export function QuotationBuilderPage() {
     },
   })
   const {
-    control,
     register,
     handleSubmit,
     reset,
@@ -116,10 +118,15 @@ export function QuotationBuilderPage() {
         description="Line item prices and tax rules are snapshotted when the quotation is saved."
       />
 
+      {!canWrite && <SuspendedReadOnlyNotice reason={writeDisabledReason} />}
+
       <FormProvider {...form}>
         <form
           className="space-y-6"
-          onSubmit={handleSubmit((values) => mutation.mutate(values))}
+          onSubmit={handleSubmit((values) => {
+            if (!canWrite) return
+            mutation.mutate(values)
+          })}
         >
           {mutation.isError && (
             <Callout.Root color="red">
@@ -134,22 +141,18 @@ export function QuotationBuilderPage() {
           <div className="grid grid-cols-1 gap-4 bf-card p-6 sm:grid-cols-3">
             <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               Customer
-              <Controller
-                control={control}
-                name="customerId"
-                render={({ field }) => (
-                  <Select.Root value={field.value} onValueChange={field.onChange}>
-                    <Select.Trigger placeholder="Select a customer" />
-                    <Select.Content>
-                      {(customers ?? []).map((customer) => (
-                        <Select.Item key={customer.id} value={customer.id}>
-                          {customer.name}
-                        </Select.Item>
-                      ))}
-                    </Select.Content>
-                  </Select.Root>
-                )}
-              />
+              <select
+                aria-label="Customer"
+                className="h-9 rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-3 text-sm font-normal text-[var(--bf-text)]"
+                {...register('customerId')}
+              >
+                <option value="">Select a customer</option>
+                {(customers ?? []).map((customer) => (
+                  <option key={customer.id} value={customer.id}>
+                    {customer.name}
+                  </option>
+                ))}
+              </select>
               {errors.customerId && (
                 <span className="text-xs font-normal text-red-600">{errors.customerId.message}</span>
               )}
@@ -157,22 +160,18 @@ export function QuotationBuilderPage() {
 
             <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               Currency
-              <Controller
-                control={control}
-                name="currencyCode"
-                render={({ field }) => (
-                  <Select.Root value={field.value} onValueChange={field.onChange}>
-                    <Select.Trigger placeholder="Select a currency" />
-                    <Select.Content>
-                      {CURRENCY_OPTIONS.map((option) => (
-                        <Select.Item key={option.code} value={option.code}>
-                          {option.label}
-                        </Select.Item>
-                      ))}
-                    </Select.Content>
-                  </Select.Root>
-                )}
-              />
+              <select
+                aria-label="Currency"
+                className="h-9 rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-3 text-sm font-normal text-[var(--bf-text)]"
+                {...register('currencyCode')}
+              >
+                <option value="">Select a currency</option>
+                {CURRENCY_OPTIONS.map((option) => (
+                  <option key={option.code} value={option.code}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
               {errors.currencyCode && (
                 <span className="text-xs font-normal text-red-600">
                   {errors.currencyCode.message}
@@ -199,7 +198,13 @@ export function QuotationBuilderPage() {
             />
           </div>
 
-          <Button type="submit" size="3" disabled={mutation.isPending} className="w-fit">
+          <Button
+            type="submit"
+            size="3"
+            disabled={mutation.isPending || !canWrite}
+            title={writeDisabledReason}
+            className="w-fit"
+          >
             {mutation.isPending
               ? isEditing
                 ? 'Saving...'

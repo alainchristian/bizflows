@@ -53,7 +53,7 @@ describe('QuotationsPage', () => {
     expect(await screen.findByText('Q-0001')).toBeInTheDocument()
     expect(screen.getByText('Acme Co')).toBeInTheDocument()
     expect(screen.getByText('sent')).toBeInTheDocument()
-    expect(screen.getByText('110.00 USD')).toBeInTheDocument()
+    expect(screen.getAllByText('110.00 USD').length).toBeGreaterThanOrEqual(1)
   })
 
   it('shows an empty state with no quotations', async () => {

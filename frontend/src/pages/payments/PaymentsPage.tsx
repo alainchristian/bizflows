@@ -8,10 +8,10 @@ import { MetricStrip } from '../../components/MetricStrip.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
 import { SlideOver } from '../../components/SlideOver.tsx'
 import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
-import { fromPriceAmount } from '../../features/catalog/schemas.ts'
 import { listCustomers } from '../../features/crm/api.ts'
 import { listInvoices } from '../../features/invoicing/api.ts'
-import { listMyOrganizations } from '../../features/organizations/api.ts'
+import { getCurrentOrganization, listMyOrganizations } from '../../features/organizations/api.ts'
+import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import {
   canRefundPayments,
   listPayments,
@@ -21,6 +21,8 @@ import {
   type PaymentStatus,
 } from '../../features/payments/api.ts'
 import { ApiError } from '../../lib/api.ts'
+import { formatMoney, formatTotalsByCurrency } from '../../lib/intl.ts'
+import { formatUtcDate } from '../../lib/report-money.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 const STATUS_TONE: Record<PaymentStatus, StatusTone> = {
@@ -37,10 +39,16 @@ const FILTERS: { value: 'all' | PaymentStatus; label: string }[] = [
 export function PaymentsPage() {
   const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
   const [statusFilter, setStatusFilter] = useState<'all' | PaymentStatus>('all')
   const [refundTarget, setRefundTarget] = useState<Payment | null>(null)
   const [refundReason, setRefundReason] = useState('')
 
+  const { data: organization } = useQuery({
+    queryKey: ['organizations', 'current', currentOrganizationId],
+    queryFn: getCurrentOrganization,
+    enabled: currentOrganizationId !== null,
+  })
   const { data: organizations } = useQuery({
     queryKey: ['organizations'],
     queryFn: listMyOrganizations,
@@ -111,7 +119,7 @@ export function PaymentsPage() {
     },
     {
       header: 'Date',
-      accessorFn: (p) => new Date(p.paidAt).toISOString().slice(0, 10),
+      accessorFn: (p) => formatUtcDate(p.paidAt, organization?.timezone),
       cell: (c) => (
         <span className="font-numeric text-xs text-[var(--bf-text-secondary)]">
           {c.getValue() as string}
@@ -120,7 +128,7 @@ export function PaymentsPage() {
     },
     {
       header: 'Amount',
-      accessorFn: (p) => `${fromPriceAmount(p.amount)} ${p.currencyCode}`,
+      accessorFn: (p) => formatMoney(p.amount, p.currencyCode),
       cell: (c) => <span className="font-numeric font-medium">{c.getValue() as string}</span>,
     },
     {
@@ -142,6 +150,8 @@ export function PaymentsPage() {
                   size="1"
                   variant="soft"
                   color="red"
+                  disabled={!canWrite}
+                  title={writeDisabledReason}
                   onClick={(e) => {
                     e.stopPropagation()
                     setRefundTarget(row.original)
@@ -165,13 +175,10 @@ export function PaymentsPage() {
 
   const all = payments ?? []
   const filtered = statusFilter === 'all' ? all : all.filter((p) => p.status === statusFilter)
-  const currency = all[0]?.currencyCode ?? 'USD'
-  const collectedTotal = all
-    .filter((p) => p.status === 'completed')
-    .reduce((sum, p) => sum + p.amount, 0)
-  const refundedTotal = all
-    .filter((p) => p.status === 'refunded')
-    .reduce((sum, p) => sum + p.amount, 0)
+  const completedPayments = all.filter((p) => p.status === 'completed')
+  const refundedPayments = all.filter((p) => p.status === 'refunded')
+  const collectedDisplay = formatTotalsByCurrency(completedPayments, (p) => p.currencyCode, (p) => p.amount)
+  const refundedDisplay = formatTotalsByCurrency(refundedPayments, (p) => p.currencyCode, (p) => p.amount)
 
   return (
     <div className="space-y-6">
@@ -186,19 +193,17 @@ export function PaymentsPage() {
           items={[
             {
               label: 'Total Collected',
-              value: fromPriceAmount(collectedTotal),
-              unit: currency,
+              value: collectedDisplay,
               accent: 'success',
             },
             {
               label: 'Refunded',
-              value: fromPriceAmount(refundedTotal),
-              unit: currency,
-              accent: refundedTotal > 0 ? 'danger' : 'default',
+              value: refundedDisplay,
+              accent: refundedPayments.length > 0 ? 'danger' : 'default',
             },
             {
               label: 'Completed Payments',
-              value: String(all.filter((p) => p.status === 'completed').length),
+              value: String(completedPayments.length),
             },
             {
               label: 'Total Transactions',
@@ -269,7 +274,7 @@ export function PaymentsPage() {
             <div className="rounded-md border border-[var(--bf-border)] bg-[var(--bf-bg)] p-3.5 text-sm">
               <p className="text-xs text-[var(--bf-text-muted)]">Amount to refund</p>
               <p className="font-numeric mt-0.5 text-base font-semibold">
-                {fromPriceAmount(refundTarget.amount)} {refundTarget.currencyCode}
+                {formatMoney(refundTarget.amount, refundTarget.currencyCode)}
               </p>
             </div>
             <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
@@ -282,7 +287,12 @@ export function PaymentsPage() {
               />
             </label>
             <div className="flex gap-2.5 pt-2">
-              <Button type="submit" color="red" disabled={refundMutation.isPending}>
+              <Button
+                type="submit"
+                color="red"
+                disabled={refundMutation.isPending || !canWrite}
+                title={writeDisabledReason}
+              >
                 {refundMutation.isPending ? 'Refunding...' : 'Confirm refund'}
               </Button>
               <Button

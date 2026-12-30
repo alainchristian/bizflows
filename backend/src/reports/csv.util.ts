@@ -1,3 +1,5 @@
+import { formatCsvMoney, formatDateInTimezone } from '../common/intl/reference-data.js';
+
 export const UTF8_BOM = '\uFEFF';
 export const CSV_CRLF = '\r\n';
 
@@ -16,10 +18,13 @@ export function csvNumber(value: string | number | null | undefined): CsvCell {
 }
 
 /**
- * Formats integer hundredths (minor units) as a plain decimal with 2 places
- * and no thousands separators (e.g. 123456 -> "1234.56", -250 -> "-2.50").
+ * Formats integer hundredths (minor units) as a plain ungrouped numeric string
+ * using the currency's own decimal places (defaults to 2 when omitted).
  */
-export function formatCsvAmount(minorUnits: number): string {
+export function formatCsvAmount(minorUnits: number, currencyCode?: string): string {
+  if (currencyCode) {
+    return formatCsvMoney(minorUnits, currencyCode);
+  }
   const truncated = Math.trunc(minorUnits);
   const sign = truncated < 0 ? '-' : '';
   const abs = Math.abs(truncated);
@@ -29,10 +34,17 @@ export function formatCsvAmount(minorUnits: number): string {
 }
 
 /**
- * Formats an ISO timestamp or YYYY-MM-DD string as UTC YYYY-MM-DD (or empty string).
+ * Formats an ISO timestamp or YYYY-MM-DD string as YYYY-MM-DD in the given
+ * business time zone (defaults to UTC; plain YYYY-MM-DD calendar dates stay unchanged).
  */
-export function formatCsvDate(value: string | null | undefined): string {
+export function formatCsvDate(value: string | null | undefined, timezone?: string | null): string {
   if (!value) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return value;
+  }
+  if (timezone) {
+    return formatDateInTimezone(value, timezone);
+  }
   return value.slice(0, 10);
 }
 
