@@ -115,11 +115,13 @@ describe('QuotationBuilderPage', () => {
       items: [
         {
           id: 'qline-1',
+          position: 0,
           catalogItemId: 'catalog-1',
           name: 'Consulting Hour',
           description: null,
           quantity: 2,
           unitPriceAmount: 10000,
+          lineAmount: 20000,
           taxRuleId: null,
           taxRuleName: null,
           taxRateBasisPoints: 0,
