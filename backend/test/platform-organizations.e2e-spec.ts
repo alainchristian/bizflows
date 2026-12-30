@@ -258,6 +258,7 @@ describe('Platform Tenant Directory & Suspension (e2e)', () => {
         'platform_users:UPDATE',
         'subscription_payments:INSERT',
         'subscription_payments:SELECT',
+        'subscription_payments:UPDATE',
         'subscriptions:SELECT',
         'subscriptions:UPDATE',
         'users:SELECT',
@@ -276,6 +277,11 @@ describe('Platform Tenant Directory & Suspension (e2e)', () => {
         'paid_until',
         'plan_code',
         'updated_at',
+      ]);
+      expect(byTableAndPriv.get('subscription_payments:UPDATE')).toEqual([
+        'cancellation_reason',
+        'cancelled_at',
+        'cancelled_by_platform_user_id',
       ]);
 
       expect(byTableAndPriv.get('organizations:SELECT')).toEqual([
