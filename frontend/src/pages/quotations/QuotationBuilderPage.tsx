@@ -6,9 +6,11 @@ import { Controller, FormProvider, useForm } from 'react-hook-form'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { LineItemTable } from '../../components/LineItemTable.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
+import { SuspendedReadOnlyNotice } from '../../components/SuspendedReadOnlyNotice.tsx'
 import { listCatalogItems } from '../../features/catalog/api.ts'
 import { listCustomers } from '../../features/crm/api.ts'
 import { CURRENCY_OPTIONS } from '../../features/organizations/schemas.ts'
+import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import { createQuotation, getQuotation, updateQuotation } from '../../features/quotations/api.ts'
 import { quotationFormSchema, type QuotationFormValues } from '../../features/quotations/schemas.ts'
 import { ApiError } from '../../lib/api.ts'
@@ -20,6 +22,7 @@ export function QuotationBuilderPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
 
   const { data: existingQuotation } = useQuery({
     queryKey: ['quotations', id],
@@ -116,10 +119,15 @@ export function QuotationBuilderPage() {
         description="Line item prices and tax rules are snapshotted when the quotation is saved."
       />
 
+      {!canWrite && <SuspendedReadOnlyNotice reason={writeDisabledReason} />}
+
       <FormProvider {...form}>
         <form
           className="space-y-6"
-          onSubmit={handleSubmit((values) => mutation.mutate(values))}
+          onSubmit={handleSubmit((values) => {
+            if (!canWrite) return
+            mutation.mutate(values)
+          })}
         >
           {mutation.isError && (
             <Callout.Root color="red">
@@ -199,7 +207,13 @@ export function QuotationBuilderPage() {
             />
           </div>
 
-          <Button type="submit" size="3" disabled={mutation.isPending} className="w-fit">
+          <Button
+            type="submit"
+            size="3"
+            disabled={mutation.isPending || !canWrite}
+            title={writeDisabledReason}
+            className="w-fit"
+          >
             {mutation.isPending
               ? isEditing
                 ? 'Saving...'

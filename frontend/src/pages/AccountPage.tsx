@@ -8,6 +8,7 @@ import {
   getCurrentOrganization,
   updateOrganizationSettings,
 } from '../features/organizations/api.ts'
+import { useOrganizationWriteAccess } from '../features/organizations/use-organization-write-access.ts'
 import { ApiError } from '../lib/api.ts'
 import { useAuthStore } from '../stores/auth-store.ts'
 import { useOrganizationStore } from '../stores/organization-store.ts'
@@ -22,6 +23,7 @@ export function AccountPage() {
   const clearCurrentOrganizationId = useOrganizationStore(
     (state) => state.clearCurrentOrganizationId,
   )
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
 
   const { data: user, isLoading, isError } = useQuery({
     queryKey: ['auth', 'me'],
@@ -170,14 +172,15 @@ export function AccountPage() {
                 <TextField.Root
                   placeholder="e.g. INV-"
                   value={invoicePrefix}
+                  disabled={!canWrite}
                   onChange={(e) => setInvoicePrefix(e.target.value)}
                 />
               </label>
 
               <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
                 Date format
-                <Select.Root value={dateFormat} onValueChange={setDateFormat}>
-                  <Select.Trigger />
+                <Select.Root value={dateFormat} disabled={!canWrite} onValueChange={setDateFormat}>
+                  <Select.Trigger title={writeDisabledReason} />
                   <Select.Content>
                     {DATE_FORMATS.map((fmt) => (
                       <Select.Item key={fmt} value={fmt}>
@@ -192,15 +195,23 @@ export function AccountPage() {
             <label className="flex items-center gap-2.5 text-sm text-[var(--bf-text-secondary)]">
               <Checkbox
                 checked={taxInclusive}
+                disabled={!canWrite}
                 onCheckedChange={(checked) => setTaxInclusive(checked === true)}
               />
               Default to tax-inclusive pricing
             </label>
 
-            <div>
-              <Button type="submit" disabled={settingsMutation.isPending}>
+            <div className="space-y-1.5">
+              <Button
+                type="submit"
+                disabled={settingsMutation.isPending || !canWrite}
+                title={writeDisabledReason}
+              >
                 {settingsMutation.isPending ? 'Saving...' : 'Save settings'}
               </Button>
+              {writeDisabledReason && (
+                <p className="text-xs text-[var(--bf-text-muted)]">{writeDisabledReason}</p>
+              )}
             </div>
           </form>
         </section>

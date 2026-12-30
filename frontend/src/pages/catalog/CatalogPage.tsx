@@ -22,6 +22,7 @@ import {
 } from '../../features/catalog/schemas.ts'
 import { CURRENCY_OPTIONS } from '../../features/organizations/schemas.ts'
 import { listMyOrganizations } from '../../features/organizations/api.ts'
+import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import { listTaxRules } from '../../features/tax/api.ts'
 import { fromRateBasisPoints } from '../../features/tax/schemas.ts'
 import { ApiError } from '../../lib/api.ts'
@@ -42,6 +43,7 @@ const EMPTY_FORM: CatalogItemFormValues = {
 export function CatalogPage() {
   const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
   const [showForm, setShowForm] = useState(false)
   const [editingItem, setEditingItem] = useState<CatalogItem | null>(null)
 
@@ -172,14 +174,21 @@ export function CatalogPage() {
               const item = row.original
               return (
                 <div className="flex gap-2">
-                  <Button variant="soft" size="1" onClick={() => openEditForm(item)}>
+                  <Button
+                    variant="soft"
+                    size="1"
+                    disabled={!canWrite}
+                    title={writeDisabledReason}
+                    onClick={() => openEditForm(item)}
+                  >
                     Edit
                   </Button>
                   <Button
                     variant="soft"
                     color={item.isActive ? 'red' : 'green'}
                     size="1"
-                    disabled={toggleActiveMutation.isPending}
+                    disabled={toggleActiveMutation.isPending || !canWrite}
+                    title={writeDisabledReason}
                     onClick={() => toggleActiveMutation.mutate(item)}
                   >
                     {item.isActive ? 'Deactivate' : 'Activate'}
@@ -206,7 +215,13 @@ export function CatalogPage() {
         eyebrow="Sales & Billing"
         title="Catalog"
         description="Standardized services and products with default pricing and tax rules."
-        actions={canManage ? <Button onClick={openCreateForm}>New item</Button> : undefined}
+        actions={
+          canManage ? (
+            <Button disabled={!canWrite} title={writeDisabledReason} onClick={openCreateForm}>
+              New item
+            </Button>
+          ) : undefined
+        }
       />
 
       {canManage && (
@@ -323,7 +338,11 @@ export function CatalogPage() {
             </label>
 
             <div className="mt-2 flex items-center gap-3 border-t border-[var(--bf-border)] pt-4">
-              <Button type="submit" disabled={saveMutation.isPending}>
+              <Button
+                type="submit"
+                disabled={saveMutation.isPending || !canWrite}
+                title={writeDisabledReason}
+              >
                 {saveMutation.isPending
                   ? 'Saving...'
                   : editingItem

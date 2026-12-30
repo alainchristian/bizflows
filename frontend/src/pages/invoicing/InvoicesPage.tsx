@@ -11,6 +11,7 @@ import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
 import { fromPriceAmount } from '../../features/catalog/schemas.ts'
 import { listCustomers } from '../../features/crm/api.ts'
 import { listInvoices, type Invoice, type InvoiceStatus } from '../../features/invoicing/api.ts'
+import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 const STATUS_TONE: Record<InvoiceStatus, StatusTone> = {
@@ -34,6 +35,7 @@ const FILTER_OPTIONS: { value: 'all' | InvoiceStatus; label: string }[] = [
 export function InvoicesPage() {
   const navigate = useNavigate()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
   const [statusFilter, setStatusFilter] = useState<'all' | InvoiceStatus>('all')
 
   const invoicesQuery = useQuery({
@@ -114,7 +116,15 @@ export function InvoicesPage() {
         eyebrow="Sales & Billing"
         title="Invoices"
         description="Sequentially numbered client invoices with automated overdue tracking and credit notes."
-        actions={<Button onClick={() => navigate('/invoices/new')}>New invoice</Button>}
+        actions={
+          <Button
+            disabled={!canWrite}
+            title={writeDisabledReason}
+            onClick={() => navigate('/invoices/new')}
+          >
+            New invoice
+          </Button>
+        }
       />
 
       {invoicesQuery.isError && (

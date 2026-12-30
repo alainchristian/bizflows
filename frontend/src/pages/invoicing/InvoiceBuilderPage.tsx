@@ -7,9 +7,11 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { LineItemTable } from '../../components/LineItemTable.tsx'
 import { ApiErrorMessage } from '../../components/ApiErrorMessage.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
+import { SuspendedReadOnlyNotice } from '../../components/SuspendedReadOnlyNotice.tsx'
 import { listCatalogItems } from '../../features/catalog/api.ts'
 import { listCustomers } from '../../features/crm/api.ts'
 import { CURRENCY_OPTIONS } from '../../features/organizations/schemas.ts'
+import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import { createInvoice, getInvoice, updateInvoice } from '../../features/invoicing/api.ts'
 import { invoiceFormSchema, type InvoiceFormValues } from '../../features/invoicing/schemas.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
@@ -20,6 +22,7 @@ export function InvoiceBuilderPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
 
   const { data: existingInvoice } = useQuery({
     queryKey: ['invoices', id],
@@ -116,10 +119,15 @@ export function InvoiceBuilderPage() {
         description="Assigns sequential invoice numbering and snapshots all line item pricing."
       />
 
+      {!canWrite && <SuspendedReadOnlyNotice reason={writeDisabledReason} />}
+
       <FormProvider {...form}>
         <form
           className="space-y-6"
-          onSubmit={handleSubmit((values) => mutation.mutate(values))}
+          onSubmit={handleSubmit((values) => {
+            if (!canWrite) return
+            mutation.mutate(values)
+          })}
         >
           {mutation.isError && (
             <Callout.Root color="red">
@@ -200,7 +208,13 @@ export function InvoiceBuilderPage() {
             />
           </div>
 
-          <Button type="submit" size="3" disabled={mutation.isPending} className="w-fit">
+          <Button
+            type="submit"
+            size="3"
+            disabled={mutation.isPending || !canWrite}
+            title={writeDisabledReason}
+            className="w-fit"
+          >
             {mutation.isPending
               ? isEditing
                 ? 'Saving...'

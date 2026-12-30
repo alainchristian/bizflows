@@ -22,6 +22,7 @@ import {
 } from '../../features/invoicing/api.ts'
 import { canCreateCreditNotes, canVoidInvoices } from '../../features/invoicing/schemas.ts'
 import { listMyOrganizations } from '../../features/organizations/api.ts'
+import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import {
   createPaymentLink,
   listInvoicePayments,
@@ -58,6 +59,7 @@ export function InvoiceDetailPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
   const [confirmVoidOpen, setConfirmVoidOpen] = useState(false)
   const [paymentDrawerOpen, setPaymentDrawerOpen] = useState(false)
   const [paymentAmount, setPaymentAmount] = useState('')
@@ -272,11 +274,18 @@ export function InvoiceDetailPage() {
                   variant="outline"
                   color="gray"
                   onClick={() => linkMutation.mutate()}
-                  disabled={linkMutation.isPending}
+                  disabled={linkMutation.isPending || !canWrite}
+                  title={writeDisabledReason}
                 >
                   {linkMutation.isPending ? 'Generating...' : 'Payment link'}
                 </Button>
-                <Button onClick={openPaymentDrawer}>Record payment</Button>
+                <Button
+                  disabled={!canWrite}
+                  title={writeDisabledReason}
+                  onClick={openPaymentDrawer}
+                >
+                  Record payment
+                </Button>
               </>
             )}
             {invoice.status === 'draft' && (
@@ -284,11 +293,17 @@ export function InvoiceDetailPage() {
                 <Button
                   variant="outline"
                   color="gray"
+                  disabled={!canWrite}
+                  title={writeDisabledReason}
                   onClick={() => navigate(`/invoices/${invoice.id}/edit`)}
                 >
                   Edit draft
                 </Button>
-                <Button onClick={() => sendMutation.mutate()} disabled={sendMutation.isPending}>
+                <Button
+                  onClick={() => sendMutation.mutate()}
+                  disabled={sendMutation.isPending || !canWrite}
+                  title={writeDisabledReason}
+                >
                   {sendMutation.isPending ? 'Sending...' : 'Send to customer'}
                 </Button>
               </>
@@ -298,7 +313,8 @@ export function InvoiceDetailPage() {
                 color="red"
                 variant="soft"
                 onClick={() => setConfirmVoidOpen(true)}
-                disabled={voidMutation.isPending}
+                disabled={voidMutation.isPending || !canWrite}
+                title={writeDisabledReason}
               >
                 Void invoice
               </Button>
@@ -478,7 +494,12 @@ export function InvoiceDetailPage() {
             <h3 className="text-sm font-semibold text-[var(--bf-text)]">Issue a credit note</h3>
             <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
               Amount
-              <TextField.Root inputMode="decimal" placeholder="0.00" {...register('amount')} />
+              <TextField.Root
+                inputMode="decimal"
+                placeholder="0.00"
+                disabled={!canWrite}
+                {...register('amount')}
+              />
               {errors.amount && (
                 <span className="text-xs font-normal text-[var(--bf-danger)]">
                   {errors.amount.message}
@@ -487,16 +508,24 @@ export function InvoiceDetailPage() {
             </label>
             <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
               Reason
-              <TextArea {...register('reason')} />
+              <TextArea disabled={!canWrite} {...register('reason')} />
               {errors.reason && (
                 <span className="text-xs font-normal text-[var(--bf-danger)]">
                   {errors.reason.message}
                 </span>
               )}
             </label>
-            <Button type="submit" disabled={creditNoteMutation.isPending} className="w-fit">
+            <Button
+              type="submit"
+              disabled={creditNoteMutation.isPending || !canWrite}
+              title={writeDisabledReason}
+              className="w-fit"
+            >
               {creditNoteMutation.isPending ? 'Issuing...' : 'Issue credit note'}
             </Button>
+            {writeDisabledReason && (
+              <p className="text-xs text-[var(--bf-text-muted)]">{writeDisabledReason}</p>
+            )}
           </form>
         )}
       </div>
@@ -567,7 +596,11 @@ export function InvoiceDetailPage() {
             />
           </label>
           <div className="flex gap-2.5 pt-2">
-            <Button type="submit" disabled={recordPaymentMutation.isPending}>
+            <Button
+              type="submit"
+              disabled={recordPaymentMutation.isPending || !canWrite}
+              title={writeDisabledReason}
+            >
               {recordPaymentMutation.isPending ? 'Recording...' : 'Save payment'}
             </Button>
             <Button

@@ -8,6 +8,7 @@ import { DataTable } from '../../components/DataTable.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
 import { SlideOver } from '../../components/SlideOver.tsx'
 import { listMyOrganizations } from '../../features/organizations/api.ts'
+import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import { createTaxRule, listTaxRules, updateTaxRule, type TaxRule } from '../../features/tax/api.ts'
 import {
   canManageTaxRules,
@@ -24,6 +25,7 @@ const EMPTY_FORM: TaxRuleFormValues = { name: '', rate: '', isInclusive: false }
 export function TaxRulesPage() {
   const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
   const [showForm, setShowForm] = useState(false)
   const [editingRule, setEditingRule] = useState<TaxRule | null>(null)
 
@@ -120,14 +122,21 @@ export function TaxRulesPage() {
         const rule = row.original
         return (
           <div className="flex gap-2">
-            <Button variant="soft" size="1" onClick={() => openEditForm(rule)}>
+            <Button
+              variant="soft"
+              size="1"
+              disabled={!canWrite}
+              title={writeDisabledReason}
+              onClick={() => openEditForm(rule)}
+            >
               Edit
             </Button>
             <Button
               variant="soft"
               color={rule.isActive ? 'red' : 'green'}
               size="1"
-              disabled={toggleActiveMutation.isPending}
+              disabled={toggleActiveMutation.isPending || !canWrite}
+              title={writeDisabledReason}
               onClick={() => toggleActiveMutation.mutate(rule)}
             >
               {rule.isActive ? 'Deactivate' : 'Activate'}
@@ -160,7 +169,11 @@ export function TaxRulesPage() {
         eyebrow="Workspace · Tax Engine"
         title="Tax settings"
         description="Configure inclusive or exclusive tax rules calculated in integer basis points."
-        actions={<Button onClick={openCreateForm}>New tax rule</Button>}
+        actions={
+          <Button disabled={!canWrite} title={writeDisabledReason} onClick={openCreateForm}>
+            New tax rule
+          </Button>
+        }
       />
 
       <SlideOver
@@ -215,7 +228,11 @@ export function TaxRulesPage() {
           </label>
 
           <div className="mt-2 flex items-center gap-3 border-t border-[var(--bf-border)] pt-4">
-            <Button type="submit" disabled={saveMutation.isPending}>
+            <Button
+              type="submit"
+              disabled={saveMutation.isPending || !canWrite}
+              title={writeDisabledReason}
+            >
               {saveMutation.isPending
                 ? 'Saving...'
                 : editingRule
