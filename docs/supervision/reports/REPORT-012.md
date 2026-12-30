@@ -167,3 +167,67 @@ Finished in 104ms on 134 files with 116 rules using 8 threads.
 
 ✓ built in 5.01s
 ```
+
+---
+
+## Rework 1 — G1 (Row-level `FOR UPDATE` locking on lead conversion and edit)
+
+### Changes
+- Added `LeadsRepository.findByIdForUpdate(id)` in `backend/src/crm/repositories/leads.repository.ts`, using `createQueryBuilder('lead').setLock('pessimistic_write')` scoped by `organizationId` inside the request's transaction (matching `InvoicesRepository.findByIdForUpdate`).
+- Updated both `LeadsService.convert` and `LeadsService.update` in `backend/src/crm/leads.service.ts` to read the lead via `findByIdForUpdate` and check `lead.status === LeadStatus.CONVERTED || lead.convertedCustomerId !== null` **after** acquiring the row lock, throwing `409 Conflict` when already converted.
+- Updated `backend/src/crm/leads.service.spec.ts` to verify both `convert` and `update` acquire the `FOR UPDATE` lock via `findByIdForUpdate`.
+- Added two 20-round concurrent e2e tests in `backend/test/crm.e2e-spec.ts` (`concurrent lead conversion & edit locking (REVIEW-012 G1)`):
+  - Two simultaneous `POST /api/v1/crm/leads/:id/convert` calls across 20 fresh leads: always `[201, 409]` and exactly one customer with `convertedFromLeadId === leadId`.
+  - Simultaneous `POST /api/v1/crm/leads/:id/convert` and `PATCH /api/v1/crm/leads/:id` across 20 fresh leads: convert always returns `201`, edit returns either `409` (both lead and customer retain original details) or `200` (customer has the edited details) — never a `200` edit missing from the created customer.
+
+### Verification Output
+
+```text
+=== BACKEND LINT ===
+> backend@0.0.1 lint
+> oxlint src/ test/
+
+Found 0 warnings and 0 errors.
+Finished in 71ms on 295 files with 96 rules using 8 threads.
+
+=== BACKEND TSC ===
+(npx tsc --noEmit exited with code 0)
+
+=== BACKEND UNIT TESTS ===
+> backend@0.0.1 test
+> vitest run
+
+ Test Files  27 passed (27)
+      Tests  247 passed (247)
+   Start at  16:12:14
+   Duration  6.50s (transform 6.38s, setup 0ms, import 31.19s, tests 2.32s, environment 4ms)
+
+=== BACKEND CRM E2E ===
+> npx vitest run --config vitest.config.e2e.ts test/crm.e2e-spec.ts
+
+ ✓  e2e  test/crm.e2e-spec.ts (15 tests) 6425ms
+       ✓ creates and edits customers with trimmed fields, clears email/phone, rejects blank/unknown fields, writes audit logs, and leaves issued PDFs unchanged  623ms
+       ✓ edits a non-converted lead, clears optional fields, writes audit log, locks converted leads (409), and enforces tenant/suspension checks  435ms
+       ✓ serializes two simultaneous conversions across 20 rounds: always one 201, one 409, and exactly one customer  708ms
+       ✓ serializes simultaneous conversion and edit across 20 rounds: never a 200 edit missing from the created customer  839ms
+
+ Test Files  1 passed (1)
+      Tests  15 passed (15)
+   Start at  16:12:22
+   Duration  10.93s (transform 1.41s, setup 0ms, import 4.33s, tests 6.42s, environment 0ms)
+
+=== BACKEND BUILD ===
+> backend@0.0.1 build
+> nest build
+(exited with code 0)
+
+=== FULL BACKEND E2E ===
+> backend@0.0.1 test:e2e
+> vitest run --config ./vitest.config.e2e.ts --no-file-parallelism
+
+ Test Files  25 passed (25)
+      Tests  212 passed (212)
+   Start at  16:14:12
+   Duration  174.40s (transform 4.06s, setup 0ms, import 47.61s, tests 121.32s, environment 3ms)
+```
+

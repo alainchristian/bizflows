@@ -12,6 +12,7 @@ describe('LeadsService', () => {
     save: ReturnType<typeof vi.fn>;
     mergeAndSave: ReturnType<typeof vi.fn>;
     findByIdInCurrentOrganization: ReturnType<typeof vi.fn>;
+    findByIdForUpdate: ReturnType<typeof vi.fn>;
     listForCurrentOrganization: ReturnType<typeof vi.fn>;
   };
   let customersRepository: { create: ReturnType<typeof vi.fn> };
@@ -24,6 +25,7 @@ describe('LeadsService', () => {
       save: vi.fn((entity) => Promise.resolve(entity)),
       mergeAndSave: vi.fn((entity, patch) => Promise.resolve({ ...entity, ...patch })),
       findByIdInCurrentOrganization: vi.fn(),
+      findByIdForUpdate: vi.fn(),
       listForCurrentOrganization: vi.fn(),
     };
     customersRepository = {
@@ -46,7 +48,7 @@ describe('LeadsService', () => {
 
   describe('convert', () => {
     it('creates a customer linked back to the lead, and marks the lead converted', async () => {
-      leadsRepository.findByIdInCurrentOrganization.mockResolvedValue({
+      leadsRepository.findByIdForUpdate.mockResolvedValue({
         id: 'lead-1',
         fullName: 'Jane Prospect',
         companyName: 'Acme Co',
@@ -58,6 +60,7 @@ describe('LeadsService', () => {
 
       const customer = await service.convert('lead-1');
 
+      expect(leadsRepository.findByIdForUpdate).toHaveBeenCalledWith('lead-1');
       expect(customersRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({ name: 'Acme Co', convertedFromLeadId: 'lead-1' }),
       );
@@ -69,13 +72,14 @@ describe('LeadsService', () => {
     });
 
     it('falls back to the full name when the lead has no company name', async () => {
-      leadsRepository.findByIdInCurrentOrganization.mockResolvedValue({
+      leadsRepository.findByIdForUpdate.mockResolvedValue({
         id: 'lead-1',
         fullName: 'Jane Prospect',
         companyName: null,
         email: null,
         phone: null,
         status: LeadStatus.NEW,
+        convertedCustomerId: null,
       });
 
       await service.convert('lead-1');
@@ -86,9 +90,10 @@ describe('LeadsService', () => {
     });
 
     it('refuses to convert an already-converted lead', async () => {
-      leadsRepository.findByIdInCurrentOrganization.mockResolvedValue({
+      leadsRepository.findByIdForUpdate.mockResolvedValue({
         id: 'lead-1',
         status: LeadStatus.CONVERTED,
+        convertedCustomerId: 'customer-1',
       });
 
       await expect(service.convert('lead-1')).rejects.toThrow('already been converted');
@@ -98,7 +103,7 @@ describe('LeadsService', () => {
 
   describe('update', () => {
     it('updates editable fields and records a lead.updated audit log', async () => {
-      leadsRepository.findByIdInCurrentOrganization.mockResolvedValue({
+      leadsRepository.findByIdForUpdate.mockResolvedValue({
         id: 'lead-1',
         fullName: 'Jane Prospect',
         companyName: 'Acme Co',
@@ -114,6 +119,8 @@ describe('LeadsService', () => {
         { fullName: 'Jane Updated', companyName: null, email: null },
         'user-1',
       );
+
+      expect(leadsRepository.findByIdForUpdate).toHaveBeenCalledWith('lead-1');
 
       expect(updated).toMatchObject({
         fullName: 'Jane Updated',
@@ -145,7 +152,7 @@ describe('LeadsService', () => {
     });
 
     it('refuses to edit a converted lead', async () => {
-      leadsRepository.findByIdInCurrentOrganization.mockResolvedValue({
+      leadsRepository.findByIdForUpdate.mockResolvedValue({
         id: 'lead-1',
         status: LeadStatus.CONVERTED,
         convertedCustomerId: 'customer-1',

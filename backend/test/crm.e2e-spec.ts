@@ -616,4 +616,128 @@ describe('CRM: Leads & Customers (e2e)', () => {
       expect(suspEdit.body.code).toBe('ORGANIZATION_SUSPENDED');
     });
   });
+
+  describe('concurrent lead conversion & edit locking (REVIEW-012 G1)', () => {
+    it('serializes two simultaneous conversions across 20 rounds: always one 201, one 409, and exactly one customer', async () => {
+      const org = await createOrganizationWithOwner(app, {
+        organizationName: 'G1 Double Convert Co',
+      });
+
+      for (let i = 0; i < 20; i++) {
+        const created = await request(app.getHttpServer())
+          .post('/api/v1/crm/leads')
+          .set('Authorization', `Bearer ${org.accessToken}`)
+          .send({
+            fullName: `Race Lead ${i}`,
+            companyName: `Race Co ${i}`,
+            email: `race-${i}@example.test`,
+          })
+          .expect(201);
+        const leadId = created.body.id as string;
+
+        const [resA, resB] = await Promise.all([
+          request(app.getHttpServer())
+            .post(`/api/v1/crm/leads/${leadId}/convert`)
+            .set('Authorization', `Bearer ${org.accessToken}`),
+          request(app.getHttpServer())
+            .post(`/api/v1/crm/leads/${leadId}/convert`)
+            .set('Authorization', `Bearer ${org.accessToken}`),
+        ]);
+
+        const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+        expect(statuses).toEqual([201, 409]);
+
+        const winner = resA.status === 201 ? resA.body : resB.body;
+        const customersRes = await request(app.getHttpServer())
+          .get('/api/v1/crm/customers')
+          .set('Authorization', `Bearer ${org.accessToken}`)
+          .expect(200);
+        const matchingCustomers = (customersRes.body as Array<{ id: string; convertedFromLeadId: string | null }>).filter(
+          (c) => c.convertedFromLeadId === leadId,
+        );
+        expect(matchingCustomers).toHaveLength(1);
+        expect(matchingCustomers[0].id).toBe(winner.id);
+      }
+    });
+
+    it('serializes simultaneous conversion and edit across 20 rounds: never a 200 edit missing from the created customer', async () => {
+      const org = await createOrganizationWithOwner(app, {
+        organizationName: 'G1 Convert vs Edit Co',
+      });
+
+      for (let i = 0; i < 20; i++) {
+        const oldCompany = `Old Co ${i}`;
+        const oldEmail = `old-${i}@example.test`;
+        const newCompany = `New Co ${i}`;
+        const newEmail = `new-${i}@example.test`;
+
+        const created = await request(app.getHttpServer())
+          .post('/api/v1/crm/leads')
+          .set('Authorization', `Bearer ${org.accessToken}`)
+          .send({
+            fullName: `Prospect ${i}`,
+            companyName: oldCompany,
+            email: oldEmail,
+            phone: '+1 555 0100',
+          })
+          .expect(201);
+        const leadId = created.body.id as string;
+
+        const [convertRes, editRes] = await Promise.all([
+          request(app.getHttpServer())
+            .post(`/api/v1/crm/leads/${leadId}/convert`)
+            .set('Authorization', `Bearer ${org.accessToken}`),
+          request(app.getHttpServer())
+            .patch(`/api/v1/crm/leads/${leadId}`)
+            .set('Authorization', `Bearer ${org.accessToken}`)
+            .send({
+              fullName: `Updated Prospect ${i}`,
+              companyName: newCompany,
+              email: newEmail,
+              phone: '+1 555 0200',
+            }),
+        ]);
+
+        expect(convertRes.status).toBe(201);
+        expect([200, 409]).toContain(editRes.status);
+
+        const customer = (
+          await request(app.getHttpServer())
+            .get(`/api/v1/crm/customers/${convertRes.body.id}`)
+            .set('Authorization', `Bearer ${org.accessToken}`)
+            .expect(200)
+        ).body as { name: string; email: string | null; phone: string | null };
+
+        const lead = (
+          await request(app.getHttpServer())
+            .get(`/api/v1/crm/leads/${leadId}`)
+            .set('Authorization', `Bearer ${org.accessToken}`)
+            .expect(200)
+        ).body as {
+          status: string;
+          companyName: string | null;
+          email: string | null;
+          phone: string | null;
+        };
+
+        expect(lead.status).toBe('converted');
+
+        if (editRes.status === 200) {
+          // Edit won the lock before conversion: customer MUST have the edited details
+          expect(customer.name).toBe(newCompany);
+          expect(customer.email).toBe(newEmail);
+          expect(customer.phone).toBe('+1 555 0200');
+          expect(lead.companyName).toBe(newCompany);
+          expect(lead.email).toBe(newEmail);
+        } else {
+          // Conversion won the lock first: edit got 409 and both lead & customer kept the old details
+          expect(customer.name).toBe(oldCompany);
+          expect(customer.email).toBe(oldEmail);
+          expect(customer.phone).toBe('+1 555 0100');
+          expect(lead.companyName).toBe(oldCompany);
+          expect(lead.email).toBe(oldEmail);
+        }
+      }
+    });
+  });
 });

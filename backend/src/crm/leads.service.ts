@@ -50,8 +50,16 @@ export class LeadsService {
     return lead;
   }
 
+  private async findByIdForUpdate(id: string): Promise<Lead> {
+    const lead = await this.leadsRepository.findByIdForUpdate(id);
+    if (!lead) {
+      throw new NotFoundException('Lead not found');
+    }
+    return lead;
+  }
+
   async update(id: string, dto: UpdateLeadDto, actorUserId: string): Promise<Lead> {
-    const lead = await this.findById(id);
+    const lead = await this.findByIdForUpdate(id);
     if (lead.status === LeadStatus.CONVERTED || lead.convertedCustomerId !== null) {
       throw new ConflictException('Converted leads cannot be edited; edit the customer instead');
     }
@@ -85,8 +93,8 @@ export class LeadsService {
    * build order's explicit "preserve lead source/history" requirement.
    */
   async convert(id: string): Promise<Customer> {
-    const lead = await this.findById(id);
-    if (lead.status === LeadStatus.CONVERTED) {
+    const lead = await this.findByIdForUpdate(id);
+    if (lead.status === LeadStatus.CONVERTED || lead.convertedCustomerId !== null) {
       throw new ConflictException('This lead has already been converted');
     }
 
