@@ -8,9 +8,18 @@
  */
 
 const NON_COUNTRY_REGION_CODES = new Set([
-  'AC', 'AN', 'BU', 'CP', 'CQ', 'CS', 'DD', 'DG', 'EA', 'EU', 'EZ',
-  'FX', 'IC', 'NT', 'QO', 'SU', 'TA', 'TP', 'UN', 'XA', 'XB', 'XK',
-  'YD', 'YU', 'ZR', 'ZZ',
+  'AC', 'AN', 'BU', 'CP', 'CQ', 'CS', 'DD', 'DG', 'DY', 'EA', 'EU', 'EZ',
+  'FX', 'HV', 'IC', 'NH', 'NT', 'QO', 'RH', 'SU', 'TA', 'TP', 'UK', 'UN',
+  'VD', 'XA', 'XB', 'XK', 'YD', 'YU', 'ZR', 'ZZ',
+])
+
+const EXCLUDED_OBSOLETE_OR_NON_COUNTRY_CURRENCIES = new Set([
+  'CUC',
+  'HRK',
+  'SLL',
+  'XDR',
+  'XSU',
+  'ZWL',
 ])
 
 export interface CountryOption {
@@ -65,6 +74,7 @@ function buildCurrencyOptions(): CurrencyOption[] {
   const supported = Intl.supportedValuesOf('currency')
   const options: CurrencyOption[] = []
   for (const code of supported) {
+    if (EXCLUDED_OBSOLETE_OR_NON_COUNTRY_CURRENCIES.has(code)) continue
     const decimals = getCurrencyDecimals(code)
     if (decimals > 2) continue
     const name = dn.of(code) ?? enDn.of(code) ?? code
@@ -87,14 +97,35 @@ export function isSupportedCurrencyCode(code: string): boolean {
   return CURRENCY_CODE_SET.has(code)
 }
 
+const MODERN_IANA_TIMEZONES = [
+  'Asia/Ho_Chi_Minh',
+  'Asia/Kathmandu',
+  'Asia/Kolkata',
+  'Asia/Yangon',
+  'Europe/Kyiv',
+] as const
+
 export const TIMEZONE_OPTIONS: readonly string[] = Array.from(
-  new Set(['UTC', ...Intl.supportedValuesOf('timeZone')]),
+  new Set(['UTC', ...Intl.supportedValuesOf('timeZone'), ...MODERN_IANA_TIMEZONES]),
 ).sort()
+
+const CANONICAL_IANA_TIMEZONE_MAP: ReadonlyMap<string, string> = new Map(
+  TIMEZONE_OPTIONS.map((tz) => [tz.toLowerCase(), tz]),
+)
+
+export function canonicalizeIanaTimezone(tz: string): string | null {
+  const trimmed = tz.trim()
+  if (!trimmed) return null
+  return CANONICAL_IANA_TIMEZONE_MAP.get(trimmed.toLowerCase()) ?? null
+}
 
 export function getBrowserTimezone(): string {
   try {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
-    if (tz && isValidIanaTimezone(tz)) return tz
+    if (tz) {
+      const canonical = canonicalizeIanaTimezone(tz)
+      if (canonical) return canonical
+    }
   } catch {
     // ignore
   }
@@ -102,13 +133,7 @@ export function getBrowserTimezone(): string {
 }
 
 export function isValidIanaTimezone(tz: string): boolean {
-  if (!tz || tz.trim().length === 0) return false
-  try {
-    new Intl.DateTimeFormat(undefined, { timeZone: tz })
-    return true
-  } catch {
-    return false
-  }
+  return canonicalizeIanaTimezone(tz) !== null
 }
 
 export interface LocaleNumberSeparators {

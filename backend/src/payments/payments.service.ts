@@ -1,5 +1,6 @@
 import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
+import { hasValidCurrencyDecimals } from '../common/intl/reference-data.js';
 import { CustomersService } from '../crm/customers.service.js';
 import { InvoiceStatus } from '../invoicing/invoice-status.enum.js';
 import { computeBalanceDue } from '../invoicing/invoice-balance.js';
@@ -114,6 +115,11 @@ export class PaymentsService {
     }
     if (invoice.status === InvoiceStatus.PAID) {
       throw new BadRequestException('This invoice is already fully paid');
+    }
+    if (!hasValidCurrencyDecimals(dto.amount, invoice.currencyCode)) {
+      throw new BadRequestException(
+        `${invoice.currencyCode} uses whole amounts only (no decimal places)`,
+      );
     }
 
     const existing = await this.paymentsRepository.findByInvoiceId(invoice.id);

@@ -10,7 +10,7 @@ import { SlideOver } from '../../components/SlideOver.tsx'
 import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
 import { listCustomers } from '../../features/crm/api.ts'
 import { listInvoices } from '../../features/invoicing/api.ts'
-import { listMyOrganizations } from '../../features/organizations/api.ts'
+import { getCurrentOrganization, listMyOrganizations } from '../../features/organizations/api.ts'
 import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import {
   canRefundPayments,
@@ -22,6 +22,7 @@ import {
 } from '../../features/payments/api.ts'
 import { ApiError } from '../../lib/api.ts'
 import { formatMoney, formatTotalsByCurrency } from '../../lib/intl.ts'
+import { formatUtcDate } from '../../lib/report-money.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 const STATUS_TONE: Record<PaymentStatus, StatusTone> = {
@@ -43,6 +44,11 @@ export function PaymentsPage() {
   const [refundTarget, setRefundTarget] = useState<Payment | null>(null)
   const [refundReason, setRefundReason] = useState('')
 
+  const { data: organization } = useQuery({
+    queryKey: ['organizations', 'current', currentOrganizationId],
+    queryFn: getCurrentOrganization,
+    enabled: currentOrganizationId !== null,
+  })
   const { data: organizations } = useQuery({
     queryKey: ['organizations'],
     queryFn: listMyOrganizations,
@@ -113,7 +119,7 @@ export function PaymentsPage() {
     },
     {
       header: 'Date',
-      accessorFn: (p) => new Date(p.paidAt).toISOString().slice(0, 10),
+      accessorFn: (p) => formatUtcDate(p.paidAt, organization?.timezone),
       cell: (c) => (
         <span className="font-numeric text-xs text-[var(--bf-text-secondary)]">
           {c.getValue() as string}

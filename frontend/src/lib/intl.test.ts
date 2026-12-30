@@ -9,23 +9,37 @@ import {
   getCurrencyDecimals,
   isSupportedCurrencyCode,
   isValidCountryCode,
+  isValidIanaTimezone,
   parseAmountToMinor,
   parseRateToBasisPoints,
+  TIMEZONE_OPTIONS,
 } from './intl.ts'
 
 describe('frontend intl reference & money utilities', () => {
-  it('offers ISO 3166 countries and ISO 4217 currencies (excluding >2-decimal currencies)', () => {
-    expect(COUNTRY_OPTIONS.length).toBeGreaterThan(200)
+  it('offers 249 unique ISO 3166 countries, circulating <=2-decimal ISO 4217 currencies, and canonical IANA time zones (E1, R4, R6, R7)', () => {
+    expect(COUNTRY_OPTIONS.length).toBe(249)
+    expect(new Set(COUNTRY_OPTIONS.map((c) => c.label)).size).toBe(COUNTRY_OPTIONS.length)
     expect(isValidCountryCode('US')).toBe(true)
     expect(isValidCountryCode('JP')).toBe(true)
     expect(isValidCountryCode('XX')).toBe(false)
+    for (const alias of ['DY', 'HV', 'NH', 'RH', 'UK', 'VD']) {
+      expect(isValidCountryCode(alias)).toBe(false)
+    }
 
-    expect(CURRENCY_OPTIONS.length).toBeGreaterThan(140)
+    expect(CURRENCY_OPTIONS.length).toBeGreaterThan(135)
     expect(isSupportedCurrencyCode('USD')).toBe(true)
     expect(isSupportedCurrencyCode('JPY')).toBe(true)
     expect(isSupportedCurrencyCode('KWD')).toBe(false)
     expect(isSupportedCurrencyCode('BHD')).toBe(false)
     expect(isSupportedCurrencyCode('ZZZ')).toBe(false)
+    for (const obsolete of ['HRK', 'SLL', 'ZWL', 'CUC', 'XDR', 'XSU']) {
+      expect(isSupportedCurrencyCode(obsolete)).toBe(false)
+    }
+
+    expect(TIMEZONE_OPTIONS).toContain('Asia/Kolkata')
+    expect(isValidIanaTimezone('Asia/Kolkata')).toBe(true)
+    expect(isValidIanaTimezone('europe/paris')).toBe(true)
+    expect(isValidIanaTimezone('+05:00')).toBe(false)
   })
 
   it('respects currency decimal places when formatting and parsing amounts', () => {

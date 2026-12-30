@@ -209,6 +209,9 @@ export function AccountPage() {
                 title={writeDisabledReason}
                 className="h-9 rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-3 text-sm font-normal text-[var(--bf-text)] disabled:opacity-60"
               >
+                {timezone && !TIMEZONE_OPTIONS.includes(timezone) ? (
+                  <option value={timezone}>{timezone}</option>
+                ) : null}
                 {TIMEZONE_OPTIONS.map((tz) => (
                   <option key={tz} value={tz}>
                     {tz}

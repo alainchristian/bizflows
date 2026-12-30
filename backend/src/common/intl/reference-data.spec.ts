@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  canonicalizeIanaTimezone,
   formatCsvMoney,
   formatDateInTimezone,
   formatMoney,
   getCurrencyFractionDigits,
+  hasValidCurrencyDecimals,
   ISO_3166_COUNTRY_CODES,
   isSupportedCurrencyCode,
   isValidCountryCode,
@@ -16,19 +18,24 @@ import {
 } from './reference-data.js';
 
 describe('intl reference-data', () => {
-  it('includes ISO 3166 country codes worldwide and rejects unknown codes', () => {
-    expect(ISO_3166_COUNTRY_CODES.length).toBeGreaterThan(200);
+  it('includes ISO 3166 country codes worldwide without duplicates and rejects old alias codes (R6)', () => {
+    expect(ISO_3166_COUNTRY_CODES.length).toBe(249);
     expect(isValidCountryCode('US')).toBe(true);
     expect(isValidCountryCode('JP')).toBe(true);
     expect(isValidCountryCode('BR')).toBe(true);
     expect(isValidCountryCode('RW')).toBe(true);
+    expect(isValidCountryCode('GB')).toBe(true);
     expect(isValidCountryCode('XX')).toBe(false);
     expect(isValidCountryCode('ZZ')).toBe(false);
     expect(isValidCountryCode('us')).toBe(false);
+    // R6: Deprecated/alias codes must not be accepted
+    for (const alias of ['DY', 'HV', 'NH', 'RH', 'UK', 'VD']) {
+      expect(isValidCountryCode(alias)).toBe(false);
+    }
   });
 
-  it('includes ISO 4217 currencies with <= 2 decimals and excludes >2-decimal currencies', () => {
-    expect(SUPPORTED_CURRENCY_CODES.length).toBeGreaterThan(140);
+  it('includes ISO 4217 currencies with <= 2 decimals and excludes >2-decimal and obsolete/non-country currencies (R7)', () => {
+    expect(SUPPORTED_CURRENCY_CODES.length).toBeGreaterThan(135);
     expect(isSupportedCurrencyCode('USD')).toBe(true);
     expect(isSupportedCurrencyCode('EUR')).toBe(true);
     expect(isSupportedCurrencyCode('JPY')).toBe(true);
@@ -39,6 +46,14 @@ describe('intl reference-data', () => {
       expect(UNSUPPORTED_HIGH_DECIMAL_CURRENCIES).toContain(code);
       expect(isSupportedCurrencyCode(code)).toBe(false);
     }
+    // R7: Retired and non-country currencies must be excluded
+    for (const obsolete of ['HRK', 'SLL', 'ZWL', 'CUC', 'XDR', 'XSU']) {
+      expect(isSupportedCurrencyCode(obsolete)).toBe(false);
+    }
+    // R5: Decimal precision helper
+    expect(hasValidCurrencyDecimals(100, 'JPY')).toBe(true);
+    expect(hasValidCurrencyDecimals(150, 'JPY')).toBe(false);
+    expect(hasValidCurrencyDecimals(150, 'USD')).toBe(true);
   });
 
   it('formats money and CSV amounts using each currency decimal places', () => {
@@ -51,14 +66,22 @@ describe('intl reference-data', () => {
     expect(formatCsvMoney(2550, 'USD')).toBe('25.50');
   });
 
-  it('validates IANA time zones and falls back invalid values to UTC', () => {
+  it('validates IANA time zones only, rejects offsets, canonicalizes casing, and falls back invalid values to UTC (R4)', () => {
     expect(isValidIanaTimezone('UTC')).toBe(true);
     expect(isValidIanaTimezone('America/New_York')).toBe(true);
     expect(isValidIanaTimezone('Asia/Tokyo')).toBe(true);
+    expect(isValidIanaTimezone('Asia/Kolkata')).toBe(true);
     expect(isValidIanaTimezone('Pacific/Auckland')).toBe(true);
+    expect(canonicalizeIanaTimezone('europe/paris')).toBe('Europe/Paris');
+    expect(canonicalizeIanaTimezone('asia/kolkata')).toBe('Asia/Kolkata');
+    expect(canonicalizeIanaTimezone('utc')).toBe('UTC');
+    // Offset strings must be rejected (Postgres interprets signs backwards)
+    expect(isValidIanaTimezone('+05:00')).toBe(false);
+    expect(isValidIanaTimezone('-04:00')).toBe(false);
     expect(isValidIanaTimezone('Mars/Olympus')).toBe(false);
     expect(normalizeTimezoneOrUtc('Invalid/Zone')).toBe('UTC');
-    expect(normalizeTimezoneOrUtc('America/New_York')).toBe('America/New_York');
+    expect(normalizeTimezoneOrUtc('+05:00')).toBe('UTC');
+    expect(normalizeTimezoneOrUtc('europe/paris')).toBe('Europe/Paris');
   });
 
   it('formats timestamps into the business time zone including DST', () => {

@@ -1,4 +1,6 @@
+import { Transform } from 'class-transformer';
 import { IsOptional, IsString, MinLength } from 'class-validator';
+import { canonicalizeIanaTimezone } from '../../common/intl/reference-data.js';
 import {
   IsSupportedCurrencyCode,
   IsValidCountryCode,
@@ -19,6 +21,9 @@ export class CreateOrganizationDto {
   baseCurrency!: string;
 
   @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? (canonicalizeIanaTimezone(value) ?? value.trim()) : value,
+  )
   @IsString()
   @IsValidIanaTimezone()
   timezone?: string;

@@ -20,7 +20,7 @@ import {
   type InvoiceStatus,
 } from '../../features/invoicing/api.ts'
 import { canCreateCreditNotes, canVoidInvoices } from '../../features/invoicing/schemas.ts'
-import { listMyOrganizations } from '../../features/organizations/api.ts'
+import { getCurrentOrganization, listMyOrganizations } from '../../features/organizations/api.ts'
 import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import {
   createPaymentLink,
@@ -32,6 +32,7 @@ import {
 import { fromRateBasisPoints } from '../../features/tax/schemas.ts'
 import { ApiError } from '../../lib/api.ts'
 import { formatAmountInput, formatMoney, parseAmountToMinor } from '../../lib/intl.ts'
+import { formatUtcDate } from '../../lib/report-money.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 const STATUS_TONE: Record<InvoiceStatus, StatusTone> = {
@@ -77,6 +78,11 @@ export function InvoiceDetailPage() {
     queryKey: ['crm', 'customers', invoice?.customerId],
     queryFn: () => getCustomer(invoice!.customerId),
     enabled: !!invoice?.customerId,
+  })
+  const { data: organization } = useQuery({
+    queryKey: ['organizations', 'current', currentOrganizationId],
+    queryFn: getCurrentOrganization,
+    enabled: currentOrganizationId !== null,
   })
   const { data: organizations } = useQuery({
     queryKey: ['organizations'],
@@ -428,7 +434,7 @@ export function InvoiceDetailPage() {
                 {paymentSummary.payments.map((p) => (
                   <Table.Row key={p.id}>
                     <Table.Cell className="font-numeric text-xs">
-                      {new Date(p.paidAt).toISOString().slice(0, 10)}
+                      {formatUtcDate(p.paidAt, organization?.timezone)}
                     </Table.Cell>
                     <Table.Cell>{PAYMENT_METHOD_LABELS[p.method]}</Table.Cell>
                     <Table.Cell className="font-numeric text-xs text-[var(--bf-text-muted)]">

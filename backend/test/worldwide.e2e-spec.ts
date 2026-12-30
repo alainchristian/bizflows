@@ -428,4 +428,188 @@ describe('Worldwide use — countries, currencies, time zones, and per-currency 
       .expect(200);
     expect(removedIdr.body.prices).toEqual([{ currency: 'USD', monthlyPrice: 1500 }]);
   });
+
+  it('R3, R4, R5, R6, R7: enforces business timezone on invoice status reconciliation, rejects +05:00 & canonicalizes europe/paris, enforces 0-decimal JPY for tenant catalog/payments/credit-notes, and rejects country aliases & obsolete currencies', async () => {
+    const user = await registerUser('rework-r3-r7');
+
+    // R6: Deprecated country alias codes (UK, DY, HV, NH, RH, VD) rejected
+    for (const alias of ['UK', 'DY', 'HV', 'NH', 'RH', 'VD']) {
+      await request(app.getHttpServer())
+        .post('/api/v1/organizations')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .send({ name: `Alias ${alias}`, countryCode: alias, baseCurrency: 'USD', timezone: 'UTC' })
+        .expect(400);
+    }
+
+    // R7: Obsolete/non-country currencies rejected
+    for (const cur of ['HRK', 'SLL', 'ZWL', 'CUC', 'XDR']) {
+      await request(app.getHttpServer())
+        .post('/api/v1/organizations')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .send({ name: `Obs ${cur}`, countryCode: 'US', baseCurrency: cur, timezone: 'UTC' })
+        .expect(400);
+    }
+
+    // R4: Offset string '+05:00' rejected
+    await request(app.getHttpServer())
+      .post('/api/v1/organizations')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .send({ name: 'Offset Org', countryCode: 'JP', baseCurrency: 'JPY', timezone: '+05:00' })
+      .expect(400);
+
+    // R4: Lowercase IANA 'europe/paris' accepted and stored canonically as 'Europe/Paris'
+    const orgRes = await request(app.getHttpServer())
+      .post('/api/v1/organizations')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .send({
+        name: 'Tokyo & Paris Co',
+        countryCode: 'JP',
+        baseCurrency: 'JPY',
+        timezone: 'europe/paris',
+      })
+      .expect(201);
+    const orgId = orgRes.body.id as string;
+
+    const currentAfterCreate = await request(app.getHttpServer())
+      .get('/api/v1/organizations/current')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .set('X-Organization-Id', orgId)
+      .expect(200);
+    expect(currentAfterCreate.body.timezone).toBe('Europe/Paris');
+
+    // R4: Asia/Kolkata accepted and stored as 'Asia/Kolkata'; +05:00 rejected on PATCH settings
+    await request(app.getHttpServer())
+      .patch('/api/v1/organizations/current/settings')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .set('X-Organization-Id', orgId)
+      .send({ timezone: '+05:00' })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .patch('/api/v1/organizations/current/settings')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .set('X-Organization-Id', orgId)
+      .send({ timezone: 'asia/kolkata' })
+      .expect(200);
+
+    const currentKolkata = await request(app.getHttpServer())
+      .get('/api/v1/organizations/current')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .set('X-Organization-Id', orgId)
+      .expect(200);
+    expect(currentKolkata.body.timezone).toBe('Asia/Kolkata');
+
+    // R5: Tenant decimal enforcement for 0-decimal JPY (reject 150 = 1.50 JPY on catalog, payment, credit note)
+    await request(app.getHttpServer())
+      .post('/api/v1/sales/catalog-items')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .set('X-Organization-Id', orgId)
+      .send({
+        name: 'Bad Decimal JPY Item',
+        type: 'service',
+        priceAmount: 150,
+        currencyCode: 'JPY',
+      })
+      .expect(400);
+
+    const jpyItem = (
+      await request(app.getHttpServer())
+        .post('/api/v1/sales/catalog-items')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('X-Organization-Id', orgId)
+        .send({
+          name: 'Valid JPY Item',
+          type: 'service',
+          priceAmount: 100000, // 1000 JPY
+          currencyCode: 'JPY',
+        })
+        .expect(201)
+    ).body as { id: string };
+
+    const tenantCtx = {
+      organizationId: orgId,
+      organizationName: 'Tokyo & Paris Co',
+      accessToken: user.accessToken,
+      userId: user.userId,
+      email: user.email,
+    };
+    const customer = await createCustomer(app, tenantCtx, {
+      name: 'JPY Customer',
+      email: 'jpy@worldwide.test',
+    });
+
+    // R3: Switch to Pacific/Kiritimati (UTC+14) and create an invoice due yesterday in Pacific/Kiritimati
+    await request(app.getHttpServer())
+      .patch('/api/v1/organizations/current/settings')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .set('X-Organization-Id', orgId)
+      .send({ timezone: 'Pacific/Kiritimati' })
+      .expect(200);
+
+    const kiritimatiToday = formatDateInTimezone(new Date(), 'Pacific/Kiritimati');
+    const [ky, km, kd] = kiritimatiToday.split('-').map(Number);
+    const kiritimatiYesterday = new Date(Date.UTC(ky, km - 1, kd - 1)).toISOString().slice(0, 10);
+
+    const inv = (
+      await request(app.getHttpServer())
+        .post('/api/v1/invoicing/invoices')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('X-Organization-Id', orgId)
+        .send({
+          customerId: customer.id,
+          currencyCode: 'JPY',
+          dueDate: kiritimatiYesterday,
+          items: [{ catalogItemId: jpyItem.id, quantity: 1 }],
+        })
+        .expect(201)
+    ).body as { id: string };
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/invoicing/invoices/${inv.id}/send`)
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .set('X-Organization-Id', orgId)
+      .expect(201);
+
+    // R5: Fractional JPY payment (150 = 1.50 JPY) rejected with 400
+    await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .set('X-Organization-Id', orgId)
+      .send({
+        invoiceId: inv.id,
+        amount: 150,
+        method: 'bank_transfer',
+      })
+      .expect(400);
+
+    // R5: Fractional JPY credit note (150 = 1.50 JPY) rejected with 400
+    await request(app.getHttpServer())
+      .post(`/api/v1/invoicing/invoices/${inv.id}/credit-notes`)
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .set('X-Organization-Id', orgId)
+      .send({
+        amount: 150,
+        reason: 'Fractional JPY test',
+      })
+      .expect(400);
+
+    // R3: Partial payment on an invoice due yesterday in Pacific/Kiritimati must reconcile to 'overdue', NOT 'partially_paid'
+    await request(app.getHttpServer())
+      .post('/api/v1/payments')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .set('X-Organization-Id', orgId)
+      .send({
+        invoiceId: inv.id,
+        amount: 10000, // 100 JPY
+        method: 'bank_transfer',
+      })
+      .expect(201);
+
+    const invAfterPartPay = await request(app.getHttpServer())
+      .get(`/api/v1/invoicing/invoices/${inv.id}`)
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .set('X-Organization-Id', orgId)
+      .expect(200);
+    expect(invAfterPartPay.body.status).toBe('overdue');
+  });
 });

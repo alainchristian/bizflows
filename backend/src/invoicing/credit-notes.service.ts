@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
+import { hasValidCurrencyDecimals } from '../common/intl/reference-data.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
 import { PaymentTotalsService } from '../payments/payment-totals.service.js';
 import { CreateCreditNoteDto } from './dto/create-credit-note.dto.js';
@@ -51,6 +52,11 @@ export class CreditNotesService {
     if (invoice.status === InvoiceStatus.DRAFT || invoice.status === InvoiceStatus.VOID) {
       throw new BadRequestException(
         `Cannot issue a credit note against a "${invoice.status}" invoice`,
+      );
+    }
+    if (!hasValidCurrencyDecimals(dto.amount, invoice.currencyCode)) {
+      throw new BadRequestException(
+        `${invoice.currencyCode} uses whole amounts only (no decimal places)`,
       );
     }
 

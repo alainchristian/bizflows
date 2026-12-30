@@ -6,9 +6,9 @@
  */
 
 const NON_COUNTRY_REGION_CODES = new Set([
-  'AC', 'AN', 'BU', 'CP', 'CQ', 'CS', 'DD', 'DG', 'EA', 'EU', 'EZ',
-  'FX', 'IC', 'NT', 'QO', 'SU', 'TA', 'TP', 'UN', 'XA', 'XB', 'XK',
-  'YD', 'YU', 'ZR', 'ZZ',
+  'AC', 'AN', 'BU', 'CP', 'CQ', 'CS', 'DD', 'DG', 'DY', 'EA', 'EU', 'EZ',
+  'FX', 'HV', 'IC', 'NH', 'NT', 'QO', 'RH', 'SU', 'TA', 'TP', 'UK', 'UN',
+  'VD', 'XA', 'XB', 'XK', 'YD', 'YU', 'ZR', 'ZZ',
 ]);
 
 function buildCountryCodes(): readonly string[] {
@@ -55,6 +55,15 @@ export function getCurrencyFractionDigits(currencyCode: string): number {
   }
 }
 
+const EXCLUDED_OBSOLETE_OR_NON_COUNTRY_CURRENCIES = new Set([
+  'CUC', // Cuban Convertible Peso (retired)
+  'HRK', // Croatian Kuna (replaced by EUR)
+  'SLL', // Old Sierra Leonean Leone (replaced by SLE)
+  'XDR', // IMF Special Drawing Rights (not a country currency)
+  'XSU', // SUCRE unit of account (not a country currency)
+  'ZWL', // Old Zimbabwean Dollar (replaced by ZWG)
+]);
+
 const allIntlCurrencies = Intl.supportedValuesOf('currency');
 
 /**
@@ -66,7 +75,11 @@ export const UNSUPPORTED_HIGH_DECIMAL_CURRENCIES: readonly string[] = allIntlCur
   .sort();
 
 export const SUPPORTED_CURRENCY_CODES: readonly string[] = allIntlCurrencies
-  .filter((code) => getCurrencyFractionDigits(code) <= 2)
+  .filter(
+    (code) =>
+      getCurrencyFractionDigits(code) <= 2 &&
+      !EXCLUDED_OBSOLETE_OR_NON_COUNTRY_CURRENCIES.has(code),
+  )
   .sort();
 
 export const SUPPORTED_CURRENCY_SET: ReadonlySet<string> = new Set(SUPPORTED_CURRENCY_CODES);
@@ -75,26 +88,51 @@ export function isSupportedCurrencyCode(code: unknown): code is string {
   return typeof code === 'string' && SUPPORTED_CURRENCY_SET.has(code);
 }
 
-const ianaTimezoneSet: ReadonlySet<string> = new Set([
-  'UTC',
-  ...Intl.supportedValuesOf('timeZone'),
-]);
+/**
+ * Returns true if an integer hundredths amount respects the currency's decimal
+ * places (0-decimal currencies accept whole amounts only, i.e. divisible by 100).
+ */
+export function hasValidCurrencyDecimals(minorUnits: number, currencyCode: string): boolean {
+  if (getCurrencyFractionDigits(currencyCode) === 0) {
+    return minorUnits % 100 === 0;
+  }
+  return true;
+}
+
+const MODERN_IANA_TIMEZONES = [
+  'Asia/Ho_Chi_Minh',
+  'Asia/Kathmandu',
+  'Asia/Kolkata',
+  'Asia/Yangon',
+  'Europe/Kyiv',
+] as const;
+
+export const IANA_TIMEZONE_NAMES: readonly string[] = Array.from(
+  new Set(['UTC', ...Intl.supportedValuesOf('timeZone'), ...MODERN_IANA_TIMEZONES]),
+).sort();
+
+const CANONICAL_IANA_TIMEZONE_MAP: ReadonlyMap<string, string> = new Map(
+  IANA_TIMEZONE_NAMES.map((tz) => [tz.toLowerCase(), tz]),
+);
+
+/**
+ * Returns the canonical IANA time zone name (e.g. "europe/paris" -> "Europe/Paris",
+ * "asia/kolkata" -> "Asia/Kolkata") or `null` if not a recognized IANA time zone
+ * name. Rejects fixed offset strings like "+05:00" or "-04:00".
+ */
+export function canonicalizeIanaTimezone(tz: unknown): string | null {
+  if (typeof tz !== 'string') return null;
+  const trimmed = tz.trim();
+  if (trimmed.length === 0) return null;
+  return CANONICAL_IANA_TIMEZONE_MAP.get(trimmed.toLowerCase()) ?? null;
+}
 
 export function isValidIanaTimezone(tz: unknown): tz is string {
-  if (typeof tz !== 'string' || tz.trim().length === 0) return false;
-  if (ianaTimezoneSet.has(tz)) return true;
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: tz });
-    return true;
-  } catch {
-    return false;
-  }
+  return canonicalizeIanaTimezone(tz) !== null;
 }
 
 export function normalizeTimezoneOrUtc(tz: string | null | undefined): string {
-  if (!tz) return 'UTC';
-  const trimmed = tz.trim();
-  return isValidIanaTimezone(trimmed) ? trimmed : 'UTC';
+  return canonicalizeIanaTimezone(tz) ?? 'UTC';
 }
 
 /**
