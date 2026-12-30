@@ -5,6 +5,8 @@ export interface AuthUser {
   id: string
   email: string
   fullName: string
+  emailVerified?: boolean
+  emailVerifiedAt?: string | null
 }
 
 interface AuthState {

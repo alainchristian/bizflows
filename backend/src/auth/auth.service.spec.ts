@@ -19,6 +19,8 @@ function buildUser(overrides: Partial<User> = {}): User {
     email: 'jane@example.com',
     passwordHash: '',
     fullName: 'Jane Doe',
+    tokenVersion: 0,
+    emailVerifiedAt: new Date(),
     createdAt: new Date(),
     updatedAt: new Date(),
     ...overrides,
@@ -26,7 +28,18 @@ function buildUser(overrides: Partial<User> = {}): User {
 }
 
 describe('AuthService', () => {
-  let usersService: { findByEmail: ReturnType<typeof vi.fn>; findById: ReturnType<typeof vi.fn>; create: ReturnType<typeof vi.fn> };
+  let usersService: {
+    findByEmail: ReturnType<typeof vi.fn>;
+    findById: ReturnType<typeof vi.fn>;
+    create: ReturnType<typeof vi.fn>;
+    applyPasswordReset: ReturnType<typeof vi.fn>;
+    markEmailVerified: ReturnType<typeof vi.fn>;
+  };
+  let authActionTokensService: {
+    issueToken: ReturnType<typeof vi.fn>;
+    consumeToken: ReturnType<typeof vi.fn>;
+  };
+  let emailProvider: { send: ReturnType<typeof vi.fn> };
   let authService: AuthService;
 
   beforeEach(() => {
@@ -34,6 +47,16 @@ describe('AuthService', () => {
       findByEmail: vi.fn(),
       findById: vi.fn(),
       create: vi.fn(),
+      applyPasswordReset: vi.fn().mockResolvedValue(undefined),
+      markEmailVerified: vi.fn().mockResolvedValue(undefined),
+    };
+    authActionTokensService = {
+      issueToken: vi.fn().mockResolvedValue({ rawToken: 'raw-token', expiresAt: new Date() }),
+      consumeToken: vi.fn(),
+    };
+    emailProvider = { send: vi.fn().mockResolvedValue(undefined) };
+    const dataSource = {
+      transaction: vi.fn((cb: (manager: unknown) => Promise<unknown>) => cb({})),
     };
     const configService = { get: (key: string) => CONFIG[key] } as ConfigService;
     const jwtService = new JwtService({});
@@ -42,6 +65,9 @@ describe('AuthService', () => {
       usersService as unknown as UsersService,
       jwtService,
       configService,
+      authActionTokensService as never,
+      emailProvider as never,
+      dataSource as never,
     );
   });
 

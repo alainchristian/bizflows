@@ -1,5 +1,5 @@
 import { DropdownMenu } from '@radix-ui/themes'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useState, type ComponentType, type SVGProps } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { BrandMark } from '../components/BrandMark.tsx'
@@ -23,6 +23,7 @@ import {
   IconTeam,
 } from '../components/Icons.tsx'
 import { OrgSwitcher } from '../components/OrgSwitcher.tsx'
+import { meRequest, resendVerificationRequest } from '../features/auth/api.ts'
 import { getCurrentOrganization } from '../features/organizations/api.ts'
 import { useCurrentOrganizationRole } from '../features/organizations/use-current-org-role.ts'
 import { ORGANIZATION_SUSPENDED_MESSAGE } from '../lib/api.ts'
@@ -113,6 +114,16 @@ export function AppLayout() {
     enabled: Boolean(currentOrganizationId),
     retry: false,
   })
+  const meQuery = useQuery({
+    queryKey: ['auth', 'me'],
+    queryFn: meRequest,
+    enabled: Boolean(user),
+    retry: false,
+  })
+  const resendVerificationMutation = useMutation({
+    mutationFn: resendVerificationRequest,
+  })
+  const isEmailUnverified = meQuery.data?.emailVerified === false
   const isSuspended = currentOrgQuery.data?.status === 'suspended'
   const subscription = currentOrgQuery.data?.subscription
   const isExpired = !isSuspended && subscription?.state === 'expired'
@@ -336,6 +347,31 @@ export function AppLayout() {
             ))}
           </nav>
         </div>
+
+        {isEmailUnverified ? (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-950 sm:px-6"
+          >
+            <span>
+              Please verify your email address to send invoices or quotations and accept
+              invitations.
+              {resendVerificationMutation.isSuccess
+                ? ' Verification email sent.'
+                : resendVerificationMutation.isError
+                  ? ' Could not resend verification email. Please try again.'
+                  : ''}
+            </span>
+            <button
+              type="button"
+              disabled={resendVerificationMutation.isPending}
+              onClick={() => resendVerificationMutation.mutate()}
+              className="rounded border border-amber-400 bg-white px-2.5 py-1 text-xs font-medium text-amber-950 hover:bg-amber-100 disabled:opacity-60"
+            >
+              {resendVerificationMutation.isPending ? 'Sending...' : 'Resend'}
+            </button>
+          </div>
+        ) : null}
 
         {isSuspended ? (
           <div

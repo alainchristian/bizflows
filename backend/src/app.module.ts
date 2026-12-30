@@ -21,6 +21,7 @@ import { Customer } from './crm/entities/customer.entity.js';
 import { Lead } from './crm/entities/lead.entity.js';
 import { HealthModule } from './health/health.module.js';
 import { AuditLog } from './audit/entities/audit-log.entity.js';
+import { AuthActionToken } from './auth/entities/auth-action-token.entity.js';
 import { CreditNote } from './invoicing/entities/credit-note.entity.js';
 import { InvoiceItem } from './invoicing/entities/invoice-item.entity.js';
 import { Invoice } from './invoicing/entities/invoice.entity.js';
@@ -70,6 +71,10 @@ import { UsersModule } from './users/users.module.js';
       useFactory: (config: ConfigService) => ({
         type: 'postgres',
         url: config.get<string>('DATABASE_URL'),
+        extra: {
+          max: config.get<number>('DB_POOL_MAX', 10),
+          connectionTimeoutMillis: config.get<number>('DB_POOL_CONNECTION_TIMEOUT_MS', 5_000),
+        },
         entities: [
           User,
           Organization,
@@ -89,6 +94,7 @@ import { UsersModule } from './users/users.module.js';
           CreditNote,
           Payment,
           AuditLog,
+          AuthActionToken,
         ],
         synchronize: false,
       }),
@@ -124,6 +130,9 @@ export class AppModule implements NestModule {
         { path: 'api/v1/auth/register', method: RequestMethod.POST },
         { path: 'api/v1/auth/login', method: RequestMethod.POST },
         { path: 'api/v1/auth/refresh', method: RequestMethod.POST },
+        { path: 'api/v1/auth/forgot-password', method: RequestMethod.POST },
+        { path: 'api/v1/auth/reset-password', method: RequestMethod.POST },
+        { path: 'api/v1/auth/verify-email', method: RequestMethod.POST },
         // Signed local-storage download links (STORAGE_DRIVER=local) --
         // authorized by their HMAC signature, like a presigned S3 URL.
         { path: 'api/v1/files/local', method: RequestMethod.GET },

@@ -28,6 +28,12 @@ const GROUP_BY_SQL: Record<ReportGroupBy, string> = {
   [ReportGroupBy.YEAR]: 'year',
 };
 
+/**
+ * Formats an invoice number padded to at least 4 digits without ever truncating numbers >= 10000
+ * (PostgreSQL LPAD truncates strings longer than the target length).
+ */
+const INVOICE_NUMBER_SQL = `i.number_prefix || CASE WHEN i.number < 10000 THEN LPAD(i.number::text, 4, '0') ELSE i.number::text END`;
+
 const CUSTOMER_SORT_SQL: Record<CustomerSortBy, string> = {
   [CustomerSortBy.TOTAL_INVOICED]: 'total_invoiced',
   [CustomerSortBy.TOTAL_COLLECTED]: 'total_collected',
@@ -221,7 +227,7 @@ export class ReportsRepository {
          SELECT
            i.id,
            'invoice' AS type,
-           i.number_prefix || LPAD(i.number::text, 4, '0') AS reference,
+           ${INVOICE_NUMBER_SQL} AS reference,
            i.customer_id,
            c.name AS customer_name,
            i.total_amount AS amount,
@@ -236,7 +242,7 @@ export class ReportsRepository {
          SELECT
            p.id,
            CASE WHEN p.status = 'refunded' THEN 'refund' ELSE 'payment' END AS type,
-           i.number_prefix || LPAD(i.number::text, 4, '0') AS reference,
+           ${INVOICE_NUMBER_SQL} AS reference,
            p.customer_id,
            c.name AS customer_name,
            p.amount,
@@ -429,7 +435,7 @@ export class ReportsRepository {
     }>(
       `SELECT
          i.id AS invoice_id,
-         i.number_prefix || LPAD(i.number::text, 4, '0') AS invoice_number,
+         ${INVOICE_NUMBER_SQL} AS invoice_number,
          i.customer_id,
          c.name AS customer_name,
          i.status,
@@ -579,7 +585,7 @@ export class ReportsRepository {
     }>(
       `SELECT
          i.id AS invoice_id,
-         i.number_prefix || LPAD(i.number::text, 4, '0') AS invoice_number,
+         ${INVOICE_NUMBER_SQL} AS invoice_number,
          i.customer_id,
          c.name AS customer_name,
          i.status,
@@ -863,7 +869,7 @@ export class ReportsRepository {
       `SELECT
          p.id AS payment_id,
          p.invoice_id,
-         i.number_prefix || LPAD(i.number::text, 4, '0') AS invoice_number,
+         ${INVOICE_NUMBER_SQL} AS invoice_number,
          p.customer_id,
          c.name AS customer_name,
          p.amount,
@@ -939,7 +945,7 @@ export class ReportsRepository {
       historical_invoices AS (
         SELECT
           i.id AS invoice_id,
-          i.number_prefix || LPAD(i.number::text, 4, '0') AS invoice_number,
+          ${INVOICE_NUMBER_SQL} AS invoice_number,
           i.customer_id,
           c.name AS customer_name,
           i.sent_at AS issued_at,

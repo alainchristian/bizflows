@@ -2,6 +2,30 @@ import { randomUUID } from 'node:crypto';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types';
+import { EMAIL_PROVIDER } from '../../src/common/email/email-provider.interface.js';
+import { MemoryEmailProvider } from '../../src/common/email/memory-email.provider.js';
+
+export async function verifyUserEmailThroughApi(
+  app: INestApplication<App>,
+  email: string,
+): Promise<void> {
+  const emailProvider = app.get<MemoryEmailProvider>(EMAIL_PROVIDER);
+  const normalized = email.trim().toLowerCase();
+  const message = [...emailProvider.sentMessages]
+    .reverse()
+    .find((m) => m.to.toLowerCase() === normalized && m.text.includes('/verify-email#'));
+  if (!message) {
+    throw new Error(`No verification email found in MemoryEmailProvider for ${normalized}`);
+  }
+  const match = /\/verify-email#([A-Za-z0-9_-]+)/.exec(message.text);
+  if (!match) {
+    throw new Error(`Verification email for ${normalized} did not contain a token`);
+  }
+  await request(app.getHttpServer())
+    .post('/api/v1/auth/verify-email')
+    .send({ token: match[1] })
+    .expect(200);
+}
 
 export interface TenantFixture {
   email: string;
@@ -55,6 +79,8 @@ export async function createOrganizationWithOwner(
   const accessToken = registerResponse.body.accessToken as string;
   const userId = registerResponse.body.user.id as string;
 
+  await verifyUserEmailThroughApi(app, email);
+
   const organizationResponse = await request(app.getHttpServer())
     .post('/api/v1/organizations')
     .set('Authorization', `Bearer ${accessToken}`)
@@ -105,6 +131,8 @@ export async function inviteAndAcceptMember(
 
   const accessToken = registerResponse.body.accessToken as string;
   const userId = registerResponse.body.user.id as string;
+
+  await verifyUserEmailThroughApi(app, email);
 
   const acceptResponse = await request(app.getHttpServer())
     .post(`/api/v1/invitations/${inviteResponse.body.id}/accept`)

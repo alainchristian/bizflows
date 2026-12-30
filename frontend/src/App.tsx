@@ -56,6 +56,15 @@ const DarkThemeScreen = lazy(() =>
 const LoginPage = lazy(() =>
   import('./pages/auth/LoginPage.tsx').then((m) => ({ default: m.LoginPage })),
 )
+const ForgotPasswordPage = lazy(() =>
+  import('./pages/auth/ForgotPasswordPage.tsx').then((m) => ({ default: m.ForgotPasswordPage })),
+)
+const ResetPasswordPage = lazy(() =>
+  import('./pages/auth/ResetPasswordPage.tsx').then((m) => ({ default: m.ResetPasswordPage })),
+)
+const VerifyEmailPage = lazy(() =>
+  import('./pages/auth/VerifyEmailPage.tsx').then((m) => ({ default: m.VerifyEmailPage })),
+)
 const RegisterPage = lazy(() =>
   import('./pages/auth/RegisterPage.tsx').then((m) => ({ default: m.RegisterPage })),
 )
@@ -193,6 +202,9 @@ export function App() {
 
         <Route element={<AuthLayout />}>
           <Route path="login" element={<LoginPage />} />
+          <Route path="forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="reset-password" element={<ResetPasswordPage />} />
+          <Route path="verify-email" element={<VerifyEmailPage />} />
           <Route path="register" element={<RegisterPage />} />
           <Route path="invitations/:id/accept" element={<InvitationAcceptPage />} />
         </Route>

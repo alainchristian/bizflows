@@ -4,28 +4,17 @@ import { DataSource } from 'typeorm';
 import { TenantContextStore } from './tenant-context.store.js';
 
 /**
- * Opens one database transaction per request -- via a single `QueryRunner`
- * pinned to one connection for the request's duration -- and establishes
- * `TenantContextStore` for the rest of the pipeline (guards, controller,
- * services, repositories), so the `SET LOCAL`-style session variables the
- * guards set are visible to every query the request makes, and nowhere
- * else.
+ * Establishes `TenantContextStore` for the request without eagerly acquiring a
+ * database connection. A single `QueryRunner` transaction is opened lazily on
+ * first use (typically in `JwtAuthGuard`), so unknown paths (404), wrong HTTP
+ * methods, rate-limited requests (429), and invalid-token 401s never take a
+ * connection from the pool.
  *
- * This middleware only *opens* the transaction and calls `next()`
- * synchronously -- it does not commit or roll back. That happens in
- * `TenantTransactionInterceptor` (commit, on success) and
- * `TenantTransactionExceptionFilter` (rollback, on any thrown exception),
- * which both run *before* Nest sends the response. An earlier version of
- * this middleware waited for the response to finish and committed
- * afterwards -- which meant the client could receive a response for a
- * request whose writes hadn't actually landed yet. Under light,
- * sequential load the commit is fast enough that this went unnoticed; it
- * surfaced as sporadic, load-dependent failures (a request immediately
- * following a write acting as though that write hadn't happened) once
- * several e2e spec files ran concurrently against the same database.
- * Committing/rolling back as part of the response pipeline itself, before
- * the response value is allowed to reach the client, is what actually
- * guarantees read-your-own-writes for the very next request.
+ * Normal commit/rollback happens in `TenantTransactionInterceptor` and
+ * `TenantTransactionExceptionFilter` before the response reaches the client.
+ * As a final safety net, a `finish` listener rolls back and releases any
+ * transaction still open after the HTTP response has completely finished (never
+ * while a handler is still executing).
  */
 @Injectable()
 export class TenantContextMiddleware implements NestMiddleware {
@@ -36,18 +25,30 @@ export class TenantContextMiddleware implements NestMiddleware {
     private readonly tenantContext: TenantContextStore,
   ) {}
 
-  async use(req: Request, res: Response, next: NextFunction): Promise<void> {
-    const queryRunner = this.dataSource.createQueryRunner();
-    try {
-      await queryRunner.connect();
-      await queryRunner.startTransaction();
-    } catch (error) {
-      this.logger.error(error);
-      await queryRunner.release().catch(() => {});
-      res.status(500).json({ statusCode: 500, message: 'Internal server error' });
-      return;
-    }
-
-    await this.tenantContext.run(queryRunner, async () => next());
+  async use(_req: Request, res: Response, next: NextFunction): Promise<void> {
+    await this.tenantContext.run(
+      () => this.dataSource.createQueryRunner(),
+      async () => {
+        res.once('finish', () => {
+          const qr = this.tenantContext.getActiveQueryRunner();
+          if (qr && !qr.isReleased) {
+            void (async () => {
+              try {
+                if (qr.isTransactionActive) {
+                  await qr.rollbackTransaction();
+                }
+              } catch (err) {
+                this.logger.error('Failed to rollback leaked request transaction', err);
+              } finally {
+                if (!qr.isReleased) {
+                  await qr.release().catch(() => {});
+                }
+              }
+            })();
+          }
+        });
+        next();
+      },
+    );
   }
 }

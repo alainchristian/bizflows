@@ -6,6 +6,8 @@ export const envValidationSchema = Joi.object({
     .default('development'),
   PORT: Joi.number().default(3000),
   DATABASE_URL: Joi.string().uri().required(),
+  DB_POOL_MAX: Joi.number().integer().min(1).max(100).default(10),
+  DB_POOL_CONNECTION_TIMEOUT_MS: Joi.number().integer().min(500).default(5_000),
   // A second Postgres role, distinct from DATABASE_URL's `bizflow_app`:
   // BYPASSRLS, used ONLY by background/scheduled-job code that must
   // legitimately operate across every organization at once (there is no
@@ -47,6 +49,8 @@ export const envValidationSchema = Joi.object({
   STORAGE_LOCAL_SIGNING_SECRET: Joi.string().min(16).optional(),
   // Browser-reachable API base used to build local-storage download links.
   API_PUBLIC_URL: Joi.string().uri().optional(),
+  // Browser-reachable frontend base URL used to build password reset and email verification links.
+  APP_BASE_URL: Joi.string().uri().default('http://localhost:5173'),
   S3_ENDPOINT: Joi.string().uri().optional(),
   // The browser-facing equivalent of S3_ENDPOINT, used only for presigned
   // URLs -- see S3StorageProvider. Defaults to S3_ENDPOINT (fine in

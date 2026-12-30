@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { RequirePermission } from '../common/decorators/require-permission.decorator.js';
+import { EmailVerifiedGuard } from '../common/guards/email-verified.guard.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { OrganizationContextGuard } from '../common/guards/organization-context.guard.js';
 import { PermissionGuard } from '../common/guards/permission.guard.js';
@@ -59,6 +60,7 @@ export class InvoicesController {
     return this.invoicesService.update(id, dto, user.sub);
   }
 
+  @UseGuards(EmailVerifiedGuard)
   @RequirePermission(Permission.INVOICING_INVOICES_SEND)
   @Post(':id/send')
   send(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: JwtPayload) {

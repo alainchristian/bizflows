@@ -11,6 +11,9 @@ export const SUBSCRIPTION_REQUIRED_CODE = 'SUBSCRIPTION_REQUIRED'
 export const SUBSCRIPTION_REQUIRED_MESSAGE =
   'Your trial or subscription has expired. You can view and download records, or switch to the Free plan.'
 export const PLAN_LIMIT_REACHED_CODE = 'PLAN_LIMIT_REACHED'
+export const EMAIL_NOT_VERIFIED_CODE = 'EMAIL_NOT_VERIFIED'
+export const EMAIL_NOT_VERIFIED_MESSAGE =
+  'Please verify your email address before performing this action. Check your inbox or click Resend in the top banner.'
 const TRANSIENT_REFRESH_MESSAGE = 'Could not verify your session right now. Please try again.'
 
 export class ApiError extends Error {
@@ -149,7 +152,9 @@ export async function apiRequest<T>(
           ? ORGANIZATION_SUSPENDED_MESSAGE
           : code === SUBSCRIPTION_REQUIRED_CODE
             ? SUBSCRIPTION_REQUIRED_MESSAGE
-            : (payload?.message ?? response.statusText)
+            : code === EMAIL_NOT_VERIFIED_CODE
+              ? EMAIL_NOT_VERIFIED_MESSAGE
+              : (payload?.message ?? response.statusText)
     throw new ApiError(message, response.status, code, {
       limit: typeof payload?.limit === 'number' ? payload.limit : undefined,
       current: typeof payload?.current === 'number' ? payload.current : undefined,

@@ -1,6 +1,7 @@
 import { config } from 'dotenv';
 import { DataSource } from 'typeorm';
 import { AuditLog } from '../audit/entities/audit-log.entity.js';
+import { AuthActionToken } from '../auth/entities/auth-action-token.entity.js';
 import { Membership } from '../common/memberships/entities/membership.entity.js';
 import { Contact } from '../crm/entities/contact.entity.js';
 import { CustomerNote } from '../crm/entities/customer-note.entity.js';
@@ -47,6 +48,7 @@ export const AppDataSource = new DataSource({
     CreditNote,
     Payment,
     AuditLog,
+    AuthActionToken,
   ],
   migrations: ['src/database/migrations/*.ts'],
   synchronize: false,
