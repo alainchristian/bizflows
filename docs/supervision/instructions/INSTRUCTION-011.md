@@ -27,12 +27,15 @@ In the report, list each screen and the controls you disabled.
 ## Part D — figures on the platform overview
 `GET /platform/overview`, permission `PLATFORM_OVERVIEW_VIEW`:
 - businesses by subscription state and by plan, using the same state rules as the app (one definition), plus the suspended count;
-- subscription money received in each of the last 12 calendar months (Africa/Kigali), **per currency, never added together**, excluding cancelled payments;
+- subscription money received in each of the last 12 calendar months **in UTC**, grouped by whatever currencies the payments use (no fixed list of currencies in the new code), never added together, excluding cancelled payments;
 - businesses whose trial or paid time ends in the next 14 days, soonest first, with a link.
 Show these on `/platform`. Counting is done in the database, not by loading every row. Nothing from tenants' own data (their customers, invoices, money) is read.
 
 ## Not in scope
 Real e-mail (REVIEW-010 E1, E2 stay deferred), refunds, changing plan mid-period, online payment, tenant-facing payment history.
+
+## Product rule (added by the Product Owner)
+BizFlow serves businesses worldwide. No new code may assume a country, currency or time zone (Rwanda, RWF, Kigali or any other). Removing the existing assumptions is the next instruction; do not do it here.
 
 ## Rules
 New migration files only; `down` must work. No new dependency (say why first and stop). No disabled RLS. No weakened tests. If a new table or grant changes the permission check in `docs/deployment.md`, update its expected output.
