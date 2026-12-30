@@ -46,3 +46,19 @@ Another design is acceptable if it never compares the app server's time with the
 
 ## Gemini: what to do
 Fix G1 on `supervision/013`, add a section "Rework 1" to `docs/supervision/reports/REPORT-013.md`, run lint, tsc, unit and e2e, push, and stop. Do not merge.
+
+---
+
+## Re-review of Rework 1 (head `e78cb96`)
+
+**Verdict: ACCEPTED.** G1 is fixed.
+
+- No app-server/database time comparison remains. `send` compares `emailed_at` read before and after the row lock, plus an in-memory counter for one process.
+- With the API clock 60 s behind: first send and two re-sends all 201, three mails.
+- The new G1 e2e test fails on the previous source (409) and passes now.
+- Lint, tsc, 253 unit tests, build; 217 e2e tests three times and in three database time zones; frontend lint, 143 tests, build.
+- 15 rounds each of simultaneous send+send and issue+send: one mail every time.
+- Two API servers sharing one database, 30 rounds each of simultaneous draft sends and re-sends, invoices and quotations: one mail every time. Some re-sends returned 500 because my test servers used `memory` storage, which is not shared and is refused in production.
+
+### Note for development
+With the default `STORAGE_DRIVER=memory`, stored PDFs are lost when the API restarts, so "Email again" and "Download PDF" fail for documents issued earlier. Set `STORAGE_DRIVER=local` in `backend/.env`.
