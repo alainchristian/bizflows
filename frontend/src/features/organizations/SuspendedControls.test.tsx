@@ -145,6 +145,7 @@ describe('Suspended business read-only controls (Part C)', () => {
       settings: {
         id: 'set-1',
         organizationId: 'org-susp',
+        logoUrl: null,
         invoiceNumberPrefix: 'INV-',
         invoiceNumberNext: 5,
         dateFormat: 'YYYY-MM-DD',
@@ -157,10 +158,7 @@ describe('Suspended business read-only controls (Part C)', () => {
         name: 'Suspended Co',
         countryCode: 'US',
         baseCurrency: 'USD',
-        timezone: 'UTC',
-        industry: null,
         role: 'owner',
-        status: 'suspended',
       },
     ])
     vi.mocked(meRequest).mockResolvedValue({
@@ -198,7 +196,6 @@ describe('Suspended business read-only controls (Part C)', () => {
     vi.mocked(listLeads).mockResolvedValue([
       {
         id: 'lead-1',
-        organizationId: 'org-susp',
         fullName: 'Alex Prospect',
         companyName: null,
         email: 'alex@prospect.test',
@@ -207,7 +204,6 @@ describe('Suspended business read-only controls (Part C)', () => {
         status: 'qualified',
         convertedCustomerId: null,
         createdAt: '2026-12-01T00:00:00.000Z',
-        updatedAt: '2026-12-01T00:00:00.000Z',
       },
     ])
     const r3 = renderAt('/crm/leads', <LeadsPage />)
@@ -220,7 +216,6 @@ describe('Suspended business read-only controls (Part C)', () => {
     vi.mocked(listCatalogItems).mockResolvedValue([
       {
         id: 'item-1',
-        organizationId: 'org-susp',
         name: 'Consulting Hour',
         description: null,
         type: 'service',
@@ -230,7 +225,6 @@ describe('Suspended business read-only controls (Part C)', () => {
         taxRuleId: null,
         isActive: true,
         createdAt: '2026-12-01T00:00:00.000Z',
-        updatedAt: '2026-12-01T00:00:00.000Z',
       },
     ])
     const r4 = renderAt('/catalog', <CatalogPage />)
@@ -244,13 +238,11 @@ describe('Suspended business read-only controls (Part C)', () => {
     vi.mocked(listTaxRules).mockResolvedValue([
       {
         id: 'tax-1',
-        organizationId: 'org-susp',
         name: 'VAT',
         rateBasisPoints: 1500,
         isInclusive: false,
         isActive: true,
         createdAt: '2026-12-01T00:00:00.000Z',
-        updatedAt: '2026-12-01T00:00:00.000Z',
       },
     ])
     const r5 = renderAt('/tax-rules', <TaxRulesPage />)
@@ -271,6 +263,7 @@ describe('Suspended business read-only controls (Part C)', () => {
         currencyCode: 'USD',
         method: 'bank_transfer',
         status: 'completed',
+        provider: 'manual',
         providerReference: 'WIRE-1',
         notes: null,
         paidAt: '2026-12-10T00:00:00.000Z',
@@ -299,18 +292,16 @@ describe('Suspended business read-only controls (Part C)', () => {
   it('disables mutating controls on detail pages while keeping Download PDF enabled', async () => {
     vi.mocked(getCustomer).mockResolvedValue({
       id: 'cust-1',
-      organizationId: 'org-susp',
       name: 'Client Corp',
       email: 'client@corp.test',
       phone: null,
+      convertedFromLeadId: null,
       createdAt: '2026-12-01T00:00:00.000Z',
-      updatedAt: '2026-12-01T00:00:00.000Z',
       contacts: [],
       notes: [],
     })
     vi.mocked(getInvoice).mockResolvedValue({
       id: 'inv-1',
-      organizationId: 'org-susp',
       customerId: 'cust-1',
       quotationId: null,
       numberPrefix: 'INV-',
@@ -327,17 +318,17 @@ describe('Suspended business read-only controls (Part C)', () => {
       notes: null,
       pdfStorageKey: 'org/org-susp/invoices/inv-1/invoice-1.pdf',
       sentAt: '2026-12-05T00:00:00.000Z',
-      paidAt: null,
       createdAt: '2026-12-05T00:00:00.000Z',
-      updatedAt: '2026-12-05T00:00:00.000Z',
       items: [],
     })
     vi.mocked(listInvoicePayments).mockResolvedValue({
-      invoiceTotal: 10000,
+      invoiceId: 'inv-1',
+      totalAmount: 10000,
       creditedAmount: 0,
       paidAmount: 0,
       remainingAmount: 10000,
       balanceDue: 10000,
+      currencyCode: 'USD',
       payments: [],
     })
     vi.mocked(listCreditNotes).mockResolvedValue([])
@@ -355,7 +346,6 @@ describe('Suspended business read-only controls (Part C)', () => {
 
     vi.mocked(getQuotation).mockResolvedValue({
       id: 'q-1',
-      organizationId: 'org-susp',
       customerId: 'cust-1',
       number: 1,
       status: 'sent',
@@ -366,8 +356,9 @@ describe('Suspended business read-only controls (Part C)', () => {
       validUntil: null,
       notes: null,
       pdfStorageKey: 'org/org-susp/quotations/q-1/quotation-1.pdf',
+      sentAt: '2026-12-05T00:00:00.000Z',
+      respondedAt: null,
       createdAt: '2026-12-05T00:00:00.000Z',
-      updatedAt: '2026-12-05T00:00:00.000Z',
       items: [],
     })
     const r2 = renderAt('/quotations/q-1', <QuotationDetailPage />, '/quotations/:id')
@@ -395,7 +386,6 @@ describe('Suspended business read-only controls (Part C)', () => {
         fullName: 'Owner User',
         email: 'owner@acme.test',
         role: 'owner',
-        createdAt: '2026-12-01T00:00:00.000Z',
       },
       {
         membershipId: 'm-2',
@@ -403,12 +393,12 @@ describe('Suspended business read-only controls (Part C)', () => {
         fullName: 'Member User',
         email: 'member@acme.test',
         role: 'member',
-        createdAt: '2026-12-02T00:00:00.000Z',
       },
     ])
     vi.mocked(listInvitations).mockResolvedValue([
       {
         id: 'inv-t-1',
+        organizationId: 'org-susp',
         email: 'pending@acme.test',
         role: 'member',
         status: 'pending',
@@ -437,6 +427,7 @@ describe('Suspended business read-only controls (Part C)', () => {
       state: 'expired',
       trialEndsAt: null,
       paidUntil: null,
+      graceEndsAt: null,
       freeChosenAt: null,
       daysLeft: 0,
       inGracePeriod: false,
@@ -445,7 +436,7 @@ describe('Suspended business read-only controls (Part C)', () => {
       upcomingPlanStartsAt: null,
       isOwner: true,
       limits: { maxUsers: 1, maxInvoicesPerMonth: 10 },
-      usage: { users: 1, invoicesThisMonth: 0 },
+      usage: { users: 1, members: 1, pendingInvitations: 0, invoicesThisMonth: 0 },
       plans: [],
     })
     const r3 = renderAt('/billing', <BillingPage />)

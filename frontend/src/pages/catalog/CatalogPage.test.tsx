@@ -11,6 +11,7 @@ vi.mock('../../features/catalog/api.ts', () => ({
   updateCatalogItem: vi.fn(),
 }))
 vi.mock('../../features/organizations/api.ts', () => ({
+  getCurrentOrganization: vi.fn().mockResolvedValue({ id: 'org-1', status: 'active' }),
   listMyOrganizations: vi.fn(),
 }))
 vi.mock('../../features/tax/api.ts', () => ({

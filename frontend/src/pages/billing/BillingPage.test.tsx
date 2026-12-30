@@ -8,6 +8,7 @@ import { useOrganizationStore } from '../../stores/organization-store.ts'
 import { BillingPage } from './BillingPage.tsx'
 
 vi.mock('../../features/organizations/api.ts', () => ({
+  getCurrentOrganization: vi.fn().mockResolvedValue({ id: 'org-1', status: 'active' }),
   getCurrentOrganizationBilling: vi.fn(),
   chooseFreePlan: vi.fn(),
 }))
