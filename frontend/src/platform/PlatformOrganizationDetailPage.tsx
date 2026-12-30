@@ -6,8 +6,8 @@ import { QueryErrorBanner } from '../components/QueryErrorBanner.tsx'
 import {
   formatBillingMoney,
   parseBillingInputToMinor,
-  type BillingCurrency,
 } from '../lib/billing-money.ts'
+import { CURRENCY_OPTIONS, getCurrencyDecimals } from '../lib/intl.ts'
 import {
   getPlatformOrganization,
   PlatformApiError,
@@ -36,9 +36,9 @@ export function PlatformOrganizationDetailPage() {
 
   // Record subscription payment form state
   const [payPlan, setPayPlan] = useState<'starter' | 'business'>('starter')
-  const [payCurrency, setPayCurrency] = useState<BillingCurrency>('RWF')
+  const [payCurrency, setPayCurrency] = useState<string>('')
   const [payMonths, setPayMonths] = useState('1')
-  const [payMethod, setPayMethod] = useState<SubscriptionPaymentMethod>('mobile_money')
+  const [payMethod, setPayMethod] = useState<SubscriptionPaymentMethod>('card')
   const [payReference, setPayReference] = useState('')
   const [payAmount, setPayAmount] = useState('')
   const [payError, setPayError] = useState<string | null>(null)
@@ -92,7 +92,7 @@ export function PlatformOrganizationDetailPage() {
   const paymentMutation = useMutation({
     mutationFn: (payload: {
       planCode: 'starter' | 'business'
-      currency: BillingCurrency
+      currency: string
       months: number
       method: SubscriptionPaymentMethod
       reference: string
@@ -144,6 +144,11 @@ export function PlatformOrganizationDetailPage() {
     e.preventDefault()
     setPayError(null)
     setPaySuccess(false)
+
+    if (!payCurrency) {
+      setPayError('Select a currency for this payment.')
+      return
+    }
 
     const monthsNum = Number(payMonths)
     if (!Number.isInteger(monthsNum) || monthsNum < 1 || monthsNum > 24) {
@@ -287,7 +292,8 @@ export function PlatformOrganizationDetailPage() {
           >
             <h2 className="text-base font-semibold text-slate-900">Record subscription payment</h2>
             <p className="mt-1 text-xs text-slate-500">
-              Enter RWF as whole francs (e.g. 10000) or USD with two decimals (e.g. 25.00).
+              Record a payment in any currency that has a configured monthly price for the selected
+              plan.
             </p>
 
             {payError ? (
@@ -332,11 +338,15 @@ export function PlatformOrganizationDetailPage() {
                 <select
                   id="pay-currency"
                   value={payCurrency}
-                  onChange={(e) => setPayCurrency(e.target.value as BillingCurrency)}
+                  onChange={(e) => setPayCurrency(e.target.value)}
                   className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900"
                 >
-                  <option value="RWF">RWF</option>
-                  <option value="USD">USD</option>
+                  <option value="">Select a currency</option>
+                  {CURRENCY_OPTIONS.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -371,6 +381,7 @@ export function PlatformOrganizationDetailPage() {
                   onChange={(e) => setPayMethod(e.target.value as SubscriptionPaymentMethod)}
                   className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900"
                 >
+                  <option value="card">Card</option>
                   <option value="mobile_money">Mobile Money</option>
                   <option value="bank_transfer">Bank Transfer</option>
                   <option value="cash">Cash</option>
@@ -383,15 +394,19 @@ export function PlatformOrganizationDetailPage() {
                   htmlFor="pay-amount"
                   className="mb-1 block text-xs font-medium text-slate-700"
                 >
-                  Amount ({payCurrency === 'RWF' ? 'whole francs' : 'USD'})
+                  Amount{payCurrency ? ` (${payCurrency})` : ''}
                 </label>
                 <input
                   id="pay-amount"
                   type="text"
-                  inputMode={payCurrency === 'RWF' ? 'numeric' : 'decimal'}
+                  inputMode={
+                    payCurrency && getCurrencyDecimals(payCurrency) === 0 ? 'numeric' : 'decimal'
+                  }
                   value={payAmount}
                   onChange={(e) => setPayAmount(e.target.value)}
-                  placeholder={payCurrency === 'RWF' ? '10000' : '25.00'}
+                  placeholder={
+                    payCurrency && getCurrencyDecimals(payCurrency) === 0 ? '10000' : '25.00'
+                  }
                   className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-900"
                 />
               </div>
@@ -408,7 +423,7 @@ export function PlatformOrganizationDetailPage() {
                   type="text"
                   value={payReference}
                   onChange={(e) => setPayReference(e.target.value)}
-                  placeholder="MoMo / bank reference"
+                  placeholder="Payment reference"
                   className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-900"
                 />
               </div>

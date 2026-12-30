@@ -179,7 +179,7 @@ pg_dump \
 ### PostgreSQL restore (`pg_restore`)
 
 > **Warning — never restore into an existing or already-migrated database.**
-> Migrations configure `ALTER DEFAULT PRIVILEGES` granting `SELECT, INSERT, UPDATE, DELETE` on new tables to `bizflow_app` and `bizflow_system`. If you run `npm run migration:run` first or use `pg_restore --clean` over an existing database, tables recreated during restore inherit those default grants and the dump does not revoke them — leaving `bizflow_app` and `bizflow_system` able to read `platform_users` (platform admin emails and password hashes) and write to `plans`, `subscriptions`, `subscription_payments`, `organization_status`, `platform_audit_logs`, and `user_owner_history`. Always restore into a **brand-new, empty database** with no migrations run on it.
+> Migrations configure `ALTER DEFAULT PRIVILEGES` granting `SELECT, INSERT, UPDATE, DELETE` on new tables to `bizflow_app` and `bizflow_system`. If you run `npm run migration:run` first or use `pg_restore --clean` over an existing database, tables recreated during restore inherit those default grants and the dump does not revoke them — leaving `bizflow_app` and `bizflow_system` able to read `platform_users` (platform admin emails and password hashes) and write to `plans`, `plan_prices`, `subscriptions`, `subscription_payments`, `organization_status`, `platform_audit_logs`, and `user_owner_history`. Always restore into a **brand-new, empty database** with no migrations run on it.
 
 1. **Stop the running API process** so no writes occur during restore.
 2. **On a new PostgreSQL server only** (skip if the cluster already has these roles), connect as the PostgreSQL superuser to the built-in `postgres` database and create:
@@ -224,7 +224,7 @@ pg_dump \
      WHERE table_schema = 'public'
        AND grantee IN ('bizflow_app', 'bizflow_system', 'bizflow_platform')
        AND table_name IN (
-         'platform_users', 'platform_audit_logs', 'plans',
+         'platform_users', 'platform_audit_logs', 'plans', 'plan_prices',
          'subscriptions', 'subscription_payments',
          'organization_status', 'user_owner_history'
        )
@@ -232,11 +232,14 @@ pg_dump \
      ORDER BY table_name, grantee;
    "
    ```
-   Expected output (exactly these 10 rows — `bizflow_app` and `bizflow_system` must have only `SELECT` on `plans` and `subscriptions`, and no table-level grants on any of the other five tables):
+   Expected output (exactly these 13 rows — `bizflow_app` and `bizflow_system` must have only `SELECT` on `plans`, `plan_prices`, and `subscriptions`, and no table-level grants on any of the other five tables):
    ```text
-         table_name       |     grantee      |       privileges
-   -----------------------+------------------+------------------------
+         table_name       |     grantee      |           privileges
+   -----------------------+------------------+--------------------------------
     organization_status   | bizflow_platform | INSERT, SELECT, UPDATE
+    plan_prices           | bizflow_app      | SELECT
+    plan_prices           | bizflow_platform | DELETE, INSERT, SELECT, UPDATE
+    plan_prices           | bizflow_system   | SELECT
     plans                 | bizflow_app      | SELECT
     plans                 | bizflow_platform | SELECT
     plans                 | bizflow_system   | SELECT
@@ -246,7 +249,7 @@ pg_dump \
     subscriptions         | bizflow_app      | SELECT
     subscriptions         | bizflow_platform | SELECT
     subscriptions         | bizflow_system   | SELECT
-   (10 rows)
+   (13 rows)
    ```
 7. **Restore the documents** (`S3_BUCKET` or `STORAGE_LOCAL_DIR`) to match the backup point in time.
 8. **Point the API at the restored database** (update `DATABASE_URL`, `SYSTEM_DATABASE_URL`, `PLATFORM_DATABASE_URL`, and `MIGRATION_DATABASE_URL` to target `bizflow_restored`, or rename the databases while the API is stopped) and **start the API**.

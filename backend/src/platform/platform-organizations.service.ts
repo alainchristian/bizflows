@@ -1,4 +1,10 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { getCurrencyFractionDigits } from '../common/intl/reference-data.js';
 import type { OrganizationStatusValue } from '../common/organization-status.js';
 import {
   computeSubscription,
@@ -41,7 +47,7 @@ export interface PlatformSubscriptionPaymentItem {
   id: string;
   organizationId: string;
   planCode: PlanCode;
-  currency: 'RWF' | 'USD';
+  currency: string;
   amount: number;
   months: number;
   method: SubscriptionPaymentMethod;
@@ -95,8 +101,8 @@ interface RawPaymentRow {
   id: string;
   organization_id: string;
   plan_code: PlanCode;
-  currency: 'RWF' | 'USD';
-  amount: number;
+  currency: string;
+  amount: string | number;
   months: number;
   method: SubscriptionPaymentMethod;
   reference: string;
@@ -144,7 +150,7 @@ function mapPaymentRow(row: RawPaymentRow): PlatformSubscriptionPaymentItem {
     id: row.id,
     organizationId: row.organization_id,
     planCode: row.plan_code,
-    currency: row.currency,
+    currency: row.currency.trim(),
     amount: Number(row.amount),
     months: Number(row.months),
     method: row.method,
@@ -459,27 +465,31 @@ export class PlatformOrganizationsService {
         throw new NotFoundException('Organization not found');
       }
 
-      const planRows: Array<{
-        code: PlanCode;
-        monthly_price_rwf: number | null;
-        monthly_price_usd: number | null;
-      }> = await manager.query(
-        'SELECT code, monthly_price_rwf, monthly_price_usd FROM plans WHERE code = $1',
+      if (getCurrencyFractionDigits(dto.currency) === 0 && dto.amount % 100 !== 0) {
+        throw new BadRequestException(
+          `${dto.currency} uses whole amounts only (no decimal places)`,
+        );
+      }
+
+      const planRows: Array<{ code: PlanCode }> = await manager.query(
+        'SELECT code FROM plans WHERE code = $1',
         [dto.planCode],
       );
       if (planRows.length === 0) {
         throw new NotFoundException('Plan not found');
       }
 
-      const unitPrice =
-        dto.currency === 'RWF'
-          ? planRows[0].monthly_price_rwf
-          : planRows[0].monthly_price_usd;
-      if (unitPrice === null) {
+      const priceRows: Array<{ monthly_price: string | number | null }> = await manager.query(
+        'SELECT monthly_price FROM plan_prices WHERE plan_code = $1 AND currency = $2',
+        [dto.planCode, dto.currency],
+      );
+      const rawUnitPrice = priceRows[0]?.monthly_price ?? null;
+      if (rawUnitPrice === null) {
         throw new ConflictException(
           `The ${dto.planCode} plan does not have a ${dto.currency} price configured`,
         );
       }
+      const unitPrice = Number(rawUnitPrice);
 
       // Lock the subscription row to serialize concurrent payments for this org.
       const subRows: Array<{

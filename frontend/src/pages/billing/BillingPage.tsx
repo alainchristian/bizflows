@@ -5,10 +5,12 @@ import { PageHeader } from '../../components/PageHeader.tsx'
 import { QueryErrorBanner } from '../../components/QueryErrorBanner.tsx'
 import {
   chooseFreePlan,
+  getCurrentOrganization,
   getCurrentOrganizationBilling,
 } from '../../features/organizations/api.ts'
 import { ApiError } from '../../lib/api.ts'
 import { formatBillingMoney } from '../../lib/billing-money.ts'
+import { formatDateInBusinessTimezone } from '../../lib/intl.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 function formatLimit(limit: number | null): string {
@@ -20,6 +22,12 @@ export function BillingPage() {
   const queryClient = useQueryClient()
   const [actionError, setActionError] = useState<string | null>(null)
 
+  const organizationQuery = useQuery({
+    queryKey: ['organizations', 'current', currentOrganizationId],
+    queryFn: getCurrentOrganization,
+    enabled: Boolean(currentOrganizationId),
+    retry: false,
+  })
   const billingQuery = useQuery({
     queryKey: ['organizations', 'billing', currentOrganizationId],
     queryFn: getCurrentOrganizationBilling,
@@ -99,7 +107,11 @@ export function BillingPage() {
                 billing.upcomingPlanStartsAt ? (
                   <p className="text-sm font-medium text-[var(--bf-text)]">
                     Your {billing.upcomingPlanName} plan starts on{' '}
-                    {new Date(billing.upcomingPlanStartsAt).toLocaleDateString()}.
+                    {formatDateInBusinessTimezone(
+                      billing.upcomingPlanStartsAt,
+                      organizationQuery.data?.timezone,
+                    )}
+                    .
                   </p>
                 ) : null}
                 <p className="pt-1 text-sm text-[var(--bf-text-secondary)]">
@@ -165,12 +177,10 @@ export function BillingPage() {
                   <h3 className="text-base font-semibold text-[var(--bf-text)]">{plan.name}</h3>
                   <div className="mt-3 space-y-1 text-sm text-[var(--bf-text-secondary)]">
                     <div>
-                      <span className="font-medium text-[var(--bf-text)]">RWF:</span>{' '}
-                      {formatBillingMoney(plan.monthlyPriceRwf, 'RWF')}
-                    </div>
-                    <div>
-                      <span className="font-medium text-[var(--bf-text)]">USD:</span>{' '}
-                      {formatBillingMoney(plan.monthlyPriceUsd, 'USD')}
+                      <span className="font-medium text-[var(--bf-text)]">
+                        {plan.displayCurrency}:
+                      </span>{' '}
+                      {formatBillingMoney(plan.displayMonthlyPrice, plan.displayCurrency)}
                     </div>
                   </div>
                   <ul className="mt-4 space-y-1 text-xs text-[var(--bf-text-muted)]">

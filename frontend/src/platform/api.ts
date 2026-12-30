@@ -134,13 +134,17 @@ export function listPlatformAuditLogs(params: { page?: number; pageSize?: number
 export type OrganizationStatusValue = 'active' | 'suspended'
 export type PlatformPlanCode = 'free' | 'starter' | 'business'
 export type PlatformSubscriptionState = 'trialing' | 'active' | 'free' | 'expired'
-export type SubscriptionPaymentMethod = 'mobile_money' | 'bank_transfer' | 'cash' | 'other'
+export type SubscriptionPaymentMethod = 'card' | 'mobile_money' | 'bank_transfer' | 'cash' | 'other'
+
+export interface PlatformPlanPrice {
+  currency: string
+  monthlyPrice: number | null
+}
 
 export interface PlatformPlanItem {
   code: PlatformPlanCode
   name: string
-  monthlyPriceRwf: number | null
-  monthlyPriceUsd: number | null
+  prices: PlatformPlanPrice[]
   maxUsers: number | null
   maxInvoicesPerMonth: number | null
   updatedAt: string
@@ -150,7 +154,7 @@ export interface PlatformSubscriptionPaymentItem {
   id: string
   organizationId: string
   planCode: PlatformPlanCode
-  currency: 'RWF' | 'USD'
+  currency: string
   amount: number
   months: number
   method: SubscriptionPaymentMethod
@@ -270,8 +274,7 @@ export function updatePlatformPlan(
   code: PlatformPlanCode,
   body: {
     name?: string
-    monthlyPriceRwf?: number | null
-    monthlyPriceUsd?: number | null
+    prices?: PlatformPlanPrice[]
     maxUsers?: number | null
     maxInvoicesPerMonth?: number | null
   },
@@ -287,7 +290,7 @@ export function recordPlatformSubscriptionPayment(
   organizationId: string,
   body: {
     planCode: 'starter' | 'business'
-    currency: 'RWF' | 'USD'
+    currency: string
     months: number
     method: SubscriptionPaymentMethod
     reference: string

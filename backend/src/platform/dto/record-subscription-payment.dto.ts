@@ -9,8 +9,11 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
+import { IsSupportedCurrencyCode } from '../../common/intl/validators.js';
+import { MAX_BILLING_AMOUNT } from './update-platform-plan.dto.js';
 
 export const SUBSCRIPTION_PAYMENT_METHODS = [
+  'card',
   'mobile_money',
   'bank_transfer',
   'cash',
@@ -23,8 +26,11 @@ export class RecordSubscriptionPaymentDto {
   @IsIn(['starter', 'business'])
   planCode!: 'starter' | 'business';
 
-  @IsIn(['RWF', 'USD'])
-  currency!: 'RWF' | 'USD';
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim().toUpperCase() : value,
+  )
+  @IsSupportedCurrencyCode()
+  currency!: string;
 
   @IsInt()
   @Min(1)
@@ -45,6 +51,6 @@ export class RecordSubscriptionPaymentDto {
 
   @IsInt()
   @Min(1)
-  @Max(1_000_000_000)
+  @Max(MAX_BILLING_AMOUNT)
   amount!: number;
 }

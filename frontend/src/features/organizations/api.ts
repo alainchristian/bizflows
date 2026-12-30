@@ -43,11 +43,17 @@ export interface CurrentOrganization {
   settings: OrganizationSettings
 }
 
+export interface TenantPlanPrice {
+  currency: string
+  monthlyPrice: number | null
+}
+
 export interface TenantPlanInfo {
   code: PlanCode
   name: string
-  monthlyPriceRwf: number | null
-  monthlyPriceUsd: number | null
+  displayCurrency: string
+  displayMonthlyPrice: number | null
+  prices: TenantPlanPrice[]
   maxUsers: number | null
   maxInvoicesPerMonth: number | null
 }
@@ -66,6 +72,7 @@ export interface OrganizationBillingInfo {
   upcomingPlanName?: string | null
   upcomingPlanStartsAt?: string | null
   isOwner: boolean
+  organizationCurrency: string
   limits: { maxUsers: number | null; maxInvoicesPerMonth: number | null }
   usage: {
     users: number

@@ -69,13 +69,12 @@ describe('Platform Plans & Subscription Payments UI (T4)', () => {
     })
   })
 
-  it('saves RWF whole francs and USD decimals as integer hundredths on Plans page', async () => {
+  it('adds a currency and saves USD and 0-decimal currency prices as integer hundredths on Plans page', async () => {
     vi.mocked(listPlatformPlans).mockResolvedValue([
       {
         code: 'starter',
         name: 'Starter',
-        monthlyPriceRwf: null,
-        monthlyPriceUsd: null,
+        prices: [{ currency: 'USD', monthlyPrice: null }],
         maxUsers: 3,
         maxInvoicesPerMonth: null,
         updatedAt: '2026-12-29T10:00:00.000Z',
@@ -84,8 +83,10 @@ describe('Platform Plans & Subscription Payments UI (T4)', () => {
     vi.mocked(updatePlatformPlan).mockResolvedValue({
       code: 'starter',
       name: 'Starter',
-      monthlyPriceRwf: 1_000_000,
-      monthlyPriceUsd: 1550,
+      prices: [
+        { currency: 'USD', monthlyPrice: 1550 },
+        { currency: 'JPY', monthlyPrice: 200_000 },
+      ],
       maxUsers: 3,
       maxInvoicesPerMonth: null,
       updatedAt: '2026-12-29T11:00:00.000Z',
@@ -93,17 +94,23 @@ describe('Platform Plans & Subscription Payments UI (T4)', () => {
 
     renderPlatform(['/platform/plans'])
 
-    const rwfInput = await screen.findByLabelText(/monthly price \(rwf/i)
-    const usdInput = screen.getByLabelText(/monthly price \(usd/i)
-    await userEvent.type(rwfInput, '10000')
+    const usdInput = await screen.findByLabelText(/monthly price \(usd\)/i)
     await userEvent.type(usdInput, '15.50')
+
+    await userEvent.selectOptions(screen.getByLabelText(/add currency for starter/i), 'JPY')
+    await userEvent.click(screen.getByRole('button', { name: /add currency/i }))
+
+    const jpyInput = await screen.findByLabelText(/monthly price \(jpy\)/i)
+    await userEvent.type(jpyInput, '2000')
     await userEvent.click(screen.getByRole('button', { name: /save starter/i }))
 
     await waitFor(() =>
       expect(updatePlatformPlan).toHaveBeenCalledWith('starter', {
         name: 'Starter',
-        monthlyPriceRwf: 1_000_000,
-        monthlyPriceUsd: 1550,
+        prices: [
+          { currency: 'USD', monthlyPrice: 1550 },
+          { currency: 'JPY', monthlyPrice: 200_000 },
+        ],
         maxUsers: 3,
         maxInvoicesPerMonth: null,
       }),
@@ -111,19 +118,19 @@ describe('Platform Plans & Subscription Payments UI (T4)', () => {
     expect(await screen.findByText(/saved changes to starter/i)).toBeInTheDocument()
   })
 
-  it('records a subscription payment in RWF whole francs and updates payment history', async () => {
+  it('records a subscription payment in a chosen currency with Card method and updates payment history', async () => {
     const baseOrg = {
       id: 'org-1',
-      name: 'Kigali Studio',
-      countryCode: 'RW',
-      baseCurrency: 'RWF',
-      timezone: 'UTC',
+      name: 'Tokyo Studio',
+      countryCode: 'JP',
+      baseCurrency: 'JPY',
+      timezone: 'Asia/Tokyo',
       industry: null,
       createdAt: '2026-12-01T00:00:00.000Z',
       status: 'active' as const,
       memberCount: 1,
-      ownerName: 'Alain',
-      ownerEmail: 'alain@kigali.test',
+      ownerName: 'Kenji',
+      ownerEmail: 'kenji@tokyo.test',
       planCode: 'free' as const,
       subscriptionState: 'expired' as const,
       trialEndsAt: null,
@@ -137,11 +144,11 @@ describe('Platform Plans & Subscription Payments UI (T4)', () => {
       id: 'pay-1',
       organizationId: 'org-1',
       planCode: 'starter' as const,
-      currency: 'RWF' as const,
-      amount: 1_000_000,
+      currency: 'JPY',
+      amount: 200_000,
       months: 1,
-      method: 'mobile_money' as const,
-      reference: 'MOMO-999',
+      method: 'card' as const,
+      reference: 'CARD-999',
       periodStart: '2026-12-29T12:00:00.000Z',
       periodEnd: '2027-01-29T12:00:00.000Z',
       recordedByPlatformUserId: 'p-1',
@@ -161,37 +168,39 @@ describe('Platform Plans & Subscription Payments UI (T4)', () => {
 
     renderPlatform(['/platform/organizations/org-1'])
 
-    await userEvent.type(await screen.findByLabelText(/amount/i), '10000')
-    await userEvent.type(screen.getByLabelText(/reference/i), 'MOMO-999')
+    await userEvent.selectOptions(await screen.findByLabelText(/^currency$/i), 'JPY')
+    await userEvent.selectOptions(screen.getByLabelText(/^method$/i), 'card')
+    await userEvent.type(screen.getByLabelText(/amount/i), '2000')
+    await userEvent.type(screen.getByLabelText(/reference/i), 'CARD-999')
     await userEvent.click(screen.getByRole('button', { name: /record payment/i }))
 
     await waitFor(() =>
       expect(recordPlatformSubscriptionPayment).toHaveBeenCalledWith('org-1', {
         planCode: 'starter',
-        currency: 'RWF',
+        currency: 'JPY',
         months: 1,
-        method: 'mobile_money',
-        reference: 'MOMO-999',
-        amount: 1_000_000,
+        method: 'card',
+        reference: 'CARD-999',
+        amount: 200_000,
       }),
     )
-    expect(await screen.findByText('MOMO-999')).toBeInTheDocument()
-    expect(screen.getByText('10,000 RWF')).toBeInTheDocument()
+    expect(await screen.findByText('CARD-999')).toBeInTheDocument()
+    expect(screen.getByText('2,000 JPY')).toBeInTheDocument()
   })
 
   it('shows both trial end and paid-until dates and displays PLAN_CHANGE_NOT_ALLOWED refusal with date', async () => {
     vi.mocked(getPlatformOrganization).mockResolvedValue({
       id: 'org-2',
       name: 'Prepaid Studio',
-      countryCode: 'RW',
-      baseCurrency: 'RWF',
-      timezone: 'UTC',
+      countryCode: 'US',
+      baseCurrency: 'USD',
+      timezone: 'America/New_York',
       industry: null,
       createdAt: '2026-12-01T00:00:00.000Z',
       status: 'active',
       memberCount: 1,
-      ownerName: 'Alain',
-      ownerEmail: 'alain@prepaid.test',
+      ownerName: 'Alex',
+      ownerEmail: 'alex@prepaid.test',
       planCode: 'business',
       subscriptionState: 'trialing',
       trialEndsAt: '2027-01-20T00:00:00.000Z',
@@ -215,7 +224,8 @@ describe('Platform Plans & Subscription Payments UI (T4)', () => {
     expect(screen.getByText(/paid until/i)).toBeInTheDocument()
 
     await userEvent.selectOptions(screen.getByLabelText(/^plan$/i), 'business')
-    await userEvent.type(screen.getByLabelText(/amount/i), '25000')
+    await userEvent.selectOptions(screen.getByLabelText(/^currency$/i), 'USD')
+    await userEvent.type(screen.getByLabelText(/amount/i), '25.00')
     await userEvent.type(screen.getByLabelText(/reference/i), 'REF-CHANGE')
     await userEvent.click(screen.getByRole('button', { name: /record payment/i }))
 
