@@ -1,8 +1,16 @@
+import { readdirSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { QueryRunner } from 'typeorm';
-import { PerCurrencyPlanPricesAndBigintBilling1788600000014 } from './1788600000014-PerCurrencyPlanPricesAndBigintBilling.js';
+import { PerCurrencyPlanPricesAndBigintBilling1788600000014 } from './migrations/1788600000014-PerCurrencyPlanPricesAndBigintBilling.js';
 
-describe('PerCurrencyPlanPricesAndBigintBilling1788600000014 down() safety guards (R8)', () => {
+describe('PerCurrencyPlanPricesAndBigintBilling1788600000014 down() safety guards (R8 & K1)', () => {
+  it('K1: migrations directory contains no test/spec files that would break TypeORM glob loading', () => {
+    const migrationsDir = path.resolve(import.meta.dirname, 'migrations');
+    const files = readdirSync(migrationsDir);
+    const testFiles = files.filter((f) => /\.(spec|test)\./.test(f));
+    expect(testFiles).toEqual([]);
+  });
   it('refuses rollback when card payments exist without mutating schema', async () => {
     const query = vi.fn().mockResolvedValueOnce([{ count: 2 }]);
     const migration = new PerCurrencyPlanPricesAndBigintBilling1788600000014();
