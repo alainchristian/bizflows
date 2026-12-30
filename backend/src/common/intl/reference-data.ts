@@ -38,8 +38,9 @@ const currencyDecimalsCache = new Map<string, number>();
  * Returns the ISO 4217 standard number of decimal places for a currency code
  * using `Intl.NumberFormat` (e.g. 0 for JPY/RWF/UGX, 2 for USD/EUR, 3 for KWD/BHD).
  */
-export function getCurrencyFractionDigits(currencyCode: string): number {
-  const code = currencyCode.trim().toUpperCase();
+export function getCurrencyFractionDigits(currencyCode?: string | null): number {
+  const code = (currencyCode ?? '').trim().toUpperCase();
+  if (!code) return 2;
   const cached = currencyDecimalsCache.get(code);
   if (cached !== undefined) return cached;
   try {
