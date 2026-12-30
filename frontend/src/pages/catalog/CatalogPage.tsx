@@ -1,9 +1,9 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Badge, Button, Callout, Select, TextField } from '@radix-ui/themes'
+import { Badge, Button, Callout, TextField } from '@radix-ui/themes'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
 import { useEffect, useState } from 'react'
-import { Controller, useForm } from 'react-hook-form'
+import { useForm } from 'react-hook-form'
 import { DataTable } from '../../components/DataTable.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
 import { SlideOver } from '../../components/SlideOver.tsx'
@@ -68,7 +68,6 @@ export function CatalogPage() {
   })
 
   const {
-    control,
     register,
     handleSubmit,
     reset,
@@ -262,19 +261,17 @@ export function CatalogPage() {
 
             <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               Type
-              <Controller
-                control={control}
-                name="type"
-                render={({ field }) => (
-                  <Select.Root value={field.value} onValueChange={field.onChange}>
-                    <Select.Trigger />
-                    <Select.Content>
-                      <Select.Item value="product">Product</Select.Item>
-                      <Select.Item value="service">Service</Select.Item>
-                    </Select.Content>
-                  </Select.Root>
-                )}
-              />
+              <select
+                aria-label="Type"
+                className="h-9 rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-3 text-sm font-normal text-[var(--bf-text)]"
+                {...register('type')}
+              >
+                <option value="product">Product</option>
+                <option value="service">Service</option>
+              </select>
+              {errors.type && (
+                <span className="text-xs font-normal text-red-600">{errors.type.message}</span>
+              )}
             </label>
 
             <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
@@ -313,25 +310,23 @@ export function CatalogPage() {
 
             <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               Tax rule
-              <Controller
-                control={control}
-                name="taxRuleId"
-                render={({ field }) => (
-                  <Select.Root value={field.value} onValueChange={field.onChange}>
-                    <Select.Trigger />
-                    <Select.Content>
-                      <Select.Item value={NO_TAX_RULE}>No tax rule</Select.Item>
-                      {(taxRules ?? [])
-                        .filter((rule) => rule.isActive)
-                        .map((rule) => (
-                          <Select.Item key={rule.id} value={rule.id}>
-                            {rule.name} ({fromRateBasisPoints(rule.rateBasisPoints)}%)
-                          </Select.Item>
-                        ))}
-                    </Select.Content>
-                  </Select.Root>
-                )}
-              />
+              <select
+                aria-label="Tax rule"
+                className="h-9 rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-3 text-sm font-normal text-[var(--bf-text)]"
+                {...register('taxRuleId')}
+              >
+                <option value={NO_TAX_RULE}>No tax rule</option>
+                {(taxRules ?? [])
+                  .filter((rule) => rule.isActive || rule.id === editingItem?.taxRuleId)
+                  .map((rule) => (
+                    <option key={rule.id} value={rule.id}>
+                      {rule.name} ({fromRateBasisPoints(rule.rateBasisPoints)}%)
+                    </option>
+                  ))}
+              </select>
+              {errors.taxRuleId && (
+                <span className="text-xs font-normal text-red-600">{errors.taxRuleId.message}</span>
+              )}
             </label>
 
             <div className="mt-2 flex items-center gap-3 border-t border-[var(--bf-border)] pt-4">

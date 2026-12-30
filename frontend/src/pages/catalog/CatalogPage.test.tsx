@@ -113,4 +113,66 @@ describe('CatalogPage', () => {
 
     await waitFor(() => expect(updateCatalogItem).toHaveBeenCalledWith('item-1', { isActive: false }))
   })
+
+  it('K4: edits a service item and then a product item reliably without losing Type or failing to save', async () => {
+    mockOrganizations('owner')
+    const productItem = {
+      ...items[0],
+      id: 'item-prod',
+      name: 'Widget Box',
+      type: 'product' as const,
+      priceAmount: 5000,
+    }
+    vi.mocked(listCatalogItems).mockResolvedValue([items[0], productItem])
+    vi.mocked(updateCatalogItem).mockResolvedValue({ ...items[0], priceAmount: 15000 })
+
+    renderWithProviders(<CatalogPage />)
+
+    await screen.findByText('Consulting Hour')
+    await waitFor(() => expect(listTaxRules).toHaveBeenCalled())
+
+    // 1. Edit the service item
+    const editButtons = await screen.findAllByRole('button', { name: 'Edit' })
+    await userEvent.click(editButtons[0])
+    const typeSelect = (await screen.findByLabelText('Type')) as HTMLSelectElement
+    expect(typeSelect.value).toBe('service')
+
+    const priceInput = screen.getByLabelText('Price')
+    await userEvent.clear(priceInput)
+    await userEvent.type(priceInput, '150.00')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() =>
+      expect(updateCatalogItem).toHaveBeenCalledWith(
+        'item-1',
+        expect.objectContaining({
+          type: 'service',
+          priceAmount: 15000,
+          currencyCode: 'USD',
+        }),
+      ),
+    )
+
+    // 2. Now edit the product item right after without reloading
+    vi.mocked(updateCatalogItem).mockResolvedValue({ ...productItem, priceAmount: 7500 })
+    const editButtonsAfter = await screen.findAllByRole('button', { name: 'Edit' })
+    await userEvent.click(editButtonsAfter[1])
+    expect(((await screen.findByLabelText('Type')) as HTMLSelectElement).value).toBe('product')
+
+    const priceInput2 = screen.getByLabelText('Price')
+    await userEvent.clear(priceInput2)
+    await userEvent.type(priceInput2, '75.00')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() =>
+      expect(updateCatalogItem).toHaveBeenCalledWith(
+        'item-prod',
+        expect.objectContaining({
+          type: 'product',
+          priceAmount: 7500,
+          currencyCode: 'USD',
+        }),
+      ),
+    )
+  })
 })

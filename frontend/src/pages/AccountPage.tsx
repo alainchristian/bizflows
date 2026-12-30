@@ -1,4 +1,4 @@
-import { Button, Callout, Checkbox, Select, TextField } from '@radix-ui/themes'
+import { Button, Callout, Checkbox, TextField } from '@radix-ui/themes'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -202,16 +202,20 @@ export function AccountPage() {
 
               <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
                 Date format
-                <Select.Root value={dateFormat} disabled={!canWrite} onValueChange={setDateFormat}>
-                  <Select.Trigger title={writeDisabledReason} />
-                  <Select.Content>
-                    {DATE_FORMATS.map((fmt) => (
-                      <Select.Item key={fmt} value={fmt}>
-                        {fmt}
-                      </Select.Item>
-                    ))}
-                  </Select.Content>
-                </Select.Root>
+                <select
+                  aria-label="Date format"
+                  value={dateFormat}
+                  disabled={!canWrite}
+                  title={writeDisabledReason}
+                  onChange={(e) => setDateFormat(e.target.value)}
+                  className="h-9 rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-3 text-sm font-normal text-[var(--bf-text)] disabled:opacity-60"
+                >
+                  {DATE_FORMATS.map((fmt) => (
+                    <option key={fmt} value={fmt}>
+                      {fmt}
+                    </option>
+                  ))}
+                </select>
               </label>
             </div>
 
