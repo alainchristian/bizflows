@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   NotFoundException,
@@ -9,6 +10,7 @@ import { ConfigService } from '@nestjs/config';
 import { AuditService } from '../audit/audit.service.js';
 import { formatDateInTimezone } from '../common/intl/reference-data.js';
 import { getOrganizationStatus } from '../common/organization-status.js';
+import { readOrganizationSubscription } from '../common/subscription-state.js';
 import { STORAGE_PROVIDER } from '../common/storage/storage-provider.interface.js';
 import type { StorageProvider } from '../common/storage/storage-provider.interface.js';
 import { TenantContextStore } from '../common/tenant-context/tenant-context.store.js';
@@ -19,6 +21,10 @@ import { OrganizationsService } from '../organizations/organizations.service.js'
 import { QuotationStatus } from '../sales/quotations/quotation-status.enum.js';
 import { QuotationsService } from '../sales/quotations/quotations.service.js';
 import { DocumentShareType } from './document-share-type.enum.js';
+import type {
+  AcceptPublicQuotationDto,
+  DeclinePublicQuotationDto,
+} from './dto/respond-public-quotation.dto.js';
 import { DocumentShareLink } from './entities/document-share-link.entity.js';
 import {
   DocumentShareLinksRepository,
@@ -72,6 +78,9 @@ export interface PublicQuotationResponse {
   status: Exclude<QuotationStatus, QuotationStatus.DRAFT>;
   totalAmount: number;
   currency: string;
+  canRespond: boolean;
+  respondedAt: string | null;
+  responseOutcome: 'accepted' | 'declined' | null;
 }
 
 export type PublicDocumentResponse =
@@ -306,20 +315,165 @@ export class DocumentShareLinksService {
     }
 
     const customer = await this.customersService.findById(quotation.customerId);
+    const dbNow = await this.readDbNow();
+    const subscription = await readOrganizationSubscription(
+      this.tenantContext.manager,
+      resolved.organizationId,
+    );
+
+    return this.buildPublicQuotationResponse(quotation, org, customer.name, dbNow, subscription.state !== 'expired');
+  }
+
+  async acceptPublicQuotation(
+    token: string,
+    dto: AcceptPublicQuotationDto,
+  ): Promise<PublicQuotationResponse> {
+    return this.respondToPublicQuotation(
+      token,
+      QuotationStatus.ACCEPTED,
+      dto.responderName,
+      null,
+    );
+  }
+
+  async declinePublicQuotation(
+    token: string,
+    dto: DeclinePublicQuotationDto,
+  ): Promise<PublicQuotationResponse> {
+    return this.respondToPublicQuotation(
+      token,
+      QuotationStatus.REJECTED,
+      dto.responderName,
+      dto.reason ?? null,
+    );
+  }
+
+  private async respondToPublicQuotation(
+    token: string,
+    toStatus: QuotationStatus.ACCEPTED | QuotationStatus.REJECTED,
+    responderName: string,
+    reason: string | null,
+  ): Promise<PublicQuotationResponse> {
+    const resolved = await this.resolvePublicShare(token);
+    if (resolved.documentType !== DocumentShareType.QUOTATION) {
+      throw new ConflictException('Only quotations can be accepted or declined');
+    }
+
+    // Lock the quotation row BEFORE checking link activity, status, validUntil,
+    // and business writeability so concurrent accept/decline/staff/revoke calls
+    // serialize to exactly one outcome.
+    let quotation;
+    try {
+      quotation = await this.quotationsService.lockForUpdate(resolved.documentId);
+    } catch {
+      throw new NotFoundException(NOT_FOUND_MESSAGE);
+    }
+
+    const tokenHash = this.hashToken(token);
+    const stillActive = await this.shareLinksRepository.isLookupHashActive(tokenHash);
+    if (!stillActive) {
+      throw new NotFoundException(NOT_FOUND_MESSAGE);
+    }
+
+    const orgStatus = await getOrganizationStatus(
+      this.tenantContext.manager,
+      resolved.organizationId,
+    );
+    if (orgStatus === 'suspended') {
+      throw new NotFoundException(NOT_FOUND_MESSAGE);
+    }
+
+    const subscription = await readOrganizationSubscription(
+      this.tenantContext.manager,
+      resolved.organizationId,
+    );
+    if (subscription.state === 'expired') {
+      throw new ConflictException('This quotation is not currently accepting responses');
+    }
+
+    if (quotation.status !== QuotationStatus.SENT) {
+      if (quotation.status === QuotationStatus.ACCEPTED) {
+        throw new ConflictException('This quotation has already been accepted');
+      }
+      if (quotation.status === QuotationStatus.REJECTED) {
+        throw new ConflictException('This quotation has already been declined');
+      }
+      throw new ConflictException('This quotation can no longer be answered');
+    }
+
+    const org = await this.organizationsService.getPublicInfo();
+    const dbNow = await this.readDbNow();
+    const todayInBusinessTz = formatDateInTimezone(dbNow, org.timezone);
+    if (quotation.validUntil && quotation.validUntil < todayInBusinessTz) {
+      throw new ConflictException('This quotation is no longer open for a response');
+    }
+
+    const saved = await this.quotationsService.recordShareLinkResponse(quotation, {
+      toStatus,
+      respondedAt: dbNow,
+      responderName,
+      responseReason: reason,
+    });
+    const customer = await this.customersService.findById(saved.customerId);
+
+    return this.buildPublicQuotationResponse(saved, org, customer.name, dbNow, true);
+  }
+
+  private buildPublicQuotationResponse(
+    quotation: {
+      number: number;
+      sentAt: Date | null;
+      validUntil: string | null;
+      status: QuotationStatus;
+      totalAmount: number;
+      currencyCode: string;
+      respondedAt: Date | null;
+    },
+    org: { name: string; timezone: string },
+    customerName: string,
+    dbNow: Date,
+    orgCanWrite: boolean,
+  ): PublicQuotationResponse {
     const documentNumber = `Q-${String(quotation.number).padStart(4, '0')}`;
-    const issueDate = formatDateInTimezone(quotation.sentAt, org.timezone);
+    const issueDate = formatDateInTimezone(quotation.sentAt!, org.timezone);
+    const todayInBusinessTz = formatDateInTimezone(dbNow, org.timezone);
+    const isPastValidUntil = Boolean(
+      quotation.validUntil && quotation.validUntil < todayInBusinessTz,
+    );
+    const canRespond =
+      quotation.status === QuotationStatus.SENT && !isPastValidUntil && orgCanWrite;
+    const respondedAt = quotation.respondedAt
+      ? formatDateInTimezone(quotation.respondedAt, org.timezone)
+      : null;
+    const responseOutcome =
+      quotation.status === QuotationStatus.ACCEPTED
+        ? 'accepted'
+        : quotation.status === QuotationStatus.REJECTED
+          ? 'declined'
+          : null;
 
     return {
       documentType: 'quotation',
       businessName: org.name,
-      customerName: customer.name,
+      customerName,
       documentNumber,
       issueDate,
       validUntil: quotation.validUntil,
-      status: quotation.status,
+      status: quotation.status as Exclude<QuotationStatus, QuotationStatus.DRAFT>,
       totalAmount: quotation.totalAmount,
       currency: quotation.currencyCode,
+      canRespond,
+      respondedAt,
+      responseOutcome,
     };
+  }
+
+  private async readDbNow(): Promise<Date> {
+    const rows = (await this.tenantContext.manager.query(
+      `SELECT now() AS db_now`,
+    )) as Array<{ db_now: Date | string }>;
+    const raw = rows[0]?.db_now;
+    return raw instanceof Date ? raw : new Date(raw);
   }
 
   async getPublicDocumentPdf(token: string): Promise<PublicDocumentPdfResult> {

@@ -113,4 +113,20 @@ export class DocumentShareLinksRepository extends TenantScopedRepository<Documen
       documentId: row.document_id,
     };
   }
+
+  /**
+   * Re-checks that the lookup row for `tokenHash` is still present after
+   * acquiring a `FOR UPDATE` lock on the target document, closing any race
+   * with a concurrent link revocation.
+   */
+  async isLookupHashActive(tokenHash: string): Promise<boolean> {
+    const rows = (await this.tenantStore.manager.query(
+      `SELECT 1 AS ok
+       FROM "document_share_link_lookups"
+       WHERE "token_hash" = $1
+       LIMIT 1`,
+      [tokenHash],
+    )) as Array<{ ok: number }>;
+    return rows.length > 0;
+  }
 }

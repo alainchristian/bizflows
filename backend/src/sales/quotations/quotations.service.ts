@@ -23,6 +23,7 @@ import { UpdateQuotationDto } from './dto/update-quotation.dto.js';
 import { QuotationItem } from './entities/quotation-item.entity.js';
 import { Quotation } from './entities/quotation.entity.js';
 import { buildQuotationPdfDocDefinition } from './quotation-pdf.builder.js';
+import { QuotationResponseSource } from './quotation-response-source.enum.js';
 import { QuotationStatus } from './quotation-status.enum.js';
 import { assertValidQuotationTransition } from './quotation-status.state-machine.js';
 import { QuotationItemsRepository } from './repositories/quotation-items.repository.js';
@@ -321,16 +322,62 @@ export class QuotationsService {
     return { ...quotation, items };
   }
 
-  async accept(id: string): Promise<Quotation> {
-    return this.transition(id, QuotationStatus.ACCEPTED);
+  async accept(id: string, actorUserId: string | null = null): Promise<Quotation> {
+    return this.transition(id, QuotationStatus.ACCEPTED, actorUserId);
   }
 
-  async reject(id: string): Promise<Quotation> {
-    return this.transition(id, QuotationStatus.REJECTED);
+  async reject(id: string, actorUserId: string | null = null): Promise<Quotation> {
+    return this.transition(id, QuotationStatus.REJECTED, actorUserId);
   }
 
   async expire(id: string): Promise<Quotation> {
-    return this.transition(id, QuotationStatus.EXPIRED);
+    return this.transition(id, QuotationStatus.EXPIRED, null);
+  }
+
+  /**
+   * Records a customer's response submitted via an active public share link.
+   * Caller MUST already hold a `FOR UPDATE` lock on `quotation` and have
+   * verified link activity, status, `validUntil`, and business status.
+   */
+  async recordShareLinkResponse(
+    quotation: Quotation,
+    input: {
+      toStatus: QuotationStatus.ACCEPTED | QuotationStatus.REJECTED;
+      respondedAt: Date;
+      responderName: string;
+      responseReason: string | null;
+    },
+  ): Promise<Quotation> {
+    const previousStatus = quotation.status;
+    const saved = await this.quotationsRepository.mergeAndSave(quotation, {
+      status: input.toStatus,
+      respondedAt: input.respondedAt,
+      responseSource: QuotationResponseSource.SHARE_LINK,
+      responderName: input.responderName,
+      responseReason: input.toStatus === QuotationStatus.REJECTED ? input.responseReason : null,
+    });
+
+    await this.auditService.record({
+      actorUserId: null,
+      action:
+        input.toStatus === QuotationStatus.ACCEPTED
+          ? 'quotation.accepted'
+          : 'quotation.rejected',
+      entityType: 'quotation',
+      entityId: quotation.id,
+      oldValue: { status: previousStatus },
+      newValue: {
+        status: input.toStatus,
+        responseSource: QuotationResponseSource.SHARE_LINK,
+        responderName: input.responderName,
+        ...(input.toStatus === QuotationStatus.REJECTED && input.responseReason
+          ? { responseReason: input.responseReason }
+          : {}),
+        respondedAt: input.respondedAt.toISOString(),
+      },
+    });
+
+    return saved;
   }
 
   async getPdfDownloadUrl(id: string): Promise<{ url: string }> {
@@ -353,13 +400,45 @@ export class QuotationsService {
     return quotation;
   }
 
-  private async transition(id: string, to: QuotationStatus): Promise<Quotation> {
+  private async transition(
+    id: string,
+    to: QuotationStatus,
+    actorUserId: string | null,
+  ): Promise<Quotation> {
     const quotation = await this.findByIdForUpdate(id);
     assertValidQuotationTransition(quotation.status, to);
-    return this.quotationsRepository.mergeAndSave(quotation, {
+    const previousStatus = quotation.status;
+    const isAnswer = to === QuotationStatus.ACCEPTED || to === QuotationStatus.REJECTED;
+    const respondedAt = isAnswer ? new Date() : quotation.respondedAt;
+
+    const saved = await this.quotationsRepository.mergeAndSave(quotation, {
       status: to,
-      respondedAt: to === QuotationStatus.EXPIRED ? quotation.respondedAt : new Date(),
+      respondedAt,
+      ...(isAnswer
+        ? {
+            responseSource: QuotationResponseSource.STAFF,
+            responderName: null,
+            responseReason: null,
+          }
+        : {}),
     });
+
+    if (isAnswer) {
+      await this.auditService.record({
+        actorUserId,
+        action: to === QuotationStatus.ACCEPTED ? 'quotation.accepted' : 'quotation.rejected',
+        entityType: 'quotation',
+        entityId: quotation.id,
+        oldValue: { status: previousStatus },
+        newValue: {
+          status: to,
+          responseSource: QuotationResponseSource.STAFF,
+          respondedAt: respondedAt?.toISOString() ?? null,
+        },
+      });
+    }
+
+    return saved;
   }
 
   /**

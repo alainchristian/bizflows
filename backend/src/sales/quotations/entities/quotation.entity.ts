@@ -7,6 +7,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 import { bigintTransformer } from '../../../common/database/money.transformer.js';
+import { QuotationResponseSource } from '../quotation-response-source.enum.js';
 import { QuotationStatus } from '../quotation-status.enum.js';
 
 @Entity('quotations')
@@ -66,6 +67,21 @@ export class Quotation {
 
   @Column({ type: 'timestamptz', name: 'responded_at', nullable: true })
   respondedAt!: Date | null;
+
+  @Column({
+    type: 'enum',
+    enum: QuotationResponseSource,
+    enumName: 'quotation_response_source_enum',
+    name: 'response_source',
+    nullable: true,
+  })
+  responseSource!: QuotationResponseSource | null;
+
+  @Column({ type: 'varchar', length: 100, name: 'responder_name', nullable: true })
+  responderName!: string | null;
+
+  @Column({ type: 'varchar', length: 500, name: 'response_reason', nullable: true })
+  responseReason!: string | null;
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;

@@ -3,7 +3,7 @@ import { AuditLog } from './entities/audit-log.entity.js';
 import { AuditLogsRepository } from './repositories/audit-logs.repository.js';
 
 export interface RecordAuditEntryInput {
-  actorUserId: string;
+  actorUserId: string | null;
   action: string;
   entityType: string;
   entityId: string;
