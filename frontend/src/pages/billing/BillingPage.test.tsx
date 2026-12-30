@@ -91,7 +91,7 @@ describe('BillingPage (T4)', () => {
     renderBilling()
 
     expect(await screen.findByText('10,000 RWF')).toBeInTheDocument()
-    expect(screen.getByText('$15.00')).toBeInTheDocument()
+    expect(screen.getByText('15.00 USD')).toBeInTheDocument()
     expect(screen.getAllByText('Price not set').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText(/to pay, contact bizflow/i)).toBeInTheDocument()
     // R2: Expired business must NOT show "1 / Unlimited" or "3 / Unlimited"

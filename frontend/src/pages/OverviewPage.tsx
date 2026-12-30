@@ -177,12 +177,14 @@ function OwnerAdminDashboard({
       ? '—'
       : `${overview.summary.collectionRate.ratePercent.toFixed(1)}%`
 
+  const businessTz = overview.meta.period.timezone || organization?.timezone || 'UTC'
+
   return (
     <div className="min-w-0 space-y-6">
       <PageHeader
         eyebrow={organization ? `${organization.name} · ${organization.baseCurrency}` : 'Dashboard'}
         title="Operational Dashboard"
-        description={`This month (${overview.meta.period.from} to ${overview.meta.period.to}, UTC). Showing ${displayedCurrency} amounts only.`}
+        description={`This month (${overview.meta.period.from} to ${overview.meta.period.to}, ${businessTz}). Showing ${displayedCurrency} amounts only.`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-1.5 text-xs text-[var(--bf-text-secondary)]">
@@ -260,7 +262,7 @@ function OwnerAdminDashboard({
                 Revenue &amp; Collections ({displayedCurrency})
               </h2>
               <p className="text-xs text-[var(--bf-text-muted)]">
-                Period: {overview.meta.period.from} to {overview.meta.period.to} (UTC) · Grouped by{' '}
+                Period: {overview.meta.period.from} to {overview.meta.period.to} ({businessTz}) · Grouped by{' '}
                 {overview.series.groupBy}
               </p>
             </div>
@@ -296,7 +298,7 @@ function OwnerAdminDashboard({
                 <table className="w-full min-w-[360px] text-left text-xs">
                   <thead className="border-b border-[var(--bf-border)] text-[var(--bf-text-muted)]">
                     <tr>
-                      <th className="py-2 pr-3 font-medium">Period (UTC)</th>
+                      <th className="py-2 pr-3 font-medium">Period ({businessTz})</th>
                       <th className="px-3 py-2 text-right font-medium">Invoiced</th>
                       <th className="py-2 pl-3 text-right font-medium">Collected</th>
                     </tr>
@@ -409,7 +411,7 @@ function OwnerAdminDashboard({
                         {item.reference} · {item.customerName}
                       </p>
                       <p className="text-[11px] text-[var(--bf-text-muted)]">
-                        {formatReportLabel(item.type)} · {formatUtcDate(item.occurredAt)} UTC
+                        {formatReportLabel(item.type)} · {formatUtcDate(item.occurredAt, businessTz)}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">

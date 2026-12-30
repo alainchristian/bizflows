@@ -1,4 +1,5 @@
 import { IsBoolean, IsOptional, IsString } from 'class-validator';
+import { IsValidIanaTimezone } from '../../common/intl/validators.js';
 
 export class UpdateOrganizationSettingsDto {
   @IsOptional()
@@ -16,4 +17,9 @@ export class UpdateOrganizationSettingsDto {
   @IsOptional()
   @IsString()
   logoUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  @IsValidIanaTimezone()
+  timezone?: string;
 }

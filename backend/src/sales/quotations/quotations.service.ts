@@ -143,6 +143,7 @@ export class QuotationsService {
     const pdfBuffer = await this.pdfService.generate(
       buildQuotationPdfDocDefinition({
         organizationName: organization.name,
+        organizationTimezone: organization.timezone,
         customerName: customer.name,
         customerEmail: customer.email,
         quotation,

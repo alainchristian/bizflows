@@ -1,4 +1,4 @@
-import { formatDateInBusinessTimezone, formatMoney, getCurrencyDecimals } from './intl.ts'
+import { formatMoney, getCurrencyDecimals, isValidIanaTimezone } from './intl.ts'
 
 /**
  * Single money formatter for the Dashboard and Reports screens.
@@ -35,16 +35,30 @@ export function formatReportLabel(raw: string): string {
 }
 
 /**
- * Formats an ISO timestamp or YYYY-MM-DD string in the business's time zone
- * (or UTC YYYY-MM-DD when no timezone is supplied).
+ * Formats an ISO timestamp or YYYY-MM-DD date string as YYYY-MM-DD in the
+ * business's IANA time zone (falling back to UTC if invalid or omitted).
  */
 export function formatUtcDate(
   value: string | null | undefined,
   timezone?: string | null,
 ): string {
   if (!value) return '—'
-  if (timezone) {
-    return formatDateInBusinessTimezone(value, timezone)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return value
   }
-  return value.slice(0, 10)
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) {
+    return value.slice(0, 10)
+  }
+  const tz = timezone && isValidIanaTimezone(timezone) ? timezone : 'UTC'
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date)
+  const year = parts.find((p) => p.type === 'year')?.value ?? '0000'
+  const month = parts.find((p) => p.type === 'month')?.value ?? '01'
+  const day = parts.find((p) => p.type === 'day')?.value ?? '01'
+  return `${year}-${month}-${day}`
 }

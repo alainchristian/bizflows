@@ -1,4 +1,4 @@
-import { formatMoney } from '../common/intl/reference-data.js';
+import { formatDateInTimezone, formatMoney } from '../common/intl/reference-data.js';
 import type { PdfDocDefinition } from '../common/pdf/pdf-doc-definition.type.js';
 import { InvoiceItem } from './entities/invoice-item.entity.js';
 import { Invoice } from './entities/invoice.entity.js';
@@ -11,14 +11,26 @@ import { Invoice } from './entities/invoice.entity.js';
  */
 export function buildInvoicePdfDocDefinition(params: {
   organizationName: string;
+  organizationTimezone?: string | null;
   customerName: string;
   customerEmail: string | null;
   invoice: Invoice;
   items: InvoiceItem[];
 }): PdfDocDefinition {
-  const { organizationName, customerName, customerEmail, invoice, items } = params;
+  const {
+    organizationName,
+    organizationTimezone,
+    customerName,
+    customerEmail,
+    invoice,
+    items,
+  } = params;
   const money = (amount: number) => formatMoney(amount, invoice.currencyCode);
   const invoiceNumber = `${invoice.numberPrefix}${String(invoice.number).padStart(4, '0')}`;
+  const issuedDate = formatDateInTimezone(
+    invoice.sentAt ?? invoice.createdAt ?? new Date(),
+    organizationTimezone,
+  );
 
   return {
     content: [
@@ -34,7 +46,13 @@ export function buildInvoicePdfDocDefinition(params: {
             ],
           },
           {
-            text: [{ text: 'Due date: ', bold: true }, invoice.dueDate],
+            text: [
+              { text: 'Issued date: ', bold: true },
+              issuedDate,
+              '\n',
+              { text: 'Due date: ', bold: true },
+              invoice.dueDate,
+            ],
             alignment: 'right',
           },
         ],

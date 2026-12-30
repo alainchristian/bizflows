@@ -9,9 +9,10 @@ import { StatusBadge } from '../../components/StatusBadge.tsx'
 import { addCustomerContact, addCustomerNote, getCustomer } from '../../features/crm/api.ts'
 import { addContactSchema, type AddContactValues } from '../../features/crm/schemas.ts'
 import { listInvoices } from '../../features/invoicing/api.ts'
+import { getCurrentOrganization } from '../../features/organizations/api.ts'
 import { listQuotations } from '../../features/quotations/api.ts'
 import { ApiError } from '../../lib/api.ts'
-import { formatMoney } from '../../lib/intl.ts'
+import { formatDateTimeInBusinessTimezone, formatMoney } from '../../lib/intl.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 const addNoteSchema = z.object({
@@ -24,6 +25,11 @@ export function CustomerDetailPage() {
   const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
 
+  const { data: organization } = useQuery({
+    queryKey: ['organizations', 'current', currentOrganizationId],
+    queryFn: getCurrentOrganization,
+    enabled: currentOrganizationId !== null,
+  })
   const { data: customer, isLoading } = useQuery({
     queryKey: ['crm', 'customers', 'detail', id],
     queryFn: () => getCustomer(id!),
@@ -231,7 +237,7 @@ export function CustomerDetailPage() {
                 >
                   <p className="leading-relaxed text-[var(--bf-text)]">{note.body}</p>
                   <p className="font-numeric mt-1.5 text-[11px] text-[var(--bf-text-muted)]">
-                    {new Date(note.createdAt).toLocaleString()}
+                    {formatDateTimeInBusinessTimezone(note.createdAt, organization?.timezone)}
                   </p>
                 </li>
               ))}

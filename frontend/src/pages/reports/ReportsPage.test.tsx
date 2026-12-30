@@ -10,6 +10,14 @@ import { ReportsPage } from './ReportsPage.tsx'
 
 vi.mock('../../features/organizations/api.ts', () => ({
   listMyOrganizations: vi.fn(),
+  getCurrentOrganization: vi.fn().mockResolvedValue({
+    id: 'org-1',
+    name: 'Demo',
+    countryCode: 'US',
+    baseCurrency: 'USD',
+    timezone: 'UTC',
+    status: 'active',
+  }),
 }))
 
 vi.mock('../../features/reports/api.ts', () => ({

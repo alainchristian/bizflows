@@ -12,6 +12,7 @@ import {
   type CreateOrganizationValues,
 } from '../../features/organizations/schemas.ts'
 import { ApiError } from '../../lib/api.ts'
+import { getBrowserTimezone, TIMEZONE_OPTIONS } from '../../lib/intl.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 export function CreateOrganizationPage() {
@@ -28,7 +29,12 @@ export function CreateOrganizationPage() {
     formState: { errors },
   } = useForm<CreateOrganizationValues>({
     resolver: zodResolver(createOrganizationSchema),
-    defaultValues: { name: '', countryCode: '', baseCurrency: '' },
+    defaultValues: {
+      name: '',
+      countryCode: '',
+      baseCurrency: '',
+      timezone: getBrowserTimezone(),
+    },
   })
 
   const mutation = useMutation({
@@ -49,7 +55,7 @@ export function CreateOrganizationPage() {
       <PageHeader
         eyebrow="Workspace"
         title="Create your organization"
-        description="Set the entity name, country, and default billing currency."
+        description="Set the entity name, country, default billing currency, and business time zone."
       />
 
       <form
@@ -117,6 +123,32 @@ export function CreateOrganizationPage() {
           />
           {errors.baseCurrency && (
             <span className="text-xs font-normal text-red-600">{errors.baseCurrency.message}</span>
+          )}
+        </label>
+
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
+          Time zone
+          <Controller
+            control={control}
+            name="timezone"
+            render={({ field }) => (
+              <Select.Root value={field.value} onValueChange={field.onChange}>
+                <Select.Trigger placeholder="Select a time zone" />
+                <Select.Content>
+                  {TIMEZONE_OPTIONS.map((tz) => (
+                    <Select.Item key={tz} value={tz}>
+                      {tz}
+                    </Select.Item>
+                  ))}
+                </Select.Content>
+              </Select.Root>
+            )}
+          />
+          <span className="text-xs font-normal text-[var(--bf-text-muted)]">
+            Suggested from your browser. Used for overdue checks, reports, and displayed dates.
+          </span>
+          {errors.timezone && (
+            <span className="text-xs font-normal text-red-600">{errors.timezone.message}</span>
           )}
         </label>
 

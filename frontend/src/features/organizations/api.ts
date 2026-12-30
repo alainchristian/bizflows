@@ -80,6 +80,7 @@ export function createOrganization(input: {
   name: string
   countryCode: string
   baseCurrency: string
+  timezone?: string
 }) {
   return apiRequest<OrganizationSummary>('/organizations', {
     method: 'POST',
@@ -103,6 +104,7 @@ export function updateOrganizationSettings(input: {
   dateFormat?: string
   invoiceNumberPrefix?: string
   taxInclusivePricing?: boolean
+  timezone?: string
 }) {
   return apiRequest<OrganizationSettings>('/organizations/current/settings', {
     method: 'PATCH',

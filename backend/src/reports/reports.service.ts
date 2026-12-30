@@ -1,4 +1,9 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  formatDateInTimezone,
+  localMidnightToUtcIso,
+  normalizeTimezoneOrUtc,
+} from '../common/intl/reference-data.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
 import {
   CustomerSortBy,
@@ -50,20 +55,22 @@ export class ReportsService {
   ) {}
 
   async getOverview(query: ReportQueryDto): Promise<OverviewReportResponse> {
-    const resolved = this.resolveWindow(query);
-    const asOfDate = this.resolveAsOfDate(query.asOf);
-    const asOfExclusiveTs = asOfToExclusiveTs(asOfDate);
+    const { currencyCode, availableCurrencies, timezone } = await this.resolveOrgContext(
+      query.currencyCode,
+    );
+    const resolved = this.resolveWindow(query, new Date(), timezone);
+    const asOfDate = this.resolveAsOfDate(query.asOf, new Date(), timezone);
+    const asOfExclusiveTs = asOfToExclusiveTs(asOfDate, timezone);
     const groupBy = query.groupBy ?? defaultGroupBy(resolved.daysCount);
 
-    const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
     const currentRev = await this.reportsRepository.getRevenueSummary(currencyCode, resolved.fromTs, resolved.toExclusiveTs, {});
     const prevRev = await this.reportsRepository.getRevenueSummary(currencyCode, resolved.prevFromTs, resolved.prevToExclusiveTs, {});
     const currentCol = await this.reportsRepository.getCollectionsSummary(currencyCode, resolved.fromTs, resolved.toExclusiveTs, {});
     const prevCol = await this.reportsRepository.getCollectionsSummary(currencyCode, resolved.prevFromTs, resolved.prevToExclusiveTs, {});
     const creditNotesMemo = await this.reportsRepository.getCreditNotesTotal(currencyCode, resolved.fromTs, resolved.toExclusiveTs);
     const snapshot = await this.reportsRepository.getOverviewSnapshot(currencyCode, asOfDate, asOfExclusiveTs);
-    const revenueSeries = await this.reportsRepository.getRevenueSeries(currencyCode, resolved.fromTs, resolved.toExclusiveTs, groupBy, {});
-    const collectionsSeries = await this.reportsRepository.getCollectionsSeries(currencyCode, resolved.fromTs, resolved.toExclusiveTs, groupBy, {});
+    const revenueSeries = await this.reportsRepository.getRevenueSeries(currencyCode, resolved.fromTs, resolved.toExclusiveTs, groupBy, {}, timezone);
+    const collectionsSeries = await this.reportsRepository.getCollectionsSeries(currencyCode, resolved.fromTs, resolved.toExclusiveTs, groupBy, {}, timezone);
     const topCustomers = await this.reportsRepository.getCustomerPerformance(
       currencyCode,
       resolved.fromTs,
@@ -121,7 +128,10 @@ export class ReportsService {
   }
 
   async getRevenue(query: ReportQueryDto): Promise<RevenueReportResponse> {
-    const resolved = this.resolveWindow(query);
+    const { currencyCode, availableCurrencies, timezone } = await this.resolveOrgContext(
+      query.currencyCode,
+    );
+    const resolved = this.resolveWindow(query, new Date(), timezone);
     const groupBy = query.groupBy ?? defaultGroupBy(resolved.daysCount);
     const page = query.page ?? DEFAULT_PAGE;
     const pageSize = query.pageSize ?? DEFAULT_PAGE_SIZE;
@@ -131,14 +141,13 @@ export class ReportsService {
       taxRuleId: query.taxRuleId,
     };
 
-    const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
     const currentRev = await this.reportsRepository.getRevenueSummary(currencyCode, resolved.fromTs, resolved.toExclusiveTs, filters);
     const prevRev = await this.reportsRepository.getRevenueSummary(currencyCode, resolved.prevFromTs, resolved.prevToExclusiveTs, filters);
     const collectedSummary = await this.reportsRepository.getCollectionsSummary(currencyCode, resolved.fromTs, resolved.toExclusiveTs, {
       customerId: filters.customerId,
     });
     const creditNotesMemo = await this.reportsRepository.getCreditNotesTotal(currencyCode, resolved.fromTs, resolved.toExclusiveTs);
-    const series = await this.reportsRepository.getRevenueSeries(currencyCode, resolved.fromTs, resolved.toExclusiveTs, groupBy, filters);
+    const series = await this.reportsRepository.getRevenueSeries(currencyCode, resolved.fromTs, resolved.toExclusiveTs, groupBy, filters, timezone);
     const byCustomer = await this.reportsRepository.getRevenueByCustomer(currencyCode, resolved.fromTs, resolved.toExclusiveTs, filters);
     const byTaxCategory = await this.reportsRepository.getTaxBreakdown(currencyCode, resolved.fromTs, resolved.toExclusiveTs, {
       customerId: filters.customerId,
@@ -173,7 +182,10 @@ export class ReportsService {
   }
 
   async getCollections(query: ReportQueryDto): Promise<CollectionsReportResponse> {
-    const resolved = this.resolveWindow(query);
+    const { currencyCode, availableCurrencies, timezone } = await this.resolveOrgContext(
+      query.currencyCode,
+    );
+    const resolved = this.resolveWindow(query, new Date(), timezone);
     const groupBy = query.groupBy ?? defaultGroupBy(resolved.daysCount);
     const page = query.page ?? DEFAULT_PAGE;
     const pageSize = query.pageSize ?? DEFAULT_PAGE_SIZE;
@@ -182,10 +194,9 @@ export class ReportsService {
       method: query.method,
     };
 
-    const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
     const currentCol = await this.reportsRepository.getCollectionsSummary(currencyCode, resolved.fromTs, resolved.toExclusiveTs, filters);
     const prevCol = await this.reportsRepository.getCollectionsSummary(currencyCode, resolved.prevFromTs, resolved.prevToExclusiveTs, filters);
-    const series = await this.reportsRepository.getCollectionsSeries(currencyCode, resolved.fromTs, resolved.toExclusiveTs, groupBy, filters);
+    const series = await this.reportsRepository.getCollectionsSeries(currencyCode, resolved.fromTs, resolved.toExclusiveTs, groupBy, filters, timezone);
     const byMethod = await this.reportsRepository.getCollectionsByMethod(currencyCode, resolved.fromTs, resolved.toExclusiveTs, filters);
     const byCustomer = await this.reportsRepository.getCollectionsByCustomer(currencyCode, resolved.fromTs, resolved.toExclusiveTs, filters);
     const paged = await this.reportsRepository.getCollectionsTransactions(
@@ -216,13 +227,15 @@ export class ReportsService {
   }
 
   async getReceivables(query: ReportQueryDto): Promise<ReceivablesReportResponse> {
-    const asOfDate = this.resolveAsOfDate(query.asOf);
-    const asOfExclusiveTs = asOfToExclusiveTs(asOfDate);
+    const { currencyCode, availableCurrencies, timezone } = await this.resolveOrgContext(
+      query.currencyCode,
+    );
+    const asOfDate = this.resolveAsOfDate(query.asOf, new Date(), timezone);
+    const asOfExclusiveTs = asOfToExclusiveTs(asOfDate, timezone);
     const page = query.page ?? DEFAULT_PAGE;
     const pageSize = query.pageSize ?? DEFAULT_PAGE_SIZE;
     const filters = { customerId: query.customerId, status: query.status };
 
-    const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
     const agg = await this.reportsRepository.getReceivablesAggregates(currencyCode, asOfDate, asOfExclusiveTs, filters);
     const paged = await this.reportsRepository.getReceivablesInvoices(currencyCode, asOfDate, asOfExclusiveTs, filters, page, pageSize);
 
@@ -252,11 +265,13 @@ export class ReportsService {
   }
 
   async getReceivablesAging(query: ReportQueryDto): Promise<ReceivablesAgingReportResponse> {
-    const asOfDate = this.resolveAsOfDate(query.asOf);
-    const asOfExclusiveTs = asOfToExclusiveTs(asOfDate);
+    const { currencyCode, availableCurrencies, timezone } = await this.resolveOrgContext(
+      query.currencyCode,
+    );
+    const asOfDate = this.resolveAsOfDate(query.asOf, new Date(), timezone);
+    const asOfExclusiveTs = asOfToExclusiveTs(asOfDate, timezone);
     const filters = { customerId: query.customerId, status: query.status };
 
-    const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
     const agg = await this.reportsRepository.getReceivablesAggregates(currencyCode, asOfDate, asOfExclusiveTs, filters);
     const bucketMap = new Map(agg.byBucket.map((b) => [b.bucket, b]));
 
@@ -293,16 +308,18 @@ export class ReportsService {
   }
 
   async getCustomerPerformance(query: ReportQueryDto): Promise<CustomerPerformanceReportResponse> {
-    const resolved = this.resolveWindow(query);
-    const asOfDate = this.resolveAsOfDate(query.asOf);
-    const asOfExclusiveTs = asOfToExclusiveTs(asOfDate);
+    const { currencyCode, availableCurrencies, timezone } = await this.resolveOrgContext(
+      query.currencyCode,
+    );
+    const resolved = this.resolveWindow(query, new Date(), timezone);
+    const asOfDate = this.resolveAsOfDate(query.asOf, new Date(), timezone);
+    const asOfExclusiveTs = asOfToExclusiveTs(asOfDate, timezone);
     const page = query.page ?? DEFAULT_PAGE;
     const pageSize = query.pageSize ?? DEFAULT_PAGE_SIZE;
     const sortBy = query.sortBy ?? CustomerSortBy.TOTAL_INVOICED;
     const sortDir = query.sortDir ?? SortDirection.DESC;
     const filters = { search: query.search, customerId: query.customerId };
 
-    const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
     const result = await this.reportsRepository.getCustomerPerformance(
       currencyCode,
       resolved.fromTs,
@@ -327,12 +344,14 @@ export class ReportsService {
   }
 
   async getTaxes(query: ReportQueryDto): Promise<TaxReportResponse> {
-    const resolved = this.resolveWindow(query);
+    const { currencyCode, availableCurrencies, timezone } = await this.resolveOrgContext(
+      query.currencyCode,
+    );
+    const resolved = this.resolveWindow(query, new Date(), timezone);
     const page = query.page ?? DEFAULT_PAGE;
     const pageSize = query.pageSize ?? DEFAULT_PAGE_SIZE;
     const filters = { customerId: query.customerId, taxRuleId: query.taxRuleId };
 
-    const { currencyCode, availableCurrencies } = await this.resolveCurrency(query.currencyCode);
     const byTaxCategory = await this.reportsRepository.getTaxBreakdown(currencyCode, resolved.fromTs, resolved.toExclusiveTs, filters);
     const paged = await this.reportsRepository.getTaxByInvoice(
       currencyCode,
@@ -364,15 +383,17 @@ export class ReportsService {
     };
   }
 
-  private async resolveCurrency(requested?: string): Promise<{
+  private async resolveOrgContext(requested?: string): Promise<{
     currencyCode: string;
     availableCurrencies: string[];
+    timezone: string;
   }> {
     const org = await this.organizationsService.getCurrentOrganization();
     const available = await this.reportsRepository.getAvailableCurrencies();
     const currencyCode = requested ?? org.baseCurrency;
     const merged = Array.from(new Set([org.baseCurrency, ...available, currencyCode])).sort();
-    return { currencyCode, availableCurrencies: merged };
+    const timezone = normalizeTimezoneOrUtc(org.timezone);
+    return { currencyCode, availableCurrencies: merged, timezone };
   }
 
   private buildMeta(
@@ -390,9 +411,9 @@ export class ReportsService {
     };
   }
 
-  resolveAsOfDate(asOf?: string, now = new Date()): string {
+  resolveAsOfDate(asOf?: string, now = new Date(), timezone = 'UTC'): string {
     if (!asOf) {
-      return toUtcDateString(now);
+      return formatDateInTimezone(now, timezone);
     }
     parseStrictUtcDate(asOf, 'asOf');
     return asOf;
@@ -401,6 +422,7 @@ export class ReportsService {
   resolveWindow(
     query: Pick<ReportQueryDto, 'preset' | 'from' | 'to'>,
     now = new Date(),
+    timezone = 'UTC',
   ): {
     period: DateRangeWindow;
     comparisonPeriod: ComparisonWindow;
@@ -411,6 +433,7 @@ export class ReportsService {
     daysCount: number;
     cacheKey: Record<string, string>;
   } {
+    const tz = normalizeTimezoneOrUtc(timezone);
     const hasCustomBounds = Boolean(query.from || query.to);
     const preset =
       query.preset ?? (hasCustomBounds ? ReportDatePreset.CUSTOM : ReportDatePreset.THIS_MONTH);
@@ -434,7 +457,7 @@ export class ReportsService {
         throw new BadRequestException('"from" date must be on or before "to" date');
       }
     } else {
-      ({ fromDate, toDate } = computePresetRange(preset, now));
+      ({ fromDate, toDate } = computePresetRange(preset, now, tz));
     }
 
     const daysCount = Math.round((toDate.getTime() - fromDate.getTime()) / 86_400_000) + 1;
@@ -448,16 +471,18 @@ export class ReportsService {
 
     const from = toUtcDateString(fromDate);
     const to = toUtcDateString(toDate);
+    const toExclusiveStr = toUtcDateString(toExclusive);
+    const prevFromStr = toUtcDateString(prevFrom);
 
     return {
-      period: { preset, from, to, timezone: 'UTC' },
-      comparisonPeriod: { from: toUtcDateString(prevFrom), to: toUtcDateString(prevTo) },
-      fromTs: `${from}T00:00:00.000Z`,
-      toExclusiveTs: `${toUtcDateString(toExclusive)}T00:00:00.000Z`,
-      prevFromTs: `${toUtcDateString(prevFrom)}T00:00:00.000Z`,
-      prevToExclusiveTs: `${from}T00:00:00.000Z`,
+      period: { preset, from, to, timezone: tz },
+      comparisonPeriod: { from: prevFromStr, to: toUtcDateString(prevTo) },
+      fromTs: localMidnightToUtcIso(from, tz),
+      toExclusiveTs: localMidnightToUtcIso(toExclusiveStr, tz),
+      prevFromTs: localMidnightToUtcIso(prevFromStr, tz),
+      prevToExclusiveTs: localMidnightToUtcIso(from, tz),
       daysCount,
-      cacheKey: { preset, from, to },
+      cacheKey: { preset, from, to, timezone: tz },
     };
   }
 }
@@ -497,10 +522,10 @@ function addUtcDays(date: Date, days: number): Date {
   return new Date(date.getTime() + days * 86_400_000);
 }
 
-function asOfToExclusiveTs(asOfDate: string): string {
+function asOfToExclusiveTs(asOfDate: string, timezone = 'UTC'): string {
   const parsed = parseStrictUtcDate(asOfDate, 'asOf');
   const nextDay = addUtcDays(parsed, 1);
-  return `${toUtcDateString(nextDay)}T00:00:00.000Z`;
+  return localMidnightToUtcIso(toUtcDateString(nextDay), timezone);
 }
 
 function parseStrictUtcDate(input: string, fieldName: string): Date {
@@ -522,10 +547,14 @@ function parseStrictUtcDate(input: string, fieldName: string): Date {
   return parsed;
 }
 
-function computePresetRange(preset: ReportDatePreset, now: Date): { fromDate: Date; toDate: Date } {
-  const y = now.getUTCFullYear();
-  const m = now.getUTCMonth();
-  const d = now.getUTCDate();
+function computePresetRange(
+  preset: ReportDatePreset,
+  now: Date,
+  timezone = 'UTC',
+): { fromDate: Date; toDate: Date } {
+  const todayStr = formatDateInTimezone(now, timezone);
+  const [y, month1Based, d] = todayStr.split('-').map(Number);
+  const m = month1Based - 1;
   const today = utcDate(y, m, d);
 
   switch (preset) {

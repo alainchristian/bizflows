@@ -8,7 +8,9 @@ import {
   getCurrentOrganization,
   updateOrganizationSettings,
 } from '../features/organizations/api.ts'
+import { useCurrentOrganizationRole } from '../features/organizations/use-current-org-role.ts'
 import { ApiError } from '../lib/api.ts'
+import { TIMEZONE_OPTIONS } from '../lib/intl.ts'
 import { useAuthStore } from '../stores/auth-store.ts'
 import { useOrganizationStore } from '../stores/organization-store.ts'
 
@@ -33,16 +35,20 @@ export function AccountPage() {
     queryFn: getCurrentOrganization,
     enabled: currentOrganizationId !== null,
   })
+  const currentRole = useCurrentOrganizationRole()
+  const isOwner = currentRole === 'owner'
 
   const [invoicePrefix, setInvoicePrefix] = useState('')
   const [dateFormat, setDateFormat] = useState('DD/MM/YYYY')
   const [taxInclusive, setTaxInclusive] = useState(false)
+  const [timezone, setTimezone] = useState('UTC')
 
   useEffect(() => {
     if (!organization?.settings) return
     setInvoicePrefix(organization.settings.invoiceNumberPrefix)
     setDateFormat(organization.settings.dateFormat)
     setTaxInclusive(organization.settings.taxInclusivePricing)
+    setTimezone(organization.timezone || 'UTC')
   }, [organization])
 
   const settingsMutation = useMutation({
@@ -51,6 +57,7 @@ export function AccountPage() {
         invoiceNumberPrefix: invoicePrefix,
         dateFormat,
         taxInclusivePricing: taxInclusive,
+        ...(isOwner ? { timezone } : {}),
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({
@@ -125,7 +132,7 @@ export function AccountPage() {
               <div className="mt-3 space-y-1">
                 <p className="text-lg font-semibold text-[var(--bf-text)]">{organization.name}</p>
                 <p className="font-numeric text-xs text-[var(--bf-text-secondary)]">
-                  {organization.countryCode} · {organization.baseCurrency} · Next invoice #
+                  {organization.countryCode} · {organization.baseCurrency} · {organization.timezone || 'UTC'} · Next invoice #
                   {organization.settings?.invoiceNumberNext ?? 1}
                 </p>
               </div>
@@ -188,6 +195,29 @@ export function AccountPage() {
                 </Select.Root>
               </label>
             </div>
+
+            <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
+              Business time zone
+              <Select.Root
+                value={timezone}
+                onValueChange={setTimezone}
+                disabled={!isOwner}
+              >
+                <Select.Trigger aria-label="Business time zone" />
+                <Select.Content>
+                  {TIMEZONE_OPTIONS.map((tz) => (
+                    <Select.Item key={tz} value={tz}>
+                      {tz}
+                    </Select.Item>
+                  ))}
+                </Select.Content>
+              </Select.Root>
+              {!isOwner && (
+                <span className="text-[11px] font-normal text-[var(--bf-text-muted)]">
+                  Only the organization owner can change the business time zone.
+                </span>
+              )}
+            </label>
 
             <label className="flex items-center gap-2.5 text-sm text-[var(--bf-text-secondary)]">
               <Checkbox

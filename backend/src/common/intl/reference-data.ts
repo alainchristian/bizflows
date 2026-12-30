@@ -157,3 +157,50 @@ export function formatDateInTimezone(value: Date | string, timezone?: string | n
   const day = parts.find((p) => p.type === 'day')?.value ?? '01';
   return `${year}-${month}-${day}`;
 }
+
+/**
+ * Converts a local calendar date (`YYYY-MM-DD`) at 00:00:00 in `timezone`
+ * into the exact UTC `Date` instant, handling DST transitions accurately.
+ * Invalid time zones fall back to UTC.
+ */
+export function localMidnightToUtcDate(yyyyMmDd: string, timezone?: string | null): Date {
+  const tz = normalizeTimezoneOrUtc(timezone);
+  const [year, month, day] = yyyyMmDd.split('-').map(Number);
+  const targetAsUtcMs = Date.UTC(year, month - 1, day, 0, 0, 0);
+  if (tz === 'UTC') {
+    return new Date(targetAsUtcMs);
+  }
+
+  const dtf = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+
+  let guessMs = targetAsUtcMs;
+  for (let i = 0; i < 2; i += 1) {
+    const parts = dtf.formatToParts(new Date(guessMs));
+    const y = Number(parts.find((p) => p.type === 'year')?.value ?? year);
+    const m = Number(parts.find((p) => p.type === 'month')?.value ?? month);
+    const d = Number(parts.find((p) => p.type === 'day')?.value ?? day);
+    const rawH = Number(parts.find((p) => p.type === 'hour')?.value ?? 0);
+    const h = rawH === 24 ? 0 : rawH;
+    const min = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
+    const s = Number(parts.find((p) => p.type === 'second')?.value ?? 0);
+    const wallAsUtcMs = Date.UTC(y, m - 1, d, h, min, s);
+    const diffMs = targetAsUtcMs - wallAsUtcMs;
+    guessMs += diffMs;
+    if (diffMs === 0) break;
+  }
+
+  return new Date(guessMs);
+}
+
+export function localMidnightToUtcIso(yyyyMmDd: string, timezone?: string | null): string {
+  return localMidnightToUtcDate(yyyyMmDd, timezone).toISOString();
+}

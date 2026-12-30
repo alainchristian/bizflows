@@ -340,12 +340,15 @@ export class ReportsRepository {
     toExclusiveTs: string,
     groupBy: ReportGroupBy,
     filters: RevenueFilterOptions,
+    timezone = 'UTC',
   ): Promise<TimeSeriesPoint[]> {
     const unit = GROUP_BY_SQL[groupBy];
     const { clause, params } = this.buildRevenueWhere(currencyCode, fromTs, toExclusiveTs, filters);
+    params.push(timezone);
+    const tzParam = `$${params.length}`;
     const rows = await this.query<{ bucket: string; amount: string; count: string }>(
       `SELECT
-         TO_CHAR(DATE_TRUNC('${unit}', COALESCE(i.sent_at, i.created_at) AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS bucket,
+         TO_CHAR(DATE_TRUNC('${unit}', COALESCE(i.sent_at, i.created_at) AT TIME ZONE ${tzParam}), 'YYYY-MM-DD') AS bucket,
          COALESCE(SUM(i.total_amount), 0) AS amount,
          COUNT(*) AS count
        FROM invoices i
@@ -721,6 +724,7 @@ export class ReportsRepository {
     toExclusiveTs: string,
     groupBy: ReportGroupBy,
     filters: CollectionsFilterOptions,
+    timezone = 'UTC',
   ): Promise<TimeSeriesPoint[]> {
     const unit = GROUP_BY_SQL[groupBy];
     const { clause, params } = this.buildPaymentsWhere(
@@ -730,9 +734,11 @@ export class ReportsRepository {
       filters,
       true,
     );
+    params.push(timezone);
+    const tzParam = `$${params.length}`;
     const rows = await this.query<{ bucket: string; amount: string; count: string }>(
       `SELECT
-         TO_CHAR(DATE_TRUNC('${unit}', p.paid_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS bucket,
+         TO_CHAR(DATE_TRUNC('${unit}', p.paid_at AT TIME ZONE ${tzParam}), 'YYYY-MM-DD') AS bucket,
          COALESCE(SUM(p.amount), 0) AS amount,
          COUNT(*) AS count
        FROM payments p

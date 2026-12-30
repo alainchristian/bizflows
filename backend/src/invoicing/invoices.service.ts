@@ -308,6 +308,7 @@ export class InvoicesService {
     const pdfBuffer = await this.pdfService.generate(
       buildInvoicePdfDocDefinition({
         organizationName: organization.name,
+        organizationTimezone: organization.timezone,
         customerName: customer.name,
         customerEmail: customer.email,
         invoice,

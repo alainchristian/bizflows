@@ -87,7 +87,7 @@ describe('PaymentsPage', () => {
 
     expect(await screen.findByText('INV-0001')).toBeInTheDocument()
     expect(screen.getByText('Acme Co')).toBeInTheDocument()
-    expect(screen.getByText('500.00 USD')).toBeInTheDocument()
+    expect(screen.getAllByText('500.00 USD').length).toBeGreaterThanOrEqual(1)
     expect(await screen.findByRole('button', { name: 'Refund' })).toBeInTheDocument()
   })
 

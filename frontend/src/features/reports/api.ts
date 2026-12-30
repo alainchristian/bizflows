@@ -49,7 +49,7 @@ export interface DateRangeWindow {
   preset: ReportDatePreset
   from: string
   to: string
-  timezone: 'UTC'
+  timezone: string
 }
 
 export interface ComparisonWindow {

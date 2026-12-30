@@ -1,4 +1,4 @@
-import { formatMoney } from '../../common/intl/reference-data.js';
+import { formatDateInTimezone, formatMoney } from '../../common/intl/reference-data.js';
 import type { PdfDocDefinition } from '../../common/pdf/pdf-doc-definition.type.js';
 import { QuotationItem } from './entities/quotation-item.entity.js';
 import { Quotation } from './entities/quotation.entity.js';
@@ -12,13 +12,25 @@ import { Quotation } from './entities/quotation.entity.js';
  */
 export function buildQuotationPdfDocDefinition(params: {
   organizationName: string;
+  organizationTimezone?: string | null;
   customerName: string;
   customerEmail: string | null;
   quotation: Quotation;
   items: QuotationItem[];
 }): PdfDocDefinition {
-  const { organizationName, customerName, customerEmail, quotation, items } = params;
+  const {
+    organizationName,
+    organizationTimezone,
+    customerName,
+    customerEmail,
+    quotation,
+    items,
+  } = params;
   const money = (amount: number) => formatMoney(amount, quotation.currencyCode);
+  const issuedDate = formatDateInTimezone(
+    quotation.sentAt ?? quotation.createdAt ?? new Date(),
+    organizationTimezone,
+  );
 
   return {
     content: [
@@ -35,6 +47,9 @@ export function buildQuotationPdfDocDefinition(params: {
           },
           {
             text: [
+              { text: 'Date: ', bold: true },
+              issuedDate,
+              '\n',
               { text: 'Valid until: ', bold: true },
               quotation.validUntil ?? '—',
             ],

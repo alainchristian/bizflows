@@ -348,13 +348,44 @@ export class OrganizationsService {
     return this.organizationSettings.reserveNextQuotationNumber();
   }
 
-  async updateCurrentOrganizationSettings(dto: UpdateOrganizationSettingsDto) {
+  async updateCurrentOrganizationSettings(
+    dto: UpdateOrganizationSettingsDto,
+    userId?: string,
+  ) {
+    const organizationId = this.requireOrganizationId();
     const settings = await this.organizationSettings.findForCurrentOrganization();
     if (!settings) {
       throw new NotFoundException('Organization settings not found');
     }
 
-    return this.organizationSettings.mergeAndSave(settings, dto);
+    const { timezone, ...settingsPatch } = dto;
+    let updatedTimezone: string | undefined;
+
+    if (timezone !== undefined) {
+      const membership = userId
+        ? await this.membershipsService.findMembership(userId, organizationId)
+        : null;
+      if (!membership || membership.role !== MembershipRole.OWNER) {
+        throw new ForbiddenException(
+          'Only an organization owner can change the business time zone',
+        );
+      }
+
+      const organization = await this.organizationsRepository.findOne({
+        where: { id: organizationId },
+      });
+      if (!organization) {
+        throw new NotFoundException('Organization not found');
+      }
+      organization.timezone = timezone;
+      await this.organizationsRepository.save(organization);
+      updatedTimezone = timezone;
+    }
+
+    const savedSettings = await this.organizationSettings.mergeAndSave(settings, settingsPatch);
+    return updatedTimezone !== undefined
+      ? { ...savedSettings, timezone: updatedTimezone }
+      : savedSettings;
   }
 
   private requireOrganizationId(): string {

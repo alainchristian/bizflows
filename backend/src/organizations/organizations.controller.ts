@@ -39,8 +39,11 @@ export class OrganizationsController {
   @UseGuards(JwtAuthGuard, OrganizationContextGuard, PermissionGuard)
   @RequirePermission(Permission.ORGANIZATIONS_SETTINGS_MANAGE)
   @Patch('current/settings')
-  updateCurrentOrganizationSettings(@Body() dto: UpdateOrganizationSettingsDto) {
-    return this.organizationsService.updateCurrentOrganizationSettings(dto);
+  updateCurrentOrganizationSettings(
+    @CurrentUser() user: JwtPayload,
+    @Body() dto: UpdateOrganizationSettingsDto,
+  ) {
+    return this.organizationsService.updateCurrentOrganizationSettings(dto, user.sub);
   }
 
   @UseGuards(JwtAuthGuard, OrganizationContextGuard)
