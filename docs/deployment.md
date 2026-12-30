@@ -4,7 +4,7 @@ This document covers the production settings enforced by the codebase, secret ge
 
 ## Single-instance note (rate limiting)
 
-API rate limits (`@nestjs/throttler`) are held **in memory** inside the Node.js process (no shared Redis throttler store is configured). **Run one API instance for now** so login, password-reset, email-verification, and refresh rate limits are enforced consistently across all requests.
+API rate limits (`@nestjs/throttler`) are held **in memory** inside the Node.js process (no shared Redis throttler store is configured). **Run one API instance for now** so login, password-reset, email-verification, refresh, and public document share-link rate limits are enforced consistently across all requests.
 
 ---
 
@@ -18,9 +18,9 @@ When `NODE_ENV=production`, `validateEnv()` (`backend/src/config/env.validation.
 | --- | --- | --- | --- |
 | `NODE_ENV` | Yes | `development` | Must be `production` to enable startup safety checks. |
 | `PORT` | No | `3000` | Port the NestJS HTTP server listens on. |
-| `APP_BASE_URL` | Yes | `http://localhost:5173` | Browser-reachable frontend URL used to build email verification and password reset links. Must use `https://` and must not point at `localhost` / `127.0.0.1` / `::1`. |
+| `APP_BASE_URL` | Yes | `http://localhost:5173` | Browser-reachable frontend URL used to build email verification links, password reset links, and public document share links (`/d/:token`). Must use `https://` and must not point at `localhost` / `127.0.0.1` / `::1`. |
 | `CORS_ORIGINS` | Yes | — | Comma-separated list of allowed browser origins (e.g. `https://app.example.com`). Must be non-empty, must not contain `*`, and must not contain any localhost origin. `Content-Disposition` is exposed for CSV downloads. |
-| `TRUST_PROXY_HOPS` | No | `0` | Non-negative integer passed to Express `trust proxy`. At `0`, `X-Forwarded-For` is ignored. Set to `1` behind a single reverse proxy (e.g. Nginx/Caddy) so `req.ip` and rate limits count per real client IP. |
+| `TRUST_PROXY_HOPS` | No | `0` | Non-negative integer passed to Express `trust proxy`. At `0`, `X-Forwarded-For` is ignored. **Must** be set behind a reverse proxy (e.g. `1` behind Nginx/Caddy) so `req.ip` reflects the real client address; otherwise every customer shares a single rate-limit bucket (including public share links and auth routes). |
 
 ### Database and connection pool
 
@@ -57,6 +57,8 @@ All three JWT secrets must be at least **32 characters**, **distinct from one an
 | `AUTH_THROTTLE_LIMIT` | No | `10` | Max requests per IP per window for auth routes. |
 | `AUTH_REFRESH_THROTTLE_TTL_MS` | No | `60000` | Rate-limit window (ms) for `POST /api/v1/auth/refresh`. |
 | `AUTH_REFRESH_THROTTLE_LIMIT` | No | `60` | Max requests per IP per window for `POST /api/v1/auth/refresh`. |
+| `PUBLIC_SHARE_THROTTLE_TTL_MS` | No | `60000` | Rate-limit window (ms) for public document share endpoints (`GET /api/v1/public/documents/:token` and `/pdf`). |
+| `PUBLIC_SHARE_THROTTLE_LIMIT` | No | `30` | Max requests per client IP per window for public document share endpoints (independent of auth limits). |
 
 ### Email (SMTP)
 

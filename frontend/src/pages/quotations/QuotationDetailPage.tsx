@@ -219,19 +219,13 @@ export function QuotationDetailPage() {
                 {pdfMutation.isPending ? 'Preparing PDF...' : 'Download PDF'}
               </Button>
             )}
-            {canShareQuotation && (
+            {canShareQuotation && !shareLink?.active && (
               <Button
                 variant="outline"
                 color="gray"
-                onClick={() => {
-                  if (!shareLink?.active) {
-                    createShareLinkMutation.mutate()
-                  }
-                }}
-                disabled={
-                  createShareLinkMutation.isPending || (!shareLink?.active && !canWrite)
-                }
-                title={!shareLink?.active ? writeDisabledReason : undefined}
+                onClick={() => createShareLinkMutation.mutate()}
+                disabled={createShareLinkMutation.isPending || !canWrite}
+                title={writeDisabledReason}
               >
                 {createShareLinkMutation.isPending ? 'Creating link...' : 'Share link'}
               </Button>

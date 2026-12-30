@@ -238,6 +238,8 @@ describe('QuotationDetailPage (INSTRUCTION-013 Part B)', () => {
     expect(await screen.findByTestId('share-link-url')).toHaveTextContent(
       'http://localhost:5173/d/quote789token',
     )
+    // G2: "Share link" button is hidden while an active link is shown
+    expect(screen.queryByRole('button', { name: 'Share link' })).not.toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: 'Copy link' }))
     expect(writeText).toHaveBeenCalledWith('http://localhost:5173/d/quote789token')
@@ -247,5 +249,7 @@ describe('QuotationDetailPage (INSTRUCTION-013 Part B)', () => {
     const confirmButtons = screen.getAllByRole('button', { name: 'Turn off link' })
     await userEvent.click(confirmButtons[confirmButtons.length - 1])
     await waitFor(() => expect(revokeQuotationShareLink).toHaveBeenCalledWith('q-1'))
+    // G2: "Share link" button reappears once the link is turned off
+    expect(await screen.findByRole('button', { name: 'Share link' })).toBeInTheDocument()
   })
 })

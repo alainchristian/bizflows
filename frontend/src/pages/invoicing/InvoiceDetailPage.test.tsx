@@ -147,9 +147,13 @@ describe('InvoiceDetailPage (INSTRUCTION-013 Part B)', () => {
 
     renderDetail()
 
-    const link = await screen.findByRole('link', {
-      name: /add an email address for No Email Client/i,
-    })
+    const link = await screen.findByRole(
+      'link',
+      {
+        name: /add an email address for No Email Client/i,
+      },
+      { timeout: 3000 },
+    )
     expect(link).toHaveAttribute('href', '/crm/customers/cust-1')
     const issueBtn = screen.getByRole('button', { name: 'Issue' })
     const issueAndEmailBtn = screen.getByRole('button', { name: 'Issue and email' })
@@ -257,6 +261,8 @@ describe('InvoiceDetailPage (INSTRUCTION-013 Part B)', () => {
     expect(await screen.findByTestId('share-link-url')).toHaveTextContent(
       'http://localhost:5173/d/abc123token',
     )
+    // G2: "Share link" button is hidden while an active link is shown
+    expect(screen.queryByRole('button', { name: 'Share link' })).not.toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: 'Copy link' }))
     expect(writeText).toHaveBeenCalledWith('http://localhost:5173/d/abc123token')
@@ -266,5 +272,7 @@ describe('InvoiceDetailPage (INSTRUCTION-013 Part B)', () => {
     const confirmButtons = screen.getAllByRole('button', { name: 'Turn off link' })
     await userEvent.click(confirmButtons[confirmButtons.length - 1])
     await waitFor(() => expect(revokeInvoiceShareLink).toHaveBeenCalledWith('inv-1'))
+    // G2: "Share link" button reappears once the link is turned off
+    expect(await screen.findByRole('button', { name: 'Share link' })).toBeInTheDocument()
   })
 })

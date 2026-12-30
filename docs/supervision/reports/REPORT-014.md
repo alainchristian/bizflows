@@ -204,3 +204,58 @@ Finished in 241ms on 140 files with 116 rules using 8 threads.
 
 ✓ built in 3.23s
 ```
+
+---
+
+## Rework 1 (REVIEW-014 G1–G4)
+
+### Changes
+- **G1 — Clipboard copy feedback & fallback** (`frontend/src/components/ShareLinkPanel.tsx`):
+  - Only transitions the button to `"Copied"` after `navigator.clipboard.writeText(url)` actually resolves.
+  - When `navigator.clipboard.writeText` is unavailable (e.g. plain HTTP on a network address) or rejects, keeps the button label as `"Copy link"`, displays a status message explaining automatic copy failed, and selects the URL text via `window.getSelection()` so the user can copy it manually.
+  - Added `frontend/src/components/ShareLinkPanel.test.tsx` covering successful copy, missing `navigator.clipboard`, and rejected `writeText`.
+- **G2 — Hide "Share link" button while an active link is shown** (`frontend/src/pages/invoicing/InvoiceDetailPage.tsx`, `frontend/src/pages/quotations/QuotationDetailPage.tsx`):
+  - Rendered the `"Share link"` action button only when `!shareLink?.active`, so once a link is active and shown in `ShareLinkPanel`, no redundant no-op button remains beside it; turning the link off brings the button back.
+  - Updated `InvoiceDetailPage.test.tsx` and `QuotationDetailPage.test.tsx` to assert the button hides while active and reappears after revocation.
+- **G3 — Public `/d/:token` follows device color scheme without modifying app theme** (`frontend/src/pages/public/PublicDocumentPage.tsx`):
+  - Added `useDeviceThemeMode()` reading `window.matchMedia('(prefers-color-scheme: dark)')` (and listening for live `change` events), wrapping the public page in `<Theme appearance={deviceMode}>` and toggling `.dark` on `document.documentElement` while mounted without reading, mutating, or persisting `useThemeStore` / `localStorage`. On unmount, `document.documentElement` is restored to the app's own theme class.
+  - Added tests in `frontend/src/pages/public/PublicDocumentPage.test.tsx` verifying both `prefers-color-scheme: dark` (when app theme is `'light'`) and `prefers-color-scheme: light` (when app theme is `'dark'`), confirming `useThemeStore` and `localStorage` remain untouched.
+- **G4 — Document new settings** (`backend/.env.example`, `docs/deployment.md`):
+  - Added `APP_BASE_URL`, `PUBLIC_SHARE_THROTTLE_TTL_MS`, and `PUBLIC_SHARE_THROTTLE_LIMIT` to `backend/.env.example`.
+  - Documented `PUBLIC_SHARE_THROTTLE_TTL_MS` and `PUBLIC_SHARE_THROTTLE_LIMIT` in `docs/deployment.md`, noted that `APP_BASE_URL` also builds public document share links (`/d/:token`), and emphasized that `TRUST_PROXY_HOPS` must be set behind a reverse proxy or all customers share one rate-limit bucket.
+
+### Verification Output
+
+```text
+=== BACKEND LINT ===
+> backend@0.0.1 lint
+> oxlint src/ test/
+
+Found 0 warnings and 0 errors.
+Finished in 264ms on 307 files with 96 rules using 8 threads.
+
+=== BACKEND TSC ===
+tsc exit: 0
+
+=== FRONTEND LINT ===
+> frontend@0.0.0 lint
+> oxlint
+
+Found 5 warnings and 0 errors.
+Finished in 157ms on 141 files with 116 rules using 8 threads.
+
+=== FRONTEND TEST ===
+> frontend@0.0.0 test
+> vitest run
+
+ Test Files  41 passed (41)
+      Tests  153 passed (153)
+   Start at  22:13:14
+   Duration  72.64s (tests 36%, environment 29%, import 24%, setup 7%, transform 3%)
+
+=== FRONTEND BUILD ===
+> frontend@0.0.0 build
+> tsc -b && vite build
+
+✓ built in 12.71s
+```

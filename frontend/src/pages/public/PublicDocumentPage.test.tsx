@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '../../stores/auth-store.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
+import { useThemeStore } from '../../stores/theme-store.ts'
 import { PublicDocumentPage } from './PublicDocumentPage.tsx'
 
 function renderPublicRoute(token: string) {
@@ -184,5 +185,87 @@ describe('PublicDocumentPage (INSTRUCTION-014 Part B)', () => {
     expect(await screen.findByText('Document not found')).toBeInTheDocument()
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
     expect(screen.queryByText(/sign in/i)).not.toBeInTheDocument()
+  })
+
+  it('follows device prefers-color-scheme on /d/:token without changing or saving app theme (REVIEW-014 G3)', async () => {
+    useThemeStore.setState({ mode: 'light' })
+    localStorage.removeItem('bizflow-theme')
+    document.documentElement.classList.remove('dark')
+
+    const darkMatchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(prefers-color-scheme: dark)',
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    vi.stubGlobal('matchMedia', darkMatchMedia)
+
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () =>
+        JSON.stringify({
+          documentType: 'quotation',
+          businessName: 'Dark Device Co',
+          customerName: 'Night Reader',
+          documentNumber: 'Q-0011',
+          issueDate: '2026-12-30',
+          validUntil: '2027-01-30',
+          status: 'sent',
+          totalAmount: 15000,
+          currency: 'USD',
+        }),
+    })
+
+    const view = renderPublicRoute('dark-mode-token')
+    expect(await screen.findByText('Dark Device Co')).toBeInTheDocument()
+    expect(document.documentElement.classList.contains('dark')).toBe(true)
+    expect(view.container.querySelector('.radix-themes.dark')).not.toBeNull()
+    // App theme store and localStorage must not be modified
+    expect(useThemeStore.getState().mode).toBe('light')
+    expect(localStorage.getItem('bizflow-theme')).toBeNull()
+
+    // Unmounting restores documentElement to the app's own theme (light)
+    view.unmount()
+    expect(document.documentElement.classList.contains('dark')).toBe(false)
+
+    // Conversely, if app theme is dark but device prefers light, /d/:token renders light
+    useThemeStore.setState({ mode: 'dark' })
+    document.documentElement.classList.add('dark')
+    const lightMatchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    vi.stubGlobal('matchMedia', lightMatchMedia)
+
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () =>
+        JSON.stringify({
+          documentType: 'quotation',
+          businessName: 'Light Device Co',
+          customerName: 'Day Reader',
+          documentNumber: 'Q-0012',
+          issueDate: '2026-12-30',
+          validUntil: null,
+          status: 'sent',
+          totalAmount: 15000,
+          currency: 'USD',
+        }),
+    })
+
+    const view2 = renderPublicRoute('light-mode-token')
+    expect(await screen.findByText('Light Device Co')).toBeInTheDocument()
+    expect(document.documentElement.classList.contains('dark')).toBe(false)
+    expect(useThemeStore.getState().mode).toBe('dark')
+    view2.unmount()
+    expect(document.documentElement.classList.contains('dark')).toBe(true)
+    useThemeStore.setState({ mode: 'light' })
+    document.documentElement.classList.remove('dark')
   })
 })

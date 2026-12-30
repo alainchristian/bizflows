@@ -1,5 +1,5 @@
 import { Button } from '@radix-ui/themes'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
 
 interface ShareLinkPanelProps {
@@ -10,6 +10,8 @@ interface ShareLinkPanelProps {
   onRevoke: () => void
 }
 
+type CopyStatus = 'idle' | 'copied' | 'failed'
+
 export function ShareLinkPanel({
   url,
   canWrite,
@@ -17,16 +19,39 @@ export function ShareLinkPanel({
   revoking,
   onRevoke,
 }: ShareLinkPanelProps) {
-  const [copied, setCopied] = useState(false)
+  const [copyStatus, setCopyStatus] = useState<CopyStatus>('idle')
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const urlRef = useRef<HTMLParagraphElement | null>(null)
+
+  const selectUrlText = () => {
+    const el = urlRef.current
+    if (!el || typeof window === 'undefined' || typeof window.getSelection !== 'function') {
+      return
+    }
+    const selection = window.getSelection()
+    if (!selection) return
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    selection.removeAllRanges()
+    selection.addRange(range)
+  }
 
   const handleCopy = async () => {
+    const writeText = navigator.clipboard?.writeText
+    if (typeof writeText !== 'function') {
+      setCopyStatus('failed')
+      selectUrlText()
+      return
+    }
     try {
-      await navigator.clipboard?.writeText(url)
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 2000)
+      await writeText.call(navigator.clipboard, url)
+      setCopyStatus('copied')
+      window.setTimeout(() => {
+        setCopyStatus((prev) => (prev === 'copied' ? 'idle' : prev))
+      }, 2000)
     } catch {
-      setCopied(false)
+      setCopyStatus('failed')
+      selectUrlText()
     }
   }
 
@@ -38,15 +63,21 @@ export function ShareLinkPanel({
             Share link
           </p>
           <p
+            ref={urlRef}
             className="font-numeric mt-1 break-all text-sm text-[var(--bf-text)]"
             data-testid="share-link-url"
           >
             {url}
           </p>
+          {copyStatus === 'failed' && (
+            <p className="mt-1 text-xs text-[var(--bf-text-secondary)]" role="status">
+              Could not copy automatically. The link is selected so you can copy it manually.
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" color="gray" onClick={() => void handleCopy()}>
-            {copied ? 'Copied' : 'Copy link'}
+            {copyStatus === 'copied' ? 'Copied' : 'Copy link'}
           </Button>
           <Button
             color="red"
