@@ -23,3 +23,14 @@ e2e: each G1 and G2 input returns 400 and the quotation stays `sent`; a two-char
 
 ## After the fixes
 Same rules and full checks. Update `REPORT-015.md`, commit, push, stop. Do not merge.
+
+---
+
+## Rework 1 — `1c8b20d` — Verdict: ACCEPTED
+
+- Full suite again: 253 unit, 227 e2e x3 and x3 database time zones, migration revert and re-run, build; frontend 161 tests and build. All pass.
+- G1, G2: nine bad names and five bad reasons give 400 on the running app and the quotation stays `sent`; a non-Latin name and an emoji in a reason are accepted.
+- G3: after switching off the link, confirming shows "Document not found"; no dialog, no buttons.
+- G4: badge reads "Declined". No page errors.
+
+Noted, not required: the Hangul filler (U+3164) counts as a letter, so a name made of it still looks blank. It takes deliberate effort, and a link holder can type any false name anyway.
