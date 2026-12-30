@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatReportMoney } from './report-money.ts'
+import { formatReportLabel, formatReportMoney } from './report-money.ts'
 
 describe('formatReportMoney (T1)', () => {
   it('formats RWF whole francs with thousands separators and no decimals', () => {
@@ -35,5 +35,10 @@ describe('formatReportMoney (T1)', () => {
     expect(formatReportMoney(98_765_432_100, 'RWF')).toBe('987,654,321 RWF')
     expect(formatReportMoney(98_765_432_199, 'RWF')).toBe('987,654,321.99 RWF')
     expect(formatReportMoney(98_765_432_199, 'USD')).toBe('987,654,321.99 USD')
+  })
+
+  it('maps sent status to Issued (INSTRUCTION-013 Part B)', () => {
+    expect(formatReportLabel('sent')).toBe('Issued')
+    expect(formatReportLabel('partially_paid')).toBe('Partially paid')
   })
 })

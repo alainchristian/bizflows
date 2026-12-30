@@ -1,0 +1,176 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { Theme } from '@radix-ui/themes'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useOrganizationStore } from '../../stores/organization-store.ts'
+import { QuotationDetailPage } from './QuotationDetailPage.tsx'
+
+vi.mock('../../features/crm/api.ts', () => ({
+  getCustomer: vi.fn(),
+}))
+vi.mock('../../features/invoicing/api.ts', () => ({
+  convertQuotationToInvoice: vi.fn(),
+}))
+vi.mock('../../features/quotations/api.ts', () => ({
+  getQuotation: vi.fn(),
+  issueQuotation: vi.fn(),
+  sendQuotation: vi.fn(),
+  acceptQuotation: vi.fn(),
+  rejectQuotation: vi.fn(),
+  expireQuotation: vi.fn(),
+  getQuotationPdfUrl: vi.fn(),
+}))
+vi.mock('../../features/organizations/api.ts', () => ({
+  getCurrentOrganization: vi.fn().mockResolvedValue({
+    id: 'org-1',
+    name: 'Demo',
+    countryCode: 'US',
+    baseCurrency: 'USD',
+    timezone: 'UTC',
+    industry: null,
+    status: 'active',
+    settings: {
+      id: 's-1',
+      organizationId: 'org-1',
+      dateFormat: 'YYYY-MM-DD',
+      invoiceNumberPrefix: 'INV-',
+      invoiceNumberNext: 1,
+      taxInclusivePricing: false,
+      logoUrl: null,
+    },
+  }),
+}))
+
+import { getCustomer } from '../../features/crm/api.ts'
+import { getQuotation, issueQuotation, sendQuotation } from '../../features/quotations/api.ts'
+
+function renderDetail() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <Theme>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/quotations/q-1']}>
+          <Routes>
+            <Route path="/quotations/:id" element={<QuotationDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </Theme>,
+  )
+}
+
+const baseQuotation = {
+  id: 'q-1',
+  number: 1,
+  customerId: 'cust-1',
+  status: 'draft' as const,
+  currencyCode: 'USD',
+  subtotalAmount: 10000,
+  taxTotalAmount: 0,
+  totalAmount: 10000,
+  validUntil: null,
+  notes: null,
+  pdfStorageKey: null,
+  sentAt: null,
+  emailedAt: null,
+  respondedAt: null,
+  createdAt: '2026-12-01T00:00:00.000Z',
+  items: [],
+}
+
+describe('QuotationDetailPage (INSTRUCTION-013 Part B)', () => {
+  beforeEach(() => {
+    vi.mocked(getCustomer).mockReset()
+    vi.mocked(getQuotation).mockReset()
+    vi.mocked(issueQuotation).mockReset()
+    vi.mocked(sendQuotation).mockReset()
+    useOrganizationStore.setState({ currentOrganizationId: 'org-1' })
+  })
+
+  it('shows Issue (with confirmation) and disabled Issue and email when customer has no email', async () => {
+    vi.mocked(getCustomer).mockResolvedValue({
+      id: 'cust-1',
+      name: 'Walk-in Client',
+      email: null,
+      phone: null,
+      convertedFromLeadId: null,
+      createdAt: '',
+      contacts: [],
+      notes: [],
+    })
+    vi.mocked(getQuotation).mockResolvedValue(baseQuotation)
+    vi.mocked(issueQuotation).mockResolvedValue({
+      ...baseQuotation,
+      status: 'sent',
+      pdfStorageKey: 'org/org-1/quotations/q-1/quotation-1.pdf',
+      sentAt: '2026-12-30T10:00:00.000Z',
+      emailedAt: null,
+    })
+
+    renderDetail()
+
+    const link = await screen.findByRole('link', {
+      name: /add an email address for Walk-in Client/i,
+    })
+    expect(link).toHaveAttribute('href', '/crm/customers/cust-1')
+    const issueBtn = screen.getByRole('button', { name: 'Issue' })
+    expect(issueBtn).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Issue and email' })).toBeDisabled()
+
+    await userEvent.click(issueBtn)
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+    expect(screen.getByText(/can no longer be edited/i)).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Issue quotation' }))
+    await waitFor(() => expect(issueQuotation).toHaveBeenCalledWith('q-1'))
+  })
+
+  it('shows Issued status, Download PDF, Not emailed yet / Email to customer, and Emailed on / Email again', async () => {
+    vi.mocked(getCustomer).mockResolvedValue({
+      id: 'cust-1',
+      name: 'Acme Co',
+      email: 'quotes@acme.test',
+      phone: null,
+      convertedFromLeadId: null,
+      createdAt: '',
+      contacts: [],
+      notes: [],
+    })
+    vi.mocked(getQuotation).mockResolvedValue({
+      ...baseQuotation,
+      status: 'sent',
+      pdfStorageKey: 'org/org-1/quotations/q-1/quotation-1.pdf',
+      sentAt: '2026-12-30T10:00:00.000Z',
+      emailedAt: null,
+    })
+    vi.mocked(sendQuotation).mockResolvedValue({
+      ...baseQuotation,
+      status: 'sent',
+      pdfStorageKey: 'org/org-1/quotations/q-1/quotation-1.pdf',
+      sentAt: '2026-12-30T10:00:00.000Z',
+      emailedAt: '2026-12-30T12:00:00.000Z',
+    })
+
+    const r1 = renderDetail()
+    expect(await screen.findByText('Issued')).toBeInTheDocument()
+    expect(screen.getByText(/Not emailed yet/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Download PDF' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Email to customer' }))
+    await waitFor(() => expect(sendQuotation).toHaveBeenCalledWith('q-1'))
+    r1.unmount()
+
+    vi.mocked(getQuotation).mockResolvedValue({
+      ...baseQuotation,
+      status: 'sent',
+      pdfStorageKey: 'org/org-1/quotations/q-1/quotation-1.pdf',
+      sentAt: '2026-12-30T10:00:00.000Z',
+      emailedAt: '2026-12-30T12:00:00.000Z',
+    })
+    const r2 = renderDetail()
+    expect(await screen.findByText(/Emailed on 2026-12-30/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Email again' })).toBeEnabled()
+    r2.unmount()
+  })
+})

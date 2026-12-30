@@ -58,10 +58,16 @@ export class InvoicesRepository extends TenantScopedRepository<Invoice> {
       );
     }
     const rows = (await this.tenantContextStore.getRepository(Invoice).query(
-      `SELECT ("emailed_at" IS NOT NULL AND "emailed_at" >= transaction_timestamp()) AS "raced"
+      `SELECT (
+         "emailed_at" IS NOT NULL
+         AND (
+           "emailed_at" >= transaction_timestamp()
+           OR "emailed_at" >= $3::timestamptz
+         )
+       ) AS "raced"
        FROM "invoices"
        WHERE "id" = $1 AND "organization_id" = $2`,
-      [id, organizationId],
+      [id, organizationId, this.tenantContextStore.requestStartedAt],
     )) as Array<{ raced: boolean }>;
     return Boolean(rows[0]?.raced);
   }
@@ -79,13 +85,16 @@ export class InvoicesRepository extends TenantScopedRepository<Invoice> {
         'No organization context is set for this request. Is OrganizationContextGuard applied to this route?',
       );
     }
-    const rows = (await this.tenantContextStore.getRepository(Invoice).query(
+    const raw = (await this.tenantContextStore.getRepository(Invoice).query(
       `UPDATE "invoices"
           SET "emailed_at" = clock_timestamp(), "updated_at" = now()
         WHERE "id" = $1 AND "organization_id" = $2
       RETURNING "emailed_at"`,
       [id, organizationId],
-    )) as Array<{ emailed_at: Date }>;
-    return rows[0].emailed_at;
+    )) as unknown;
+    const rows = (Array.isArray(raw) && Array.isArray(raw[0]) ? raw[0] : raw) as Array<{
+      emailed_at: Date | string;
+    }>;
+    return new Date(rows[0].emailed_at);
   }
 }

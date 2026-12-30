@@ -7,6 +7,7 @@ export interface TenantContext {
   queryRunner: QueryRunner | null;
   userId: string | null;
   organizationId: string | null;
+  requestStartedAt: Date;
 }
 
 /**
@@ -37,6 +38,7 @@ export class TenantContextStore {
       queryRunner: isFactory ? null : queryRunnerOrFactory,
       userId: null,
       organizationId: null,
+      requestStartedAt: new Date(),
     };
     return this.als.run(context, callback);
   }
@@ -88,6 +90,10 @@ export class TenantContextStore {
 
   get organizationId(): string | null {
     return this.context.organizationId;
+  }
+
+  get requestStartedAt(): Date {
+    return this.context.requestStartedAt;
   }
 
   async setUserId(userId: string): Promise<void> {
