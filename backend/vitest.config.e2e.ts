@@ -27,33 +27,53 @@ const e2ePlatformJwtSecret =
   process.env.PLATFORM_JWT_SECRET ??
   'e2e-platform-jwt-secret-distinct-from-tenant-secrets-0123456789';
 
+const sharedE2eEnv = {
+  STORAGE_DRIVER: 'memory',
+  EMAIL_DRIVER: 'memory',
+  ...(e2eDatabaseUrl ? { DATABASE_URL: e2eDatabaseUrl } : {}),
+  ...(e2eSystemDatabaseUrl ? { SYSTEM_DATABASE_URL: e2eSystemDatabaseUrl } : {}),
+  ...(e2ePlatformDatabaseUrl ? { PLATFORM_DATABASE_URL: e2ePlatformDatabaseUrl } : {}),
+  PLATFORM_JWT_SECRET: e2ePlatformJwtSecret,
+  // Disable background cron ticks during E2E runs (the overdue-job E2E
+  // test invokes OverdueInvoicesService directly).
+  OVERDUE_CHECK_CRON: '0 0 1 1 *',
+  // High auth rate limit by default so E2E fixtures registering many users
+  // never flake; the dedicated rate-limit E2E test overrides this locally.
+  AUTH_THROTTLE_TTL_MS: '60000',
+  AUTH_THROTTLE_LIMIT: '1000',
+  AUTH_REFRESH_THROTTLE_TTL_MS: '60000',
+  AUTH_REFRESH_THROTTLE_LIMIT: '1000',
+};
+
 export default defineConfig({
   plugins: [tsconfigPaths()],
   test: {
     globals: true,
     root: './',
-    include: ['**/*.e2e-spec.ts'],
     testTimeout: 30000,
     hookTimeout: 30000,
     // Tests assert on the in-memory adapters (e.g. MemoryEmailProvider's
     // sentMessages), so force them regardless of the native dev .env's
     // local/file drivers. Process env wins over .env in ConfigModule.
-    env: {
-      STORAGE_DRIVER: 'memory',
-      EMAIL_DRIVER: 'memory',
-      ...(e2eDatabaseUrl ? { DATABASE_URL: e2eDatabaseUrl } : {}),
-      ...(e2eSystemDatabaseUrl ? { SYSTEM_DATABASE_URL: e2eSystemDatabaseUrl } : {}),
-      ...(e2ePlatformDatabaseUrl ? { PLATFORM_DATABASE_URL: e2ePlatformDatabaseUrl } : {}),
-      PLATFORM_JWT_SECRET: e2ePlatformJwtSecret,
-      // Disable background cron ticks during E2E runs (the overdue-job E2E
-      // test invokes OverdueInvoicesService directly).
-      OVERDUE_CHECK_CRON: '0 0 1 1 *',
-      // High auth rate limit by default so E2E fixtures registering many users
-      // never flake; the dedicated rate-limit E2E test overrides this locally.
-      AUTH_THROTTLE_TTL_MS: '60000',
-      AUTH_THROTTLE_LIMIT: '1000',
-      AUTH_REFRESH_THROTTLE_TTL_MS: '60000',
-      AUTH_REFRESH_THROTTLE_LIMIT: '1000',
-    },
+    env: sharedE2eEnv,
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'e2e',
+          include: ['**/*.e2e-spec.ts'],
+          exclude: ['**/set-role-passwords.e2e-spec.ts', '**/node_modules/**'],
+          sequence: { groupOrder: 0 },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'e2e-role-passwords',
+          include: ['**/set-role-passwords.e2e-spec.ts'],
+          sequence: { groupOrder: 1 },
+        },
+      },
+    ],
   },
 });
