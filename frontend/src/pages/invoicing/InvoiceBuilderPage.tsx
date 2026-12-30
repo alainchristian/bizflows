@@ -163,22 +163,18 @@ export function InvoiceBuilderPage() {
 
             <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               Currency
-              <Controller
-                control={control}
-                name="currencyCode"
-                render={({ field }) => (
-                  <Select.Root value={field.value} onValueChange={field.onChange}>
-                    <Select.Trigger placeholder="Select a currency" />
-                    <Select.Content>
-                      {CURRENCY_OPTIONS.map((option) => (
-                        <Select.Item key={option.code} value={option.code}>
-                          {option.label}
-                        </Select.Item>
-                      ))}
-                    </Select.Content>
-                  </Select.Root>
-                )}
-              />
+              <select
+                aria-label="Currency"
+                className="h-9 rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-3 text-sm font-normal text-[var(--bf-text)]"
+                {...register('currencyCode')}
+              >
+                <option value="">Select a currency</option>
+                {CURRENCY_OPTIONS.map((option) => (
+                  <option key={option.code} value={option.code}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
               {errors.currencyCode && (
                 <span className="text-xs font-normal text-red-600">
                   {errors.currencyCode.message}

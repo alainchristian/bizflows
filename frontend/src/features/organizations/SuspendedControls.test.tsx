@@ -435,6 +435,7 @@ describe('Suspended business read-only controls (Part C)', () => {
       upcomingPlanName: null,
       upcomingPlanStartsAt: null,
       isOwner: true,
+      organizationCurrency: 'USD',
       limits: { maxUsers: 1, maxInvoicesPerMonth: 10 },
       usage: { users: 1, members: 1, pendingInvitations: 0, invoicesThisMonth: 0 },
       plans: [],

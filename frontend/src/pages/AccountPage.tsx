@@ -37,7 +37,7 @@ export function AccountPage() {
     queryFn: getCurrentOrganization,
     enabled: currentOrganizationId !== null,
   })
-  const currentRole = useCurrentOrganizationRole()
+  const { role: currentRole } = useCurrentOrganizationRole()
   const isOwner = currentRole === 'owner'
 
   const [invoicePrefix, setInvoicePrefix] = useState('')
@@ -201,20 +201,20 @@ export function AccountPage() {
 
             <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
               Business time zone
-              <Select.Root
+              <select
+                aria-label="Business time zone"
                 value={timezone}
-                onValueChange={setTimezone}
+                onChange={(e) => setTimezone(e.target.value)}
                 disabled={!isOwner || !canWrite}
+                title={writeDisabledReason}
+                className="h-9 rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-3 text-sm font-normal text-[var(--bf-text)] disabled:opacity-60"
               >
-                <Select.Trigger aria-label="Business time zone" title={writeDisabledReason} />
-                <Select.Content>
-                  {TIMEZONE_OPTIONS.map((tz) => (
-                    <Select.Item key={tz} value={tz}>
-                      {tz}
-                    </Select.Item>
-                  ))}
-                </Select.Content>
-              </Select.Root>
+                {TIMEZONE_OPTIONS.map((tz) => (
+                  <option key={tz} value={tz}>
+                    {tz}
+                  </option>
+                ))}
+              </select>
               {!isOwner && (
                 <span className="text-[11px] font-normal text-[var(--bf-text-muted)]">
                   Only the organization owner can change the business time zone.

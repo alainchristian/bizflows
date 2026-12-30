@@ -9,7 +9,6 @@ import { ConfirmDialog } from '../../components/ConfirmDialog.tsx'
 import { MetricStrip } from '../../components/MetricStrip.tsx'
 import { SlideOver } from '../../components/SlideOver.tsx'
 import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
-import { fromPriceAmount } from '../../features/catalog/schemas.ts'
 import { getCustomer } from '../../features/crm/api.ts'
 import {
   createCreditNote,
