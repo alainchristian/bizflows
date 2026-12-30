@@ -7,9 +7,15 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { z } from 'zod'
 import { ConfirmDialog } from '../../components/ConfirmDialog.tsx'
 import { MetricStrip } from '../../components/MetricStrip.tsx'
+import { ShareLinkPanel } from '../../components/ShareLinkPanel.tsx'
 import { SlideOver } from '../../components/SlideOver.tsx'
 import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
 import { getCustomer } from '../../features/crm/api.ts'
+import {
+  createInvoiceShareLink,
+  getInvoiceShareLink,
+  revokeInvoiceShareLink,
+} from '../../features/document-sharing/api.ts'
 import {
   createCreditNote,
   getInvoice,
@@ -24,7 +30,6 @@ import { canCreateCreditNotes, canVoidInvoices } from '../../features/invoicing/
 import { getCurrentOrganization, listMyOrganizations } from '../../features/organizations/api.ts'
 import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import {
-  createPaymentLink,
   listInvoicePayments,
   PAYMENT_METHOD_LABELS,
   recordPayment,
@@ -64,7 +69,6 @@ export function InvoiceDetailPage() {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('bank_transfer')
   const [paymentReference, setPaymentReference] = useState('')
   const [paymentNotes, setPaymentNotes] = useState('')
-  const [generatedLink, setGeneratedLink] = useState<string | null>(null)
 
   const { data: invoice, isLoading } = useQuery({
     queryKey: ['invoices', id],
@@ -96,6 +100,11 @@ export function InvoiceDetailPage() {
     queryFn: () => listCreditNotes(id!),
     enabled: !!id,
   })
+  const { data: shareLink } = useQuery({
+    queryKey: ['invoices', id, 'share-link'],
+    queryFn: () => getInvoiceShareLink(id!),
+    enabled: Boolean(id && invoice && invoice.status !== 'draft'),
+  })
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['invoices', id] })
@@ -122,9 +131,17 @@ export function InvoiceDetailPage() {
     mutationFn: () => getInvoicePdfUrl(id!),
     onSuccess: ({ url }) => window.open(url, '_blank', 'noopener,noreferrer'),
   })
-  const linkMutation = useMutation({
-    mutationFn: () => createPaymentLink(id!),
-    onSuccess: ({ url }) => setGeneratedLink(url),
+  const createShareLinkMutation = useMutation({
+    mutationFn: () => createInvoiceShareLink(id!),
+    onSuccess: (data) => {
+      queryClient.setQueryData(['invoices', id, 'share-link'], data)
+    },
+  })
+  const revokeShareLinkMutation = useMutation({
+    mutationFn: () => revokeInvoiceShareLink(id!),
+    onSuccess: (data) => {
+      queryClient.setQueryData(['invoices', id, 'share-link'], data)
+    },
   })
   const recordPaymentMutation = useMutation({
     mutationFn: () => {
@@ -181,7 +198,8 @@ export function InvoiceDetailPage() {
     sendMutation,
     voidMutation,
     creditNoteMutation,
-    linkMutation,
+    createShareLinkMutation,
+    revokeShareLinkMutation,
   ].find((m) => m.isError)
 
   if (isLoading || !invoice) {
@@ -203,6 +221,7 @@ export function InvoiceDetailPage() {
     setPaymentDrawerOpen(true)
   }
 
+  const canShareInvoice = invoice.status !== 'draft' && invoice.status !== 'void'
   const canEmailInvoice = invoice.status !== 'void'
   const customerMissingEmail = Boolean(customer && !customer.email)
   const emailDisabledReason = !canWrite
@@ -244,13 +263,14 @@ export function InvoiceDetailPage() {
         </Callout.Root>
       )}
 
-      {generatedLink && (
-        <Callout.Root color="blue">
-          <Callout.Text>
-            Payment link ready:{' '}
-            <span className="font-numeric break-all underline">{generatedLink}</span>
-          </Callout.Text>
-        </Callout.Root>
+      {shareLink?.active && shareLink.url && (
+        <ShareLinkPanel
+          url={shareLink.url}
+          canWrite={canWrite}
+          writeDisabledReason={writeDisabledReason}
+          revoking={revokeShareLinkMutation.isPending}
+          onRevoke={() => revokeShareLinkMutation.mutate()}
+        />
       )}
 
       {/* Balance Summary Strip */}
@@ -338,25 +358,31 @@ export function InvoiceDetailPage() {
                     : 'Email to customer'}
               </Button>
             )}
+            {canShareInvoice && (
+              <Button
+                variant="outline"
+                color="gray"
+                onClick={() => {
+                  if (!shareLink?.active) {
+                    createShareLinkMutation.mutate()
+                  }
+                }}
+                disabled={
+                  createShareLinkMutation.isPending || (!shareLink?.active && !canWrite)
+                }
+                title={!shareLink?.active ? writeDisabledReason : undefined}
+              >
+                {createShareLinkMutation.isPending ? 'Creating link...' : 'Share link'}
+              </Button>
+            )}
             {canAcceptPayment && (
-              <>
-                <Button
-                  variant="outline"
-                  color="gray"
-                  onClick={() => linkMutation.mutate()}
-                  disabled={linkMutation.isPending || !canWrite}
-                  title={writeDisabledReason}
-                >
-                  {linkMutation.isPending ? 'Generating...' : 'Payment link'}
-                </Button>
-                <Button
-                  disabled={!canWrite}
-                  title={writeDisabledReason}
-                  onClick={openPaymentDrawer}
-                >
-                  Record payment
-                </Button>
-              </>
+              <Button
+                disabled={!canWrite}
+                title={writeDisabledReason}
+                onClick={openPaymentDrawer}
+              >
+                Record payment
+              </Button>
             )}
             {invoice.status === 'draft' && (
               <>

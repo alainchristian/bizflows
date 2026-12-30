@@ -4,8 +4,14 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiErrorMessage } from '../../components/ApiErrorMessage.tsx'
 import { ConfirmDialog } from '../../components/ConfirmDialog.tsx'
+import { ShareLinkPanel } from '../../components/ShareLinkPanel.tsx'
 import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
 import { getCustomer } from '../../features/crm/api.ts'
+import {
+  createQuotationShareLink,
+  getQuotationShareLink,
+  revokeQuotationShareLink,
+} from '../../features/document-sharing/api.ts'
 import { convertQuotationToInvoice } from '../../features/invoicing/api.ts'
 import { getCurrentOrganization } from '../../features/organizations/api.ts'
 import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
@@ -56,6 +62,11 @@ export function QuotationDetailPage() {
     queryFn: getCurrentOrganization,
     enabled: currentOrganizationId !== null,
   })
+  const { data: shareLink } = useQuery({
+    queryKey: ['quotations', id, 'share-link'],
+    queryFn: () => getQuotationShareLink(id!),
+    enabled: Boolean(id && quotation && quotation.status !== 'draft'),
+  })
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['quotations', id] })
@@ -81,6 +92,18 @@ export function QuotationDetailPage() {
     mutationFn: () => convertQuotationToInvoice(id!),
     onSuccess: (invoice) => navigate(`/invoices/${invoice.id}`),
   })
+  const createShareLinkMutation = useMutation({
+    mutationFn: () => createQuotationShareLink(id!),
+    onSuccess: (data) => {
+      queryClient.setQueryData(['quotations', id, 'share-link'], data)
+    },
+  })
+  const revokeShareLinkMutation = useMutation({
+    mutationFn: () => revokeQuotationShareLink(id!),
+    onSuccess: (data) => {
+      queryClient.setQueryData(['quotations', id, 'share-link'], data)
+    },
+  })
 
   const activeMutation = [
     issueMutation,
@@ -89,6 +112,8 @@ export function QuotationDetailPage() {
     rejectMutation,
     expireMutation,
     convertMutation,
+    createShareLinkMutation,
+    revokeShareLinkMutation,
   ].find((m) => m.isError)
 
   if (isLoading || !quotation) {
@@ -96,6 +121,7 @@ export function QuotationDetailPage() {
   }
 
   const quoteNumber = `Q-${String(quotation.number).padStart(4, '0')}`
+  const canShareQuotation = quotation.status !== 'draft'
   const canEmailQuotation = quotation.status === 'draft' || quotation.status === 'sent'
   const customerMissingEmail = Boolean(customer && !customer.email)
   const emailDisabledReason = !canWrite
@@ -133,6 +159,16 @@ export function QuotationDetailPage() {
               )}
           </Callout.Text>
         </Callout.Root>
+      )}
+
+      {shareLink?.active && shareLink.url && (
+        <ShareLinkPanel
+          url={shareLink.url}
+          canWrite={canWrite}
+          writeDisabledReason={writeDisabledReason}
+          revoking={revokeShareLinkMutation.isPending}
+          onRevoke={() => revokeShareLinkMutation.mutate()}
+        />
       )}
 
       <div className="bf-card overflow-hidden">
@@ -181,6 +217,23 @@ export function QuotationDetailPage() {
                 disabled={pdfMutation.isPending}
               >
                 {pdfMutation.isPending ? 'Preparing PDF...' : 'Download PDF'}
+              </Button>
+            )}
+            {canShareQuotation && (
+              <Button
+                variant="outline"
+                color="gray"
+                onClick={() => {
+                  if (!shareLink?.active) {
+                    createShareLinkMutation.mutate()
+                  }
+                }}
+                disabled={
+                  createShareLinkMutation.isPending || (!shareLink?.active && !canWrite)
+                }
+                title={!shareLink?.active ? writeDisabledReason : undefined}
+              >
+                {createShareLinkMutation.isPending ? 'Creating link...' : 'Share link'}
               </Button>
             )}
             {quotation.status === 'sent' && (
