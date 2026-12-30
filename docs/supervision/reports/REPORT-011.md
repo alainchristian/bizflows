@@ -204,3 +204,85 @@ Finished in 380ms on 133 files with 116 rules using 8 threads.
 
 ✓ built in 18.98s
 ```
+
+---
+
+## Rework 1 (REVIEW-011 R1–R10)
+
+All ten required items from `docs/supervision/reviews/REVIEW-011.md` have been fixed with new commits (no force-push) and tests that fail without each fix:
+
+### Rework 1 commits
+
+| Commit | Items | Summary |
+| --- | --- | --- |
+| `635b8d3` | R1 | `fix(intl): parse and format amounts and rates with locale separators (REVIEW-011 R1)` |
+| `7b51b27` | R2, R8 | `fix(billing): order concurrent payments by lock time (R2) and guard migration 014 rollback (R8)` |
+| `317efc7` | R3–R7 | `fix(worldwide): business-zone invoice status/dates (R3), canonical IANA zones (R4), tenant 0-decimal check (R5), country aliases (R6), obsolete currencies (R7)` |
+| `f97a23c` | R9, R10 | `fix(ui): fit payment history table at 1366px (R9) and disable New Organization for suspended-business owners (R10)` |
+| `df0bb4e` | Verification | `fix(intl): guard getCurrencyFractionDigits against empty currency code` |
+
+### Answers to R1–R10
+
+- **R1 — Locale-aware amount and rate parsing/formatting**:
+  - Replaced the comma-stripping parser in `frontend/src/lib/intl.ts` with `parseLocalizedDecimalToHundredths`, which reads the active locale's decimal and group separators from `Intl.NumberFormat(locale).formatToParts(12345.6)`. Grouping separators are accepted only when strictly separating 3-digit groups (including regular space, NBSP, and narrow NBSP for space-grouped locales like `fr-FR`); mismatched or ambiguous separators (e.g., `12,50` in `en-US` or `12.50` in `de-DE`/`fr-FR`) are refused rather than silently deleted.
+  - Updated `formatAmountInput`, `formatRateInput`, `parseRateToBasisPoints`, `billing-money.ts`, `catalog/schemas.ts`, `tax/schemas.ts`, and `InvoiceDetailPage.tsx` (removed the `Number(value)` check on credit notes) so every amount and rate input and prefilled value uses the same rule.
+  - **Tests**: `frontend/src/lib/intl.test.ts` and `frontend/src/features/tax/schemas.test.ts` test `en-US`, `de-DE`, and `fr-FR` (`12,50`, `9,00`, `0,5`, `1.234,56`, `1 234,56`, `1\u202f234,56`, `1,234.56`, 0-decimal currencies, prefilled values, tax rates, and refusal of ambiguous separators).
+
+- **R2 — Concurrent subscription payment ordering**:
+  - In `PlatformOrganizationsService.recordPayment`, `recorded_at` is now computed *after* acquiring the `FOR UPDATE` lock on `subscriptions` using `GREATEST(clock_timestamp(), COALESCE((SELECT MAX(recorded_at) + interval '1 microsecond' FROM subscription_payments WHERE organization_id = $4), clock_timestamp()))`, guaranteeing strict monotonic ordering in exact application order.
+  - **Test**: `backend/test/subscription-payment-cancel.e2e-spec.ts` ("R2: orders concurrent payment pairs by exact application order so both payments can always be cancelled (10 pairs)") records 10 concurrent pairs with `Promise.all` and cancels both payments of every pair in reverse order (10/10 pairs succeed).
+
+- **R3 — Remaining UTC "today" leaks**:
+  - `InvoicesService.reconcileInvoiceStatus` now passes `todayIso = formatDateInTimezone(new Date(), organization?.timezone)` into `deriveReconciledInvoiceStatus`.
+  - `InvoicesService.convertFromQuotation` now computes `defaultDueDate(organization?.timezone)` from the business's local date.
+  - `InvoiceDetailPage.tsx` and `PaymentsPage.tsx` now format `p.paidAt` with `formatUtcDate(p.paidAt, organization?.timezone)` instead of slicing the UTC ISO string.
+  - **Tests**: `backend/test/worldwide.e2e-spec.ts` (Pacific/Kiritimati invoice due yesterday in local date stays/reconciles to `overdue` after partial payment) and `frontend/src/pages/payments/PaymentsPage.test.tsx` (`2026-12-20T22:30:00.000Z` renders as `2026-12-21` for `Asia/Tokyo`).
+
+- **R4 — Time zone values**:
+  - Both backend (`reference-data.ts`) and frontend (`intl.ts`) now build a canonical IANA map from `['UTC', ...Intl.supportedValuesOf('timeZone'), 'Asia/Ho_Chi_Minh', 'Asia/Kathmandu', 'Asia/Kolkata', 'Asia/Yangon', 'Europe/Kyiv']`.
+  - Fixed offsets such as `+05:00` and `-04:00` are rejected (`isValidIanaTimezone` only accepts recognized IANA names).
+  - Case-insensitive IANA inputs (e.g., `europe/paris`, `asia/kolkata`) are canonicalized on DTO `@Transform` (`CreateOrganizationDto`, `UpdateOrganizationSettingsDto`) and stored as `Europe/Paris` / `Asia/Kolkata`.
+  - `AccountPage.tsx` always includes the stored `organization.timezone` in the `<select>` options even if absent from the browser list so it never displays `Africa/Abidjan`.
+  - **Tests**: `backend/src/common/intl/reference-data.spec.ts`, `backend/test/worldwide.e2e-spec.ts`, and `frontend/src/lib/intl.test.ts`.
+
+- **R5 — Tenant decimal enforcement**:
+  - Added `hasValidCurrencyDecimals(minorUnits, currencyCode)` enforcement (`BadRequestException` on fractional hundredths for 0-decimal currencies) in `CatalogItemsService.create`/`update`, `PaymentsService.recordPayment`, and `CreditNotesService.create`.
+  - **Tests**: `backend/src/common/intl/reference-data.spec.ts` and `backend/test/worldwide.e2e-spec.ts` (JPY business rejects `150` = 1.50 JPY on catalog item, payment, and credit note with `400`).
+
+- **R6 — Duplicate country aliases**:
+  - Excluded the 6 deprecated/alias codes `DY`, `HV`, `NH`, `RH`, `UK`, `VD` from `NON_COUNTRY_REGION_CODES` in both backend and frontend, leaving exactly 249 unique countries with zero duplicates.
+  - **Tests**: `backend/src/common/intl/reference-data.spec.ts`, `backend/test/worldwide.e2e-spec.ts`, and `frontend/src/lib/intl.test.ts`.
+
+- **R7 — Obsolete / non-country currencies**:
+  - Excluded `CUC`, `HRK`, `SLL`, `XDR`, `XSU`, `ZWL` in both backend and frontend.
+  - **Tests**: `backend/src/common/intl/reference-data.spec.ts`, `backend/test/worldwide.e2e-spec.ts`, and `frontend/src/lib/intl.test.ts`.
+
+- **R8 — Migration 014 rollback guards & deployment note**:
+  - `PerCurrencyPlanPricesAndBigintBilling1788600000014.down()` now checks before any DDL whether `subscription_payments` has `method = 'card'`, non-`RWF`/`USD` currencies, or `amount > 2147483647`, or whether `plan_prices` has non-`RWF`/`USD` currencies or `monthly_price > 2147483647`, and throws a clear error explaining why rollback is refused.
+  - Documented this rollback precondition in `docs/deployment.md`.
+  - **Test**: `backend/src/database/migrations/1788600000014-PerCurrencyPlanPricesAndBigintBilling.spec.ts` (3/3 passing).
+
+- **R9 — Payment history table at 1366px**:
+  - Widened `PlatformLayout.tsx` container from `max-w-5xl` to `max-w-7xl` and compacted the payment history table in `PlatformOrganizationDetailPage.tsx` (7 columns combining Plan + months, compact `px-3 py-2.5 text-xs` padding, two-line stacked Period without `whitespace-nowrap`, `break-all` reference) so all columns including `Status` / `Cancel payment` fit cleanly at 1366px without cutoff.
+  - **Test**: `frontend/src/platform/PlatformPlansAndPayments.test.tsx`.
+
+- **R10 — Disabled "New Organization" controls for owners of suspended businesses**:
+  - Added `GET /api/v1/organizations/can-create` backed by `public.user_owns_suspended_organization()` and frontend hook `useCanCreateOrganization()`.
+  - Disabled "New Organization" controls in `AppLayout.tsx`, `CommandPalette.tsx`, `AccountPage.tsx`, and disabled submission with an explanation banner on `CreateOrganizationPage.tsx` when `canCreate === false`. Members/admins who own no suspended business receive `canCreate: true` and remain able to create a business.
+  - **Tests**: `backend/test/platform-organizations.e2e-spec.ts` (`GET /organizations/can-create` owner vs member of suspended business) and `frontend/src/features/organizations/SuspendedControls.test.tsx`.
+
+### Rework 1 verification output
+
+```text
+=== BACKEND ===
+npm run lint          -> Found 0 warnings and 0 errors. (292 files)
+npx tsc --noEmit      -> exit code 0
+npm run test          -> Test Files 27 passed (27) | Tests 242 passed (242)
+npm run build         -> exit code 0
+npm run test:e2e      -> Test Files 25 passed (25) | Tests 208 passed (208)
+
+=== FRONTEND ===
+npm run lint          -> Found 5 warnings and 0 errors. (133 files)
+npm run test          -> Test Files 36 passed (36) | Tests 130 passed (130)
+npm run build         -> tsc -b && vite build -> ✓ built in 12.33s
+```
