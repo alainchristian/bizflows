@@ -5,11 +5,10 @@ import {
   IsOptional,
   IsString,
   IsUUID,
-  Length,
-  Matches,
   Min,
   MinLength,
 } from 'class-validator';
+import { IsSupportedCurrencyCode } from '../../common/intl/validators.js';
 import { CatalogItemType } from '../catalog-item-type.enum.js';
 
 export class UpdateCatalogItemDto {
@@ -32,8 +31,8 @@ export class UpdateCatalogItemDto {
   priceAmount?: number;
 
   @IsOptional()
-  @Length(3, 3)
-  @Matches(/^[A-Z]{3}$/, { message: 'currencyCode must be a 3-letter uppercase ISO 4217 code' })
+  @IsString()
+  @IsSupportedCurrencyCode()
   currencyCode?: string;
 
   @IsOptional()

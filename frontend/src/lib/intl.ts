@@ -1,0 +1,256 @@
+/**
+ * Single frontend reference module for:
+ * - ISO 3166-1 alpha-2 countries (names via Intl.DisplayNames)
+ * - ISO 4217 currencies with <= 2 decimal places (names & decimals via Intl)
+ * - Shared money formatting and parsing (respecting currency decimals & browser locale)
+ * - IANA time zones (list via Intl.supportedValuesOf + browser suggestion)
+ * - Date/time formatting in a business time zone for the user's browser locale
+ */
+
+const NON_COUNTRY_REGION_CODES = new Set([
+  'AC', 'AN', 'BU', 'CP', 'CQ', 'CS', 'DD', 'DG', 'EA', 'EU', 'EZ',
+  'FX', 'IC', 'NT', 'QO', 'SU', 'TA', 'TP', 'UN', 'XA', 'XB', 'XK',
+  'YD', 'YU', 'ZR', 'ZZ',
+])
+
+export interface CountryOption {
+  code: string
+  label: string
+}
+
+export interface CurrencyOption {
+  code: string
+  label: string
+  decimals: number
+}
+
+const currencyDecimalsCache = new Map<string, number>()
+
+export function getCurrencyDecimals(currencyCode: string): number {
+  const code = currencyCode.trim().toUpperCase()
+  if (!code) return 2
+  const cached = currencyDecimalsCache.get(code)
+  if (cached !== undefined) return cached
+  try {
+    const resolved = new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency: code,
+    }).resolvedOptions()
+    const digits = resolved.maximumFractionDigits ?? 2
+    currencyDecimalsCache.set(code, digits)
+    return digits
+  } catch {
+    return 2
+  }
+}
+
+function buildCountryOptions(): CountryOption[] {
+  const dn = new Intl.DisplayNames(undefined, { type: 'region', fallback: 'none' })
+  const enDn = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' })
+  const options: CountryOption[] = []
+  for (let a = 65; a <= 90; a += 1) {
+    for (let b = 65; b <= 90; b += 1) {
+      const code = String.fromCharCode(a, b)
+      if (!NON_COUNTRY_REGION_CODES.has(code) && enDn.of(code)) {
+        options.push({ code, label: dn.of(code) ?? enDn.of(code) ?? code })
+      }
+    }
+  }
+  return options.sort((a, b) => a.label.localeCompare(b.label))
+}
+
+function buildCurrencyOptions(): CurrencyOption[] {
+  const dn = new Intl.DisplayNames(undefined, { type: 'currency', fallback: 'none' })
+  const enDn = new Intl.DisplayNames(['en'], { type: 'currency', fallback: 'none' })
+  const supported = Intl.supportedValuesOf('currency')
+  const options: CurrencyOption[] = []
+  for (const code of supported) {
+    const decimals = getCurrencyDecimals(code)
+    if (decimals > 2) continue
+    const name = dn.of(code) ?? enDn.of(code) ?? code
+    options.push({ code, label: `${code} - ${name}`, decimals })
+  }
+  return options.sort((a, b) => a.code.localeCompare(b.code))
+}
+
+export const COUNTRY_OPTIONS: readonly CountryOption[] = buildCountryOptions()
+export const COUNTRY_CODE_SET: ReadonlySet<string> = new Set(COUNTRY_OPTIONS.map((c) => c.code))
+
+export const CURRENCY_OPTIONS: readonly CurrencyOption[] = buildCurrencyOptions()
+export const CURRENCY_CODE_SET: ReadonlySet<string> = new Set(CURRENCY_OPTIONS.map((c) => c.code))
+
+export function isValidCountryCode(code: string): boolean {
+  return COUNTRY_CODE_SET.has(code)
+}
+
+export function isSupportedCurrencyCode(code: string): boolean {
+  return CURRENCY_CODE_SET.has(code)
+}
+
+export const TIMEZONE_OPTIONS: readonly string[] = Array.from(
+  new Set(['UTC', ...Intl.supportedValuesOf('timeZone')]),
+).sort()
+
+export function getBrowserTimezone(): string {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+    if (tz && isValidIanaTimezone(tz)) return tz
+  } catch {
+    // ignore
+  }
+  return 'UTC'
+}
+
+export function isValidIanaTimezone(tz: string): boolean {
+  if (!tz || tz.trim().length === 0) return false
+  try {
+    new Intl.DateTimeFormat(undefined, { timeZone: tz })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Formats an integer hundredths amount using the currency's own decimal places
+ * and the user's browser locale (never hardcoded `en-US`).
+ */
+export function formatMoney(
+  minorUnits: number | null | undefined,
+  currencyCode: string,
+  emptyLabel = '—',
+): string {
+  if (minorUnits === null || minorUnits === undefined) {
+    return emptyLabel
+  }
+  const code = currencyCode.trim().toUpperCase()
+  const decimals = getCurrencyDecimals(code)
+  const isNegative = minorUnits < 0
+  const absMinor = Math.abs(Math.trunc(minorUnits))
+  const whole = Math.floor(absMinor / 100)
+  const frac = absMinor % 100
+  const sign = isNegative && absMinor > 0 ? '-' : ''
+
+  if (decimals === 0 && frac === 0) {
+    const formattedWhole = new Intl.NumberFormat(undefined, {
+      maximumFractionDigits: 0,
+    }).format(whole)
+    return code ? `${sign}${formattedWhole} ${code}` : `${sign}${formattedWhole}`
+  }
+
+  const major = absMinor / 100
+  const formatted = new Intl.NumberFormat(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(major)
+  return code ? `${sign}${formatted} ${code}` : `${sign}${formatted}`
+}
+
+/**
+ * Formats an integer hundredths amount as an editable input value (no grouping
+ * separators, respecting the currency's own decimal places).
+ */
+export function formatAmountInput(
+  minorUnits: number | null | undefined,
+  currencyCode: string,
+): string {
+  if (minorUnits === null || minorUnits === undefined) {
+    return ''
+  }
+  const decimals = getCurrencyDecimals(currencyCode)
+  const absMinor = Math.abs(Math.trunc(minorUnits))
+  const frac = absMinor % 100
+  if (decimals === 0 && frac === 0) {
+    return String(Math.trunc(minorUnits / 100))
+  }
+  return (minorUnits / 100).toFixed(2)
+}
+
+const MAX_SAFE_HUNDREDTHS = 90_000_000_000_000_00 // 900 trillion major units (fits JS safe int & PG bigint)
+
+/**
+ * Parses a user-entered amount string into integer hundredths, enforcing the
+ * currency's own decimal places (0-decimal currencies accept whole numbers only).
+ * Returns `null` when empty.
+ */
+export function parseAmountToMinor(
+  raw: string,
+  currencyCode: string,
+  options?: { maxMinor?: number },
+): number | null {
+  const trimmed = raw.trim().replace(/,/g, '')
+  if (trimmed === '') {
+    return null
+  }
+  const code = currencyCode.trim().toUpperCase()
+  const decimals = getCurrencyDecimals(code)
+  const maxMinor = options?.maxMinor ?? MAX_SAFE_HUNDREDTHS
+
+  if (decimals === 0) {
+    if (!/^\d+$/.test(trimmed)) {
+      throw new Error(`${code || 'This currency'} does not use decimals; enter a whole number.`)
+    }
+    const whole = Number(trimmed)
+    const minor = whole * 100
+    if (!Number.isSafeInteger(minor) || minor > maxMinor) {
+      throw new Error(`${code || 'Amount'} is out of range.`)
+    }
+    return minor
+  }
+
+  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) {
+    throw new Error(`${code || 'Amount'} must be a non-negative number with up to 2 decimal places.`)
+  }
+  const [wholePart, fracPart = ''] = trimmed.split('.')
+  const minor = Number(wholePart) * 100 + Number(fracPart.padEnd(2, '0'))
+  if (!Number.isSafeInteger(minor) || minor > maxMinor) {
+    throw new Error(`${code || 'Amount'} is out of range.`)
+  }
+  return minor
+}
+
+/**
+ * Formats an ISO timestamp or YYYY-MM-DD date in the business's IANA time zone
+ * using the user's browser locale.
+ */
+export function formatDateInBusinessTimezone(
+  value: string | null | undefined,
+  timezone?: string | null,
+): string {
+  if (!value) return '—'
+  // Plain calendar date (YYYY-MM-DD): render as calendar date without shifting zones
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [y, m, d] = value.split('-').map(Number)
+    const utcMidnight = new Date(Date.UTC(y, m - 1, d))
+    return new Intl.DateTimeFormat(undefined, {
+      timeZone: 'UTC',
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    }).format(utcMidnight)
+  }
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const tz = timezone && isValidIanaTimezone(timezone) ? timezone : 'UTC'
+  return new Intl.DateTimeFormat(undefined, {
+    timeZone: tz,
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  }).format(date)
+}
+
+export function formatDateTimeInBusinessTimezone(
+  value: string | null | undefined,
+  timezone?: string | null,
+): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const tz = timezone && isValidIanaTimezone(timezone) ? timezone : 'UTC'
+  return new Intl.DateTimeFormat(undefined, {
+    timeZone: tz,
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(date)
+}
