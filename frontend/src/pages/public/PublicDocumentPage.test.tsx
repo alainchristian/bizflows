@@ -1,0 +1,188 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { Theme } from '@radix-ui/themes'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useAuthStore } from '../../stores/auth-store.ts'
+import { useOrganizationStore } from '../../stores/organization-store.ts'
+import { PublicDocumentPage } from './PublicDocumentPage.tsx'
+
+function renderPublicRoute(token: string) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <Theme>
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[`/d/${token}`]}>
+          <Routes>
+            <Route path="/d/:token" element={<PublicDocumentPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </Theme>,
+  )
+}
+
+describe('PublicDocumentPage (INSTRUCTION-014 Part B)', () => {
+  const fetchMock = vi.fn()
+
+  beforeEach(() => {
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+    useAuthStore.getState().clearAuth()
+    useOrganizationStore.getState().clearCurrentOrganizationId()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('renders an issued invoice with all A4 fields, Issued label, Download PDF, no menu, and no auth/org headers even when signed in', async () => {
+    // Simulate a signed-in user visiting a public link
+    useAuthStore.getState().setAuth({
+      accessToken: 'secret-user-jwt-token',
+      refreshToken: 'secret-refresh-token',
+      user: {
+        id: 'u-1',
+        email: 'owner@acme.test',
+        fullName: 'Owner',
+        emailVerified: true,
+        emailVerifiedAt: '2026-01-01T00:00:00.000Z',
+      },
+    })
+    useOrganizationStore.getState().setCurrentOrganizationId('org-999')
+
+    const pdfBlob = new Blob(['%PDF-1.4 fake'], { type: 'application/pdf' })
+    const createObjectURL = vi.fn(() => 'blob:fake-pdf')
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal('URL', { ...URL, createObjectURL, revokeObjectURL })
+
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        text: async () =>
+          JSON.stringify({
+            documentType: 'invoice',
+            businessName: 'Acme Studio',
+            customerName: 'Blue Sky Ltd',
+            documentNumber: 'INV-0042',
+            issueDate: '2026-12-30',
+            dueDate: '2027-01-30',
+            status: 'sent',
+            totalAmount: 100000,
+            paidAmount: 25000,
+            creditedAmount: 5000,
+            balanceDue: 70000,
+            currency: 'USD',
+          }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        headers: new Headers({ 'Content-Disposition': 'attachment; filename="invoice-INV-0042.pdf"' }),
+        blob: async () => pdfBlob,
+      })
+
+    renderPublicRoute('test-token-123')
+
+    expect(await screen.findByText('Acme Studio')).toBeInTheDocument()
+    expect(screen.getByText('Invoice INV-0042')).toBeInTheDocument()
+    expect(screen.getByText('Issued')).toBeInTheDocument()
+    expect(screen.queryByText(/^sent$/i)).not.toBeInTheDocument()
+    expect(screen.getByText('Blue Sky Ltd')).toBeInTheDocument()
+    expect(screen.getByText('2026-12-30')).toBeInTheDocument()
+    expect(screen.getByText('2027-01-30')).toBeInTheDocument()
+    expect(screen.getByText('USD')).toBeInTheDocument()
+    expect(screen.getByText(/^1,000\.00/)).toBeInTheDocument()
+    expect(screen.getByText(/^250\.00/)).toBeInTheDocument()
+    expect(screen.getByText(/^50\.00/)).toBeInTheDocument()
+    expect(screen.getByText(/^700\.00/)).toBeInTheDocument()
+
+    // No menu and no sign-in prompt
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+    expect(screen.queryByText(/sign in/i)).not.toBeInTheDocument()
+
+    // Download PDF works and sends no Authorization or X-Organization-Id header
+    await userEvent.click(screen.getByRole('button', { name: 'Download PDF' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+
+    for (const [, init] of fetchMock.mock.calls) {
+      const headers = (init as RequestInit | undefined)?.headers as Record<string, string> | undefined
+      expect(headers?.Authorization).toBeUndefined()
+      expect(headers?.['X-Organization-Id']).toBeUndefined()
+    }
+  })
+
+  it('renders a quotation with Valid until, Issued label, and Download PDF', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () =>
+        JSON.stringify({
+          documentType: 'quotation',
+          businessName: 'Acme Studio',
+          customerName: 'Green Leaf Co',
+          documentNumber: 'Q-0007',
+          issueDate: '2026-12-28',
+          validUntil: '2027-01-15',
+          status: 'sent',
+          totalAmount: 45000,
+          currency: 'USD',
+        }),
+    })
+
+    renderPublicRoute('quote-token-456')
+
+    expect(await screen.findByText('Quotation Q-0007')).toBeInTheDocument()
+    expect(screen.getByText('Issued')).toBeInTheDocument()
+    expect(screen.getByText('Valid until')).toBeInTheDocument()
+    expect(screen.getByText('2027-01-15')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Download PDF' })).toBeEnabled()
+  })
+
+  it('shows Cancelled notice and hides balance and Download PDF for a voided invoice', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () =>
+        JSON.stringify({
+          documentType: 'invoice',
+          businessName: 'Acme Studio',
+          customerName: 'Voided Client',
+          documentNumber: 'INV-0099',
+          issueDate: '2026-12-20',
+          dueDate: '2027-01-20',
+          status: 'void',
+          totalAmount: 10000,
+          currency: 'USD',
+        }),
+    })
+
+    renderPublicRoute('void-token-789')
+
+    expect(await screen.findByText('Cancelled')).toBeInTheDocument()
+    expect(screen.getByText(/This invoice has been cancelled/i)).toBeInTheDocument()
+    expect(screen.queryByText(/Balance due/i)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Download PDF' })).not.toBeInTheDocument()
+  })
+
+  it('shows Document not found without sign-in prompt on 404', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 404,
+      statusText: 'Not Found',
+      text: async () => JSON.stringify({ statusCode: 404, message: 'Document not found' }),
+    })
+
+    renderPublicRoute('unknown-token')
+
+    expect(await screen.findByText('Document not found')).toBeInTheDocument()
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+    expect(screen.queryByText(/sign in/i)).not.toBeInTheDocument()
+  })
+})
