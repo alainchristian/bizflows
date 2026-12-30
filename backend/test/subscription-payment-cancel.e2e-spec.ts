@@ -418,4 +418,62 @@ describe('Subscription Payment Cancellation (Part B e2e)', () => {
       adminDb.query('UPDATE subscription_payments SET amount = 999 WHERE id = $1', [payId]),
     ).rejects.toThrow(/append-only/i);
   });
+
+  it('R2: orders concurrent payment pairs by exact application order so both payments can always be cancelled (10 pairs)', async () => {
+    const owner = await createOrganizationWithOwner(app, {
+      organizationName: 'Concurrent Pairs Cancel Co',
+    });
+
+    for (let round = 0; round < 10; round += 1) {
+      const [resA, resB] = await Promise.all([
+        request(app.getHttpServer())
+          .post(`/api/v1/platform/organizations/${owner.organizationId}/payments`)
+          .set('Authorization', `Bearer ${platformAccessToken}`)
+          .send({
+            planCode: 'starter',
+            currency: 'USD',
+            months: 1,
+            method: 'bank_transfer',
+            reference: `PAIR-${round}-A-${randomUUID().slice(0, 6)}`,
+            amount: 1500,
+          }),
+        request(app.getHttpServer())
+          .post(`/api/v1/platform/organizations/${owner.organizationId}/payments`)
+          .set('Authorization', `Bearer ${platformAccessToken}`)
+          .send({
+            planCode: 'starter',
+            currency: 'USD',
+            months: 1,
+            method: 'bank_transfer',
+            reference: `PAIR-${round}-B-${randomUUID().slice(0, 6)}`,
+            amount: 1500,
+          }),
+      ]);
+      expect(resA.status).toBe(201);
+      expect(resB.status).toBe(201);
+
+      // Fetch organization detail to see payments ordered latest-first
+      const detail = await request(app.getHttpServer())
+        .get(`/api/v1/platform/organizations/${owner.organizationId}`)
+        .set('Authorization', `Bearer ${platformAccessToken}`)
+        .expect(200);
+      const active = (
+        detail.body.subscriptionPayments as Array<{ id: string; cancelledAt: string | null }>
+      ).filter((p) => p.cancelledAt === null);
+      expect(active).toHaveLength(2);
+
+      // Cancel the latest active payment first, then the earlier one: BOTH must succeed (200)
+      await request(app.getHttpServer())
+        .post(`/api/v1/platform/organizations/${owner.organizationId}/payments/${active[0].id}/cancel`)
+        .set('Authorization', `Bearer ${platformAccessToken}`)
+        .send({ reason: `Cancel latest in round ${round}` })
+        .expect(200);
+
+      await request(app.getHttpServer())
+        .post(`/api/v1/platform/organizations/${owner.organizationId}/payments/${active[1].id}/cancel`)
+        .set('Authorization', `Bearer ${platformAccessToken}`)
+        .send({ reason: `Cancel first in round ${round}` })
+        .expect(200);
+    }
+  });
 });

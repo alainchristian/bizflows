@@ -84,6 +84,38 @@ export class PerCurrencyPlanPricesAndBigintBilling1788600000014
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
+    // 0. Guard against destructive rollback before changing any schema objects.
+    const cardPayments = (await queryRunner.query(
+      `SELECT COUNT(*)::int AS count FROM "subscription_payments" WHERE "method" = 'card'`,
+    )) as Array<{ count: number }>;
+    if (Number(cardPayments[0]?.count ?? 0) > 0) {
+      throw new Error(
+        `Cannot revert ${this.name}: ${cardPayments[0].count} subscription payment(s) use method "card", which does not exist in the previous schema. Remove or migrate those rows before reverting.`,
+      );
+    }
+
+    const incompatiblePayments = (await queryRunner.query(
+      `SELECT COUNT(*)::int AS count
+       FROM "subscription_payments"
+       WHERE "currency" NOT IN ('RWF', 'USD') OR "amount" > 2147483647`,
+    )) as Array<{ count: number }>;
+    if (Number(incompatiblePayments[0]?.count ?? 0) > 0) {
+      throw new Error(
+        `Cannot revert ${this.name}: ${incompatiblePayments[0].count} subscription payment(s) use currencies outside RWF/USD or amounts exceeding 32-bit integer range. Clean up or back up those rows before reverting.`,
+      );
+    }
+
+    const incompatiblePlanPrices = (await queryRunner.query(
+      `SELECT COUNT(*)::int AS count
+       FROM "plan_prices"
+       WHERE "currency" NOT IN ('RWF', 'USD') OR "monthly_price" > 2147483647`,
+    )) as Array<{ count: number }>;
+    if (Number(incompatiblePlanPrices[0]?.count ?? 0) > 0) {
+      throw new Error(
+        `Cannot revert ${this.name}: ${incompatiblePlanPrices[0].count} plan_prices row(s) use currencies outside RWF/USD or prices exceeding 32-bit integer range and would be lost on rollback. Remove those rows before reverting.`,
+      );
+    }
+
     // 1. Restore monthly_price_rwf and monthly_price_usd columns on plans
     await queryRunner.query(`
       ALTER TABLE "plans"

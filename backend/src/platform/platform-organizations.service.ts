@@ -548,24 +548,40 @@ export class PlatformOrganizationsService {
       }
 
       // T2: Period starts at the latest of now(), paid_until, and trial_ends_at.
-      const periodRows: Array<{ period_start: Date | string; period_end: Date | string }> =
-        await manager.query(
-          `SELECT
-             GREATEST(now(), COALESCE($1::timestamptz, now()), COALESCE($2::timestamptz, now())) AS period_start,
-             GREATEST(now(), COALESCE($1::timestamptz, now()), COALESCE($2::timestamptz, now())) + make_interval(months => $3) AS period_end`,
-          [sub.paid_until, sub.trial_ends_at, dto.months],
-        );
+      // R2: Compute recorded_at AFTER acquiring the FOR UPDATE lock using
+      // clock_timestamp() strictly greater than any prior payment for this org,
+      // so concurrent payments are always ordered in exact application order.
+      const periodRows: Array<{
+        period_start: Date | string;
+        period_end: Date | string;
+        applied_at: Date | string;
+      }> = await manager.query(
+        `SELECT
+           GREATEST(now(), COALESCE($1::timestamptz, now()), COALESCE($2::timestamptz, now())) AS period_start,
+           GREATEST(now(), COALESCE($1::timestamptz, now()), COALESCE($2::timestamptz, now())) + make_interval(months => $3) AS period_end,
+           GREATEST(
+             clock_timestamp(),
+             COALESCE(
+               (SELECT MAX(recorded_at) + interval '1 microsecond'
+                FROM subscription_payments
+                WHERE organization_id = $4),
+               clock_timestamp()
+             )
+           ) AS applied_at`,
+        [sub.paid_until, sub.trial_ends_at, dto.months, organizationId],
+      );
       const periodStart = periodRows[0].period_start;
       const periodEnd = periodRows[0].period_end;
+      const appliedAt = periodRows[0].applied_at;
 
       let insertedRows: RawPaymentRow[];
       try {
         insertedRows = await manager.query(
           `INSERT INTO subscription_payments
              (organization_id, plan_code, currency, amount, months, method, reference,
-              period_start, period_end, recorded_by_platform_user_id,
+              period_start, period_end, recorded_by_platform_user_id, recorded_at,
               previous_plan_code, previous_paid_until, previous_free_chosen_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
            RETURNING id, organization_id, plan_code, currency, amount, months, method, reference,
                      period_start, period_end, recorded_by_platform_user_id, recorded_at,
                      cancelled_at, cancelled_by_platform_user_id, cancellation_reason`,
@@ -580,6 +596,7 @@ export class PlatformOrganizationsService {
             periodStart,
             periodEnd,
             actorPlatformUserId,
+            appliedAt,
             sub.plan_code,
             sub.paid_until,
             sub.free_chosen_at,

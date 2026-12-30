@@ -132,6 +132,7 @@ If a database password contains URL-reserved characters (`'`, `"`, `$`, `#`, `%`
    ```bash
    cd backend && npm run migration:run
    ```
+   > **Rollback note (`PerCurrencyPlanPricesAndBigintBilling1788600000014`)**: Reverting migration `014` restores the legacy `RWF`/`USD`-only 32-bit `plans` and `subscription_payments` schema without the `'card'` payment method. Its `down()` migration refuses to run if any `card` payments, non-`RWF`/`USD` payments or plan prices, or amounts exceeding 32-bit integer range (`2,147,483,647`) exist, so non-RWF/USD data is never silently dropped.
 
 3. **Set database role passwords** (connects with `MIGRATION_DATABASE_URL` and sets `bizflow_app`, `bizflow_system`, and `bizflow_platform` to the passwords in `DATABASE_URL`, `SYSTEM_DATABASE_URL`, and `PLATFORM_DATABASE_URL`):
    ```bash
