@@ -499,6 +499,24 @@ describe('Worldwide use — countries, currencies, time zones, and per-currency 
       .expect(200);
     expect(currentKolkata.body.timezone).toBe('Asia/Kolkata');
 
+    // K2: Valid IANA link/alias names accepted by Intl.DateTimeFormat are accepted on PATCH settings
+    for (const tz of [
+      'America/Argentina/Buenos_Aires',
+      'America/Indiana/Indianapolis',
+      'America/Nuuk',
+      'Atlantic/Faroe',
+      'Pacific/Chuuk',
+      'Africa/Asmara',
+      'US/Eastern',
+    ]) {
+      await request(app.getHttpServer())
+        .patch('/api/v1/organizations/current/settings')
+        .set('Authorization', `Bearer ${user.accessToken}`)
+        .set('X-Organization-Id', orgId)
+        .send({ timezone: tz })
+        .expect(200);
+    }
+
     // R5: Tenant decimal enforcement for 0-decimal JPY (reject 150 = 1.50 JPY on catalog, payment, credit note)
     await request(app.getHttpServer())
       .post('/api/v1/sales/catalog-items')

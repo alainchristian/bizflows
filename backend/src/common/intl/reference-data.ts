@@ -116,16 +116,33 @@ const CANONICAL_IANA_TIMEZONE_MAP: ReadonlyMap<string, string> = new Map(
   IANA_TIMEZONE_NAMES.map((tz) => [tz.toLowerCase(), tz]),
 );
 
+const FIXED_OFFSET_TIMEZONE_PATTERN = /^[+-]\d|^(?:GMT|UTC)[+-]/i;
+
 /**
- * Returns the canonical IANA time zone name (e.g. "europe/paris" -> "Europe/Paris",
- * "asia/kolkata" -> "Asia/Kolkata") or `null` if not a recognized IANA time zone
- * name. Rejects fixed offset strings like "+05:00" or "-04:00".
+ * Returns the canonical IANA time zone name for any time zone accepted by
+ * `Intl.DateTimeFormat` (including IANA link/alias names such as
+ * `America/Argentina/Buenos_Aires`, `America/Nuuk`, `US/Eastern`, and
+ * case-insensitive spellings like `europe/paris`), or `null` if invalid or a
+ * fixed offset string (e.g. `+05:00`, `-04:00`, `GMT+5`).
  */
 export function canonicalizeIanaTimezone(tz: unknown): string | null {
   if (typeof tz !== 'string') return null;
   const trimmed = tz.trim();
-  if (trimmed.length === 0) return null;
-  return CANONICAL_IANA_TIMEZONE_MAP.get(trimmed.toLowerCase()) ?? null;
+  if (trimmed.length === 0 || FIXED_OFFSET_TIMEZONE_PATTERN.test(trimmed)) {
+    return null;
+  }
+  const known = CANONICAL_IANA_TIMEZONE_MAP.get(trimmed.toLowerCase());
+  if (known) return known;
+  try {
+    const resolved = new Intl.DateTimeFormat('en', { timeZone: trimmed }).resolvedOptions()
+      .timeZone;
+    if (!resolved || FIXED_OFFSET_TIMEZONE_PATTERN.test(resolved)) {
+      return null;
+    }
+    return resolved;
+  } catch {
+    return null;
+  }
 }
 
 export function isValidIanaTimezone(tz: unknown): tz is string {

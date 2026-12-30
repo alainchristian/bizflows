@@ -78,10 +78,25 @@ describe('intl reference-data', () => {
     // Offset strings must be rejected (Postgres interprets signs backwards)
     expect(isValidIanaTimezone('+05:00')).toBe(false);
     expect(isValidIanaTimezone('-04:00')).toBe(false);
+    expect(isValidIanaTimezone('GMT+05:00')).toBe(false);
     expect(isValidIanaTimezone('Mars/Olympus')).toBe(false);
     expect(normalizeTimezoneOrUtc('Invalid/Zone')).toBe('UTC');
     expect(normalizeTimezoneOrUtc('+05:00')).toBe('UTC');
     expect(normalizeTimezoneOrUtc('europe/paris')).toBe('Europe/Paris');
+
+    // K2: All valid IANA link/alias names accepted by Intl.DateTimeFormat must be accepted
+    for (const tz of [
+      'America/Argentina/Buenos_Aires',
+      'America/Indiana/Indianapolis',
+      'America/Nuuk',
+      'Atlantic/Faroe',
+      'Pacific/Chuuk',
+      'Africa/Asmara',
+      'US/Eastern',
+    ]) {
+      expect(isValidIanaTimezone(tz)).toBe(true);
+      expect(normalizeTimezoneOrUtc(tz)).not.toBe('UTC');
+    }
   });
 
   it('formats timestamps into the business time zone including DST', () => {

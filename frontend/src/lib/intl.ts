@@ -113,10 +113,21 @@ const CANONICAL_IANA_TIMEZONE_MAP: ReadonlyMap<string, string> = new Map(
   TIMEZONE_OPTIONS.map((tz) => [tz.toLowerCase(), tz]),
 )
 
+const FIXED_OFFSET_TIMEZONE_PATTERN = /^[+-]\d|^(?:GMT|UTC)[+-]/i
+
 export function canonicalizeIanaTimezone(tz: string): string | null {
   const trimmed = tz.trim()
-  if (!trimmed) return null
-  return CANONICAL_IANA_TIMEZONE_MAP.get(trimmed.toLowerCase()) ?? null
+  if (!trimmed || FIXED_OFFSET_TIMEZONE_PATTERN.test(trimmed)) return null
+  const known = CANONICAL_IANA_TIMEZONE_MAP.get(trimmed.toLowerCase())
+  if (known) return known
+  try {
+    const resolved = new Intl.DateTimeFormat('en', { timeZone: trimmed }).resolvedOptions()
+      .timeZone
+    if (!resolved || FIXED_OFFSET_TIMEZONE_PATTERN.test(resolved)) return null
+    return resolved
+  } catch {
+    return null
+  }
 }
 
 export function getBrowserTimezone(): string {

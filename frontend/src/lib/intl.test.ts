@@ -40,6 +40,17 @@ describe('frontend intl reference & money utilities', () => {
     expect(isValidIanaTimezone('Asia/Kolkata')).toBe(true)
     expect(isValidIanaTimezone('europe/paris')).toBe(true)
     expect(isValidIanaTimezone('+05:00')).toBe(false)
+    for (const tz of [
+      'America/Argentina/Buenos_Aires',
+      'America/Indiana/Indianapolis',
+      'America/Nuuk',
+      'Atlantic/Faroe',
+      'Pacific/Chuuk',
+      'Africa/Asmara',
+      'US/Eastern',
+    ]) {
+      expect(isValidIanaTimezone(tz)).toBe(true)
+    }
   })
 
   it('respects currency decimal places when formatting and parsing amounts', () => {
