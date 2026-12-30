@@ -12,6 +12,7 @@ import { SlideOver } from '../../components/SlideOver.tsx'
 import { convertLead, createLead, listLeads, type Lead } from '../../features/crm/api.ts'
 import { canConvertLead, createLeadSchema, type CreateLeadValues } from '../../features/crm/schemas.ts'
 import { listMyOrganizations } from '../../features/organizations/api.ts'
+import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import { ApiError } from '../../lib/api.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
@@ -27,6 +28,7 @@ export function LeadsPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
   const [showForm, setShowForm] = useState(false)
 
   const { data: organizations } = useQuery({
@@ -99,7 +101,8 @@ export function LeadsPage() {
           <Button
             variant="soft"
             size="1"
-            disabled={convertMutation.isPending}
+            disabled={convertMutation.isPending || !canWrite}
+            title={writeDisabledReason}
             onClick={() => convertMutation.mutate(lead.id)}
           >
             Convert
@@ -128,7 +131,15 @@ export function LeadsPage() {
         eyebrow="CRM · Pipeline"
         title="Leads"
         description="Track inbound inquiries and convert qualified prospects into customers."
-        actions={<Button onClick={() => setShowForm(true)}>New lead</Button>}
+        actions={
+          <Button
+            disabled={!canWrite}
+            title={writeDisabledReason}
+            onClick={() => setShowForm(true)}
+          >
+            New lead
+          </Button>
+        }
       />
 
       {leads && (
@@ -191,7 +202,11 @@ export function LeadsPage() {
           </label>
 
           <div className="mt-2 flex items-center gap-3 border-t border-[var(--bf-border)] pt-4">
-            <Button type="submit" disabled={createMutation.isPending}>
+            <Button
+              type="submit"
+              disabled={createMutation.isPending || !canWrite}
+              title={writeDisabledReason}
+            >
               {createMutation.isPending ? 'Creating...' : 'Create lead'}
             </Button>
             <Button type="button" variant="outline" color="gray" onClick={() => setShowForm(false)}>

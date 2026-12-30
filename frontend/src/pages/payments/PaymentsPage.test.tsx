@@ -12,7 +12,10 @@ vi.mock('../../features/payments/api.ts', async () => {
 })
 vi.mock('../../features/invoicing/api.ts', () => ({ listInvoices: vi.fn() }))
 vi.mock('../../features/crm/api.ts', () => ({ listCustomers: vi.fn() }))
-vi.mock('../../features/organizations/api.ts', () => ({ listMyOrganizations: vi.fn() }))
+vi.mock('../../features/organizations/api.ts', () => ({
+  getCurrentOrganization: vi.fn().mockResolvedValue({ id: 'org-1', status: 'active' }),
+  listMyOrganizations: vi.fn(),
+}))
 
 import { listCustomers } from '../../features/crm/api.ts'
 import { listInvoices } from '../../features/invoicing/api.ts'

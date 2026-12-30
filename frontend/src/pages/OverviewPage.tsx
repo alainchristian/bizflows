@@ -10,6 +10,7 @@ import { listCustomers, listLeads } from '../features/crm/api.ts'
 import { listInvoices, type InvoiceStatus } from '../features/invoicing/api.ts'
 import { getCurrentOrganization } from '../features/organizations/api.ts'
 import { useCurrentOrganizationRole } from '../features/organizations/use-current-org-role.ts'
+import { useOrganizationWriteAccess } from '../features/organizations/use-organization-write-access.ts'
 import { listPayments } from '../features/payments/api.ts'
 import { listQuotations, type QuotationStatus } from '../features/quotations/api.ts'
 import { getOverviewReport, type OverviewReportResponse } from '../features/reports/api.ts'
@@ -68,6 +69,7 @@ function OwnerAdminDashboard({
 }) {
   const navigate = useNavigate()
   const [selectedCurrency, setSelectedCurrency] = useState<string>('')
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
 
   const organizationQuery = useQuery({
     queryKey: ['organizations', 'current', currentOrganizationId],
@@ -205,10 +207,22 @@ function OwnerAdminDashboard({
             <Button variant="outline" color="gray" onClick={() => navigate('/reports')}>
               Reports
             </Button>
-            <Button variant="outline" color="gray" onClick={() => navigate('/quotations/new')}>
+            <Button
+              variant="outline"
+              color="gray"
+              disabled={!canWrite}
+              title={writeDisabledReason}
+              onClick={() => navigate('/quotations/new')}
+            >
               New quotation
             </Button>
-            <Button onClick={() => navigate('/invoices/new')}>New invoice</Button>
+            <Button
+              disabled={!canWrite}
+              title={writeDisabledReason}
+              onClick={() => navigate('/invoices/new')}
+            >
+              New invoice
+            </Button>
           </div>
         }
       />
@@ -533,6 +547,7 @@ function OwnerAdminDashboard({
 
 function MemberDashboard({ currentOrganizationId }: { currentOrganizationId: string }) {
   const navigate = useNavigate()
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
 
   const organizationQuery = useQuery({
     queryKey: ['organizations', 'current', currentOrganizationId],
@@ -676,10 +691,22 @@ function MemberDashboard({ currentOrganizationId }: { currentOrganizationId: str
         description={`Money totals count base currency only (${baseCurrency}). Other currencies are excluded from totals.`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" color="gray" onClick={() => navigate('/quotations/new')}>
+            <Button
+              variant="outline"
+              color="gray"
+              disabled={!canWrite}
+              title={writeDisabledReason}
+              onClick={() => navigate('/quotations/new')}
+            >
               New quotation
             </Button>
-            <Button onClick={() => navigate('/invoices/new')}>New invoice</Button>
+            <Button
+              disabled={!canWrite}
+              title={writeDisabledReason}
+              onClick={() => navigate('/invoices/new')}
+            >
+              New invoice
+            </Button>
           </div>
         }
       />

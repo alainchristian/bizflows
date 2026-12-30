@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useOrganizationWriteAccess } from '../features/organizations/use-organization-write-access.ts'
 import { useThemeStore } from '../stores/theme-store.ts'
 import { IconSearch } from './Icons.tsx'
 
@@ -8,6 +9,8 @@ interface CommandItem {
   label: string
   section: string
   hint?: string
+  disabled?: boolean
+  disabledReason?: string
   action: () => void
 }
 
@@ -21,6 +24,7 @@ export function CommandPalette({
   const navigate = useNavigate()
   const toggleTheme = useThemeStore((s) => s.toggleMode)
   const themeMode = useThemeStore((s) => s.mode)
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
   const [query, setQuery] = useState('')
 
   useEffect(() => {
@@ -51,8 +55,24 @@ export function CommandPalette({
     { id: 'tax', label: 'Tax Rules & Settings', section: 'Workspace', action: () => go('/tax-rules') },
     { id: 'team', label: 'Team & Permissions', section: 'Workspace', action: () => go('/team') },
     { id: 'account', label: 'Account Settings', section: 'Workspace', action: () => go('/account') },
-    { id: 'new-quote', label: 'Create new quotation', section: 'Quick Actions', hint: 'Action', action: () => go('/quotations/new') },
-    { id: 'new-invoice', label: 'Create new invoice', section: 'Quick Actions', hint: 'Action', action: () => go('/invoices/new') },
+    {
+      id: 'new-quote',
+      label: 'Create new quotation',
+      section: 'Quick Actions',
+      hint: canWrite ? 'Action' : 'Suspended',
+      disabled: !canWrite,
+      disabledReason: writeDisabledReason,
+      action: () => go('/quotations/new'),
+    },
+    {
+      id: 'new-invoice',
+      label: 'Create new invoice',
+      section: 'Quick Actions',
+      hint: canWrite ? 'Action' : 'Suspended',
+      disabled: !canWrite,
+      disabledReason: writeDisabledReason,
+      action: () => go('/invoices/new'),
+    },
     { id: 'new-org', label: 'Create new organization', section: 'Quick Actions', hint: 'Action', action: () => go('/organizations/new') },
     {
       id: 'theme',
@@ -113,8 +133,10 @@ export function CommandPalette({
               <button
                 key={item.id}
                 type="button"
+                disabled={item.disabled}
+                title={item.disabledReason}
                 onClick={item.action}
-                className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm text-[var(--bf-text)] transition-colors hover:bg-[var(--bf-bg-subtle)]"
+                className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm text-[var(--bf-text)] transition-colors hover:bg-[var(--bf-bg-subtle)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <div>
                   <span className="font-medium">{item.label}</span>

@@ -5,6 +5,7 @@ import { ApiErrorMessage } from '../../components/ApiErrorMessage.tsx'
 import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
 import { getCustomer } from '../../features/crm/api.ts'
 import { convertQuotationToInvoice } from '../../features/invoicing/api.ts'
+import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import {
   acceptQuotation,
   expireQuotation,
@@ -29,6 +30,7 @@ export function QuotationDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
 
   const { data: quotation, isLoading } = useQuery({
     queryKey: ['quotations', id],
@@ -127,17 +129,27 @@ export function QuotationDetailPage() {
                 <Button
                   variant="outline"
                   color="gray"
+                  disabled={!canWrite}
+                  title={writeDisabledReason}
                   onClick={() => navigate(`/quotations/${quotation.id}/edit`)}
                 >
                   Edit draft
                 </Button>
-                <Button onClick={() => sendMutation.mutate()} disabled={sendMutation.isPending}>
+                <Button
+                  onClick={() => sendMutation.mutate()}
+                  disabled={sendMutation.isPending || !canWrite}
+                  title={writeDisabledReason}
+                >
                   {sendMutation.isPending ? 'Sending...' : 'Send to customer'}
                 </Button>
               </>
             )}
             {quotation.status === 'accepted' && (
-              <Button onClick={() => convertMutation.mutate()} disabled={convertMutation.isPending}>
+              <Button
+                onClick={() => convertMutation.mutate()}
+                disabled={convertMutation.isPending || !canWrite}
+                title={writeDisabledReason}
+              >
                 {convertMutation.isPending ? 'Converting...' : 'Convert to invoice'}
               </Button>
             )}
@@ -211,7 +223,8 @@ export function QuotationDetailPage() {
             <Button
               color="green"
               onClick={() => acceptMutation.mutate()}
-              disabled={acceptMutation.isPending}
+              disabled={acceptMutation.isPending || !canWrite}
+              title={writeDisabledReason}
             >
               Mark accepted
             </Button>
@@ -219,7 +232,8 @@ export function QuotationDetailPage() {
               color="red"
               variant="soft"
               onClick={() => rejectMutation.mutate()}
-              disabled={rejectMutation.isPending}
+              disabled={rejectMutation.isPending || !canWrite}
+              title={writeDisabledReason}
             >
               Mark rejected
             </Button>
@@ -227,10 +241,14 @@ export function QuotationDetailPage() {
               variant="soft"
               color="amber"
               onClick={() => expireMutation.mutate()}
-              disabled={expireMutation.isPending}
+              disabled={expireMutation.isPending || !canWrite}
+              title={writeDisabledReason}
             >
               Mark expired
             </Button>
+            {writeDisabledReason && (
+              <span className="text-xs text-[var(--bf-text-muted)]">{writeDisabledReason}</span>
+            )}
           </div>
         )}
       </div>

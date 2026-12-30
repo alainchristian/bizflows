@@ -8,6 +8,7 @@ import {
   getCurrentOrganization,
   getCurrentOrganizationBilling,
 } from '../../features/organizations/api.ts'
+import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import { ApiError } from '../../lib/api.ts'
 import { formatBillingMoney } from '../../lib/billing-money.ts'
 import { formatDateInBusinessTimezone } from '../../lib/intl.ts'
@@ -20,6 +21,7 @@ function formatLimit(limit: number | null): string {
 export function BillingPage() {
   const currentOrganizationId = useOrganizationStore((s) => s.currentOrganizationId)
   const queryClient = useQueryClient()
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
   const [actionError, setActionError] = useState<string | null>(null)
 
   const organizationQuery = useQuery({
@@ -120,12 +122,18 @@ export function BillingPage() {
               </div>
 
               {billing.state === 'expired' && billing.isOwner ? (
-                <Button
-                  onClick={() => chooseFreeMutation.mutate()}
-                  disabled={chooseFreeMutation.isPending}
-                >
-                  {chooseFreeMutation.isPending ? 'Switching...' : 'Switch to Free'}
-                </Button>
+                <div className="flex flex-col items-end gap-1">
+                  <Button
+                    onClick={() => chooseFreeMutation.mutate()}
+                    disabled={chooseFreeMutation.isPending || !canWrite}
+                    title={writeDisabledReason}
+                  >
+                    {chooseFreeMutation.isPending ? 'Switching...' : 'Switch to Free'}
+                  </Button>
+                  {writeDisabledReason && (
+                    <p className="text-xs text-[var(--bf-text-muted)]">{writeDisabledReason}</p>
+                  )}
+                </div>
               ) : null}
             </div>
 

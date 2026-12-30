@@ -10,6 +10,7 @@ import { addCustomerContact, addCustomerNote, getCustomer } from '../../features
 import { addContactSchema, type AddContactValues } from '../../features/crm/schemas.ts'
 import { listInvoices } from '../../features/invoicing/api.ts'
 import { getCurrentOrganization } from '../../features/organizations/api.ts'
+import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import { listQuotations } from '../../features/quotations/api.ts'
 import { ApiError } from '../../lib/api.ts'
 import { formatDateTimeInBusinessTimezone, formatMoney } from '../../lib/intl.ts'
@@ -24,6 +25,7 @@ export function CustomerDetailPage() {
   const { id } = useParams<{ id: string }>()
   const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
 
   const { data: organization } = useQuery({
     queryKey: ['organizations', 'current', currentOrganizationId],
@@ -104,9 +106,20 @@ export function CustomerDetailPage() {
             <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--bf-text-muted)]">
               Related Invoices ({customerInvoices.length})
             </h2>
-            <Link to="/invoices/new" className="text-xs font-medium text-[var(--bf-brand)] hover:underline">
-              + New
-            </Link>
+            {canWrite ? (
+              <Link to="/invoices/new" className="text-xs font-medium text-[var(--bf-brand)] hover:underline">
+                + New
+              </Link>
+            ) : (
+              <button
+                type="button"
+                disabled
+                title={writeDisabledReason}
+                className="cursor-not-allowed text-xs font-medium text-[var(--bf-text-muted)] opacity-60"
+              >
+                + New
+              </button>
+            )}
           </div>
           {customerInvoices.length === 0 ? (
             <p className="p-5 text-sm text-[var(--bf-text-muted)]">No invoices for this customer.</p>
@@ -142,9 +155,20 @@ export function CustomerDetailPage() {
             <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--bf-text-muted)]">
               Related Quotations ({customerQuotations.length})
             </h2>
-            <Link to="/quotations/new" className="text-xs font-medium text-[var(--bf-brand)] hover:underline">
-              + New
-            </Link>
+            {canWrite ? (
+              <Link to="/quotations/new" className="text-xs font-medium text-[var(--bf-brand)] hover:underline">
+                + New
+              </Link>
+            ) : (
+              <button
+                type="button"
+                disabled
+                title={writeDisabledReason}
+                className="cursor-not-allowed text-xs font-medium text-[var(--bf-text-muted)] opacity-60"
+              >
+                + New
+              </button>
+            )}
           </div>
           {customerQuotations.length === 0 ? (
             <p className="p-5 text-sm text-[var(--bf-text-muted)]">No quotations for this customer.</p>
@@ -207,7 +231,11 @@ export function CustomerDetailPage() {
                 </Callout.Text>
               </Callout.Root>
             )}
-            <TextField.Root placeholder="Contact name" {...registerContact('fullName')} />
+            <TextField.Root
+              placeholder="Contact name"
+              disabled={!canWrite}
+              {...registerContact('fullName')}
+            />
             {contactErrors.fullName && (
               <span className="text-xs text-[var(--bf-danger)]">
                 {contactErrors.fullName.message}
@@ -216,11 +244,21 @@ export function CustomerDetailPage() {
             <TextField.Root
               type="email"
               placeholder="Contact email (optional)"
+              disabled={!canWrite}
               {...registerContact('email')}
             />
-            <Button type="submit" size="2" className="w-fit" disabled={contactMutation.isPending}>
+            <Button
+              type="submit"
+              size="2"
+              className="w-fit"
+              disabled={contactMutation.isPending || !canWrite}
+              title={writeDisabledReason}
+            >
               Add contact
             </Button>
+            {writeDisabledReason && (
+              <p className="text-xs text-[var(--bf-text-muted)]">{writeDisabledReason}</p>
+            )}
           </form>
         </section>
 
@@ -258,17 +296,27 @@ export function CustomerDetailPage() {
               </Callout.Root>
             )}
             <textarea
-              className="rounded-md border border-[var(--bf-border-strong)] bg-[var(--bf-surface)] p-2.5 text-sm text-[var(--bf-text)] outline-none focus:border-[var(--bf-brand)]"
+              className="rounded-md border border-[var(--bf-border-strong)] bg-[var(--bf-surface)] p-2.5 text-sm text-[var(--bf-text)] outline-none focus:border-[var(--bf-brand)] disabled:cursor-not-allowed disabled:opacity-60"
               rows={3}
               placeholder="Add a note..."
+              disabled={!canWrite}
               {...registerNote('body')}
             />
             {noteErrors.body && (
               <span className="text-xs text-[var(--bf-danger)]">{noteErrors.body.message}</span>
             )}
-            <Button type="submit" size="2" className="w-fit" disabled={noteMutation.isPending}>
+            <Button
+              type="submit"
+              size="2"
+              className="w-fit"
+              disabled={noteMutation.isPending || !canWrite}
+              title={writeDisabledReason}
+            >
               Add note
             </Button>
+            {writeDisabledReason && (
+              <p className="text-xs text-[var(--bf-text-muted)]">{writeDisabledReason}</p>
+            )}
           </form>
         </section>
       </div>

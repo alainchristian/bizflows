@@ -11,6 +11,7 @@ import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
 import { listCustomers } from '../../features/crm/api.ts'
 import { listInvoices } from '../../features/invoicing/api.ts'
 import { listMyOrganizations } from '../../features/organizations/api.ts'
+import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import {
   canRefundPayments,
   listPayments,
@@ -37,6 +38,7 @@ const FILTERS: { value: 'all' | PaymentStatus; label: string }[] = [
 export function PaymentsPage() {
   const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
   const [statusFilter, setStatusFilter] = useState<'all' | PaymentStatus>('all')
   const [refundTarget, setRefundTarget] = useState<Payment | null>(null)
   const [refundReason, setRefundReason] = useState('')
@@ -142,6 +144,8 @@ export function PaymentsPage() {
                   size="1"
                   variant="soft"
                   color="red"
+                  disabled={!canWrite}
+                  title={writeDisabledReason}
                   onClick={(e) => {
                     e.stopPropagation()
                     setRefundTarget(row.original)
@@ -277,7 +281,12 @@ export function PaymentsPage() {
               />
             </label>
             <div className="flex gap-2.5 pt-2">
-              <Button type="submit" color="red" disabled={refundMutation.isPending}>
+              <Button
+                type="submit"
+                color="red"
+                disabled={refundMutation.isPending || !canWrite}
+                title={writeDisabledReason}
+              >
                 {refundMutation.isPending ? 'Refunding...' : 'Confirm refund'}
               </Button>
               <Button

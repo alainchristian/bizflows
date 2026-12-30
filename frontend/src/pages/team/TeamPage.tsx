@@ -20,6 +20,7 @@ import {
   type InviteMemberValues,
 } from '../../features/team/schemas.ts'
 import { listMyOrganizations } from '../../features/organizations/api.ts'
+import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import { ApiError } from '../../lib/api.ts'
 import { useAuthStore } from '../../stores/auth-store.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
@@ -28,6 +29,7 @@ export function TeamPage() {
   const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
   const currentUserId = useAuthStore((state) => state.user?.id)
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
 
   const { data: organizations } = useQuery({
     queryKey: ['organizations'],
@@ -122,6 +124,7 @@ export function TeamPage() {
                     {canManageRoles(myRole) ? (
                       <Select.Root
                         value={member.role}
+                        disabled={!canWrite || roleMutation.isPending}
                         onValueChange={(role) =>
                           roleMutation.mutate({
                             membershipId: member.membershipId,
@@ -129,7 +132,7 @@ export function TeamPage() {
                           })
                         }
                       >
-                        <Select.Trigger />
+                        <Select.Trigger title={writeDisabledReason} />
                         <Select.Content>
                           <Select.Item value="owner">Owner</Select.Item>
                           <Select.Item value="admin">Admin</Select.Item>
@@ -148,6 +151,8 @@ export function TeamPage() {
                             variant="soft"
                             color="red"
                             size="1"
+                            disabled={!canWrite || removeMutation.isPending}
+                            title={writeDisabledReason}
                             onClick={() => removeMutation.mutate(member.membershipId)}
                           >
                             Remove
@@ -198,6 +203,8 @@ export function TeamPage() {
                         variant="soft"
                         color="gray"
                         size="1"
+                        disabled={!canWrite || revokeMutation.isPending}
+                        title={writeDisabledReason}
                         onClick={() => revokeMutation.mutate(invitation.id)}
                       >
                         Revoke
@@ -232,7 +239,7 @@ export function TeamPage() {
 
               <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
                 Email
-                <TextField.Root type="email" {...register('email')} />
+                <TextField.Root type="email" disabled={!canWrite} {...register('email')} />
                 {errors.email && (
                   <span className="text-xs font-normal text-red-600">{errors.email.message}</span>
                 )}
@@ -244,8 +251,12 @@ export function TeamPage() {
                   control={control}
                   name="role"
                   render={({ field }) => (
-                    <Select.Root value={field.value} onValueChange={field.onChange}>
-                      <Select.Trigger />
+                    <Select.Root
+                      value={field.value}
+                      disabled={!canWrite}
+                      onValueChange={field.onChange}
+                    >
+                      <Select.Trigger title={writeDisabledReason} />
                       <Select.Content>
                         {myRole === 'owner' && <Select.Item value="owner">Owner</Select.Item>}
                         <Select.Item value="admin">Admin</Select.Item>
@@ -259,9 +270,17 @@ export function TeamPage() {
                 )}
               </label>
 
-              <Button type="submit" className="w-fit" disabled={inviteMutation.isPending}>
+              <Button
+                type="submit"
+                className="w-fit"
+                disabled={inviteMutation.isPending || !canWrite}
+                title={writeDisabledReason}
+              >
                 {inviteMutation.isPending ? 'Sending...' : 'Send invitation'}
               </Button>
+              {writeDisabledReason && (
+                <p className="text-xs text-[var(--bf-text-muted)]">{writeDisabledReason}</p>
+              )}
             </form>
           </section>
         </div>

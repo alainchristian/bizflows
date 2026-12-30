@@ -9,6 +9,7 @@ import { PageHeader } from '../../components/PageHeader.tsx'
 import { QueryErrorBanner } from '../../components/QueryErrorBanner.tsx'
 import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
 import { listCustomers } from '../../features/crm/api.ts'
+import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import {
   listQuotations,
   type Quotation,
@@ -37,6 +38,7 @@ const FILTERS: { value: 'all' | QuotationStatus; label: string }[] = [
 export function QuotationsPage() {
   const navigate = useNavigate()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
+  const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
   const [statusFilter, setStatusFilter] = useState<'all' | QuotationStatus>('all')
 
   const quotationsQuery = useQuery({
@@ -105,7 +107,15 @@ export function QuotationsPage() {
         eyebrow="Sales & Billing"
         title="Quotations"
         description="Prepare snapshotted client proposals and convert accepted quotes into invoices."
-        actions={<Button onClick={() => navigate('/quotations/new')}>New quotation</Button>}
+        actions={
+          <Button
+            disabled={!canWrite}
+            title={writeDisabledReason}
+            onClick={() => navigate('/quotations/new')}
+          >
+            New quotation
+          </Button>
+        }
       />
 
       {quotationsQuery.isError && (
