@@ -75,3 +75,21 @@ Still refuse anything ambiguous.
 ## For Gemini
 
 Work on `supervision/011`, no force push. Order: K1, K4, K2, K3. Add "Rework 2" to REPORT-011 with the commands and their output (empty-database migration run included), push, stop.
+
+---
+
+# Rework 2 review — commit `abafecd`
+
+**Verdict: ACCEPTED.** K1–K4 are fixed. One display fault is carried to the next instruction.
+
+## Verified (Node 24, empty database)
+
+- 25 migrations; revert and re-run of 015; 208/208 end-to-end (3 runs and 3 database time zones); 243 unit; 132 frontend; both builds.
+- K1: migrations run again.
+- K4: service and product items edit and save, repeatedly; tax rule is kept. Draft quotations and invoices save with their customer.
+- K2: of 630 zone names tried, only non-zones and offsets are rejected. Every accepted result is known to Postgres except `SystemV/EST5`, which no browser reports.
+- K3: `ar-EG`, `fa-IR`, `de-CH`, `en-IN` accept the forms asked for; mixed or wrong separators are still refused.
+
+## Carried to INSTRUCTION-012
+
+**F1.** Draft quotation and invoice edit pages: when the customer list arrives after the draft, the Customer box shows "Select a customer" although one is saved. Saving keeps the right customer. (Before Rework 2 the same situation blocked saving.) Show the saved customer once the list loads, with a test that delays the list.
