@@ -466,4 +466,154 @@ describe('CRM: Leads & Customers (e2e)', () => {
       expect(suspEdit.body.code).toBe('ORGANIZATION_SUSPENDED');
     });
   });
+
+  describe('lead editing, audit log, converted-lead lock & tenant/suspension checks (Part C)', () => {
+    async function queryLeadAuditLogs(organizationId: string, userId: string, leadId: string) {
+      const ds = app.get(DataSource);
+      return ds.transaction(async (manager) => {
+        await manager.query(`SELECT set_config('app.current_org_id', $1, true)`, [
+          organizationId,
+        ]);
+        await manager.query(`SELECT set_config('app.current_user_id', $1, true)`, [userId]);
+        return manager.query<
+          Array<{
+            action: string;
+            actor_user_id: string | null;
+            old_value: Record<string, unknown> | null;
+            new_value: Record<string, unknown> | null;
+          }>
+        >(
+          `SELECT action, actor_user_id, old_value, new_value
+           FROM audit_logs
+           WHERE entity_type = 'lead' AND entity_id = $1
+           ORDER BY created_at ASC`,
+          [leadId],
+        );
+      });
+    }
+
+    it('edits a non-converted lead, clears optional fields, writes audit log, locks converted leads (409), and enforces tenant/suspension checks', async () => {
+      const org = await createOrganizationWithOwner(app);
+      const otherOrg = await createOrganizationWithOwner(app);
+
+      const created = await request(app.getHttpServer())
+        .post('/api/v1/crm/leads')
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .send({
+          fullName: 'Original Prospect',
+          companyName: 'Old Co',
+          email: 'orig@prospect.test',
+          phone: '+1 555 0101',
+          source: 'website',
+        })
+        .expect(201);
+      const leadId = created.body.id as string;
+
+      // Blank fullName, invalid email, and unknown fields rejected with 400
+      await request(app.getHttpServer())
+        .patch(`/api/v1/crm/leads/${leadId}`)
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .send({ fullName: '   ' })
+        .expect(400);
+      await request(app.getHttpServer())
+        .patch(`/api/v1/crm/leads/${leadId}`)
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .send({ email: 'not-an-email' })
+        .expect(400);
+      await request(app.getHttpServer())
+        .patch(`/api/v1/crm/leads/${leadId}`)
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .send({ status: 'qualified' })
+        .expect(400);
+      await request(app.getHttpServer())
+        .patch(`/api/v1/crm/leads/${leadId}`)
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .send({ organizationId: otherOrg.organizationId })
+        .expect(400);
+
+      // Edit lead and clear optional fields
+      const updated = await request(app.getHttpServer())
+        .patch(`/api/v1/crm/leads/${leadId}`)
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .send({
+          fullName: '  Corrected Prospect  ',
+          companyName: null,
+          email: '',
+          phone: '  +1 555 0199  ',
+          source: null,
+        })
+        .expect(200);
+      expect(updated.body).toMatchObject({
+        id: leadId,
+        fullName: 'Corrected Prospect',
+        companyName: null,
+        email: null,
+        phone: '+1 555 0199',
+        source: null,
+      });
+
+      // Audit log captures old and new values
+      const logs = await queryLeadAuditLogs(org.organizationId, org.userId, leadId);
+      expect(logs).toHaveLength(1);
+      expect(logs[0]).toMatchObject({
+        action: 'lead.updated',
+        actor_user_id: org.userId,
+        old_value: {
+          fullName: 'Original Prospect',
+          companyName: 'Old Co',
+          email: 'orig@prospect.test',
+          phone: '+1 555 0101',
+          source: 'website',
+        },
+        new_value: {
+          fullName: 'Corrected Prospect',
+          companyName: null,
+          email: null,
+          phone: '+1 555 0199',
+          source: null,
+        },
+      });
+
+      // Foreign org cannot edit this lead -> 404
+      await request(app.getHttpServer())
+        .patch(`/api/v1/crm/leads/${leadId}`)
+        .set('Authorization', `Bearer ${otherOrg.accessToken}`)
+        .send({ fullName: 'Hijacked' })
+        .expect(404);
+
+      // Convert lead, then editing it returns 409 Conflict
+      await request(app.getHttpServer())
+        .post(`/api/v1/crm/leads/${leadId}/convert`)
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .expect(201);
+
+      await request(app.getHttpServer())
+        .patch(`/api/v1/crm/leads/${leadId}`)
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .send({ fullName: 'Post Conversion Edit' })
+        .expect(409);
+
+      // Create another lead, suspend org, and verify 403 ORGANIZATION_SUSPENDED
+      const openLead = await request(app.getHttpServer())
+        .post('/api/v1/crm/leads')
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .send({ fullName: 'Before Suspend' })
+        .expect(201);
+
+      const platformDb = app.get(PlatformDataSourceService);
+      await platformDb.query(
+        `INSERT INTO organization_status (organization_id, status, reason, changed_at)
+         VALUES ($1, 'suspended', 'Part C suspension check', now())
+         ON CONFLICT (organization_id)
+         DO UPDATE SET status = 'suspended', reason = EXCLUDED.reason, changed_at = now()`,
+        [org.organizationId],
+      );
+      const suspEdit = await request(app.getHttpServer())
+        .patch(`/api/v1/crm/leads/${openLead.body.id}`)
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .send({ fullName: 'Blocked Edit' })
+        .expect(403);
+      expect(suspEdit.body.code).toBe('ORGANIZATION_SUSPENDED');
+    });
+  });
 });

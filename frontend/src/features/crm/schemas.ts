@@ -2,7 +2,10 @@ import { z } from 'zod'
 import { optionalEmail, optionalText } from '../../lib/zod-helpers.ts'
 
 export const createLeadSchema = z.object({
-  fullName: z.string().min(1, 'Full name is required'),
+  fullName: z
+    .string()
+    .transform((v) => v.trim())
+    .pipe(z.string().min(1, 'Full name is required').max(200, 'Full name is too long')),
   companyName: optionalText(),
   email: optionalEmail(),
   phone: optionalText(),

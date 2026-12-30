@@ -9,7 +9,7 @@ import { DataTable } from '../../components/DataTable.tsx'
 import { MetricStrip } from '../../components/MetricStrip.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
 import { SlideOver } from '../../components/SlideOver.tsx'
-import { convertLead, createLead, listLeads, type Lead } from '../../features/crm/api.ts'
+import { convertLead, createLead, listLeads, updateLead, type Lead } from '../../features/crm/api.ts'
 import { canConvertLead, createLeadSchema, type CreateLeadValues } from '../../features/crm/schemas.ts'
 import { listMyOrganizations } from '../../features/organizations/api.ts'
 import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
@@ -30,6 +30,7 @@ export function LeadsPage() {
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
   const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
   const [showForm, setShowForm] = useState(false)
+  const [editingLead, setEditingLead] = useState<Lead | null>(null)
 
   const { data: organizations } = useQuery({
     queryKey: ['organizations'],
@@ -52,6 +53,23 @@ export function LeadsPage() {
     },
   })
 
+  const updateMutation = useMutation({
+    mutationFn: ({ id, values }: { id: string; values: CreateLeadValues }) =>
+      updateLead(id, {
+        fullName: values.fullName,
+        companyName: values.companyName ?? null,
+        email: values.email ?? null,
+        phone: values.phone ?? null,
+        source: values.source ?? null,
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['crm', 'leads'] })
+      reset()
+      setEditingLead(null)
+      setShowForm(false)
+    },
+  })
+
   const convertMutation = useMutation({
     mutationFn: convertLead,
     onSuccess: (customer) => {
@@ -66,6 +84,35 @@ export function LeadsPage() {
     reset,
     formState: { errors },
   } = useForm<CreateLeadValues>({ resolver: zodResolver(createLeadSchema) })
+
+  const openCreateDrawer = () => {
+    createMutation.reset()
+    updateMutation.reset()
+    setEditingLead(null)
+    reset({ fullName: '', companyName: '', email: '', phone: '', source: '' })
+    setShowForm(true)
+  }
+
+  const openEditDrawer = (lead: Lead) => {
+    createMutation.reset()
+    updateMutation.reset()
+    setEditingLead(lead)
+    reset({
+      fullName: lead.fullName,
+      companyName: lead.companyName ?? '',
+      email: lead.email ?? '',
+      phone: lead.phone ?? '',
+      source: lead.source ?? '',
+    })
+    setShowForm(true)
+  }
+
+  const closeDrawer = () => {
+    setShowForm(false)
+    setEditingLead(null)
+  }
+
+  const activeFormMutation = editingLead ? updateMutation : createMutation
 
   const columns: ColumnDef<Lead, unknown>[] = [
     { header: 'Name', accessorKey: 'fullName' },
@@ -96,17 +143,30 @@ export function LeadsPage() {
             </Button>
           )
         }
-        if (!canConvertLead(myRole)) return null
         return (
-          <Button
-            variant="soft"
-            size="1"
-            disabled={convertMutation.isPending || !canWrite}
-            title={writeDisabledReason}
-            onClick={() => convertMutation.mutate(lead.id)}
-          >
-            Convert
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              color="gray"
+              size="1"
+              disabled={!canWrite}
+              title={writeDisabledReason}
+              onClick={() => openEditDrawer(lead)}
+            >
+              Edit
+            </Button>
+            {canConvertLead(myRole) && (
+              <Button
+                variant="soft"
+                size="1"
+                disabled={convertMutation.isPending || !canWrite}
+                title={writeDisabledReason}
+                onClick={() => convertMutation.mutate(lead.id)}
+              >
+                Convert
+              </Button>
+            )}
+          </div>
         )
       },
     },
@@ -135,7 +195,7 @@ export function LeadsPage() {
           <Button
             disabled={!canWrite}
             title={writeDisabledReason}
-            onClick={() => setShowForm(true)}
+            onClick={openCreateDrawer}
           >
             New lead
           </Button>
@@ -155,20 +215,31 @@ export function LeadsPage() {
 
       <SlideOver
         open={showForm}
-        onClose={() => setShowForm(false)}
-        eyebrow="CRM · New Entry"
-        title="New lead"
-        description="Record an inquiry before qualifying or converting to a customer."
+        onClose={closeDrawer}
+        eyebrow={editingLead ? 'CRM · Edit Entry' : 'CRM · New Entry'}
+        title={editingLead ? 'Edit lead' : 'New lead'}
+        description={
+          editingLead
+            ? 'Correct contact or company details before converting this lead.'
+            : 'Record an inquiry before qualifying or converting to a customer.'
+        }
       >
         <form
           className="flex flex-col gap-4"
-          onSubmit={handleSubmit((values) => createMutation.mutate(values))}
+          noValidate
+          onSubmit={handleSubmit((values) => {
+            if (editingLead) {
+              updateMutation.mutate({ id: editingLead.id, values })
+            } else {
+              createMutation.mutate(values)
+            }
+          })}
         >
-          {createMutation.isError && (
-            <Callout.Root color="red">
+          {activeFormMutation.isError && (
+            <Callout.Root color="red" role="alert">
               <Callout.Text>
-                {createMutation.error instanceof ApiError
-                  ? createMutation.error.message
+                {activeFormMutation.error instanceof ApiError
+                  ? activeFormMutation.error.message
                   : 'Something went wrong. Please try again.'}
               </Callout.Text>
             </Callout.Root>
@@ -204,12 +275,18 @@ export function LeadsPage() {
           <div className="mt-2 flex items-center gap-3 border-t border-[var(--bf-border)] pt-4">
             <Button
               type="submit"
-              disabled={createMutation.isPending || !canWrite}
+              disabled={activeFormMutation.isPending || !canWrite}
               title={writeDisabledReason}
             >
-              {createMutation.isPending ? 'Creating...' : 'Create lead'}
+              {editingLead
+                ? updateMutation.isPending
+                  ? 'Saving...'
+                  : 'Save changes'
+                : createMutation.isPending
+                  ? 'Creating...'
+                  : 'Create lead'}
             </Button>
-            <Button type="button" variant="outline" color="gray" onClick={() => setShowForm(false)}>
+            <Button type="button" variant="outline" color="gray" onClick={closeDrawer}>
               Cancel
             </Button>
           </div>

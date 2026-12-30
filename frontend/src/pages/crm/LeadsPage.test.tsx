@@ -8,6 +8,7 @@ import { LeadsPage } from './LeadsPage.tsx'
 vi.mock('../../features/crm/api.ts', () => ({
   listLeads: vi.fn(),
   createLead: vi.fn(),
+  updateLead: vi.fn(),
   convertLead: vi.fn(),
 }))
 vi.mock('../../features/organizations/api.ts', () => ({
@@ -15,8 +16,8 @@ vi.mock('../../features/organizations/api.ts', () => ({
   listMyOrganizations: vi.fn(),
 }))
 
-import { convertLead, createLead, listLeads } from '../../features/crm/api.ts'
-import { listMyOrganizations } from '../../features/organizations/api.ts'
+import { convertLead, createLead, listLeads, updateLead } from '../../features/crm/api.ts'
+import { getCurrentOrganization, listMyOrganizations } from '../../features/organizations/api.ts'
 
 const ORG_ID = 'org-1'
 
@@ -44,8 +45,27 @@ describe('LeadsPage', () => {
   beforeEach(() => {
     vi.mocked(listLeads).mockReset()
     vi.mocked(createLead).mockReset()
+    vi.mocked(updateLead).mockReset()
     vi.mocked(convertLead).mockReset()
     vi.mocked(listMyOrganizations).mockReset()
+    vi.mocked(getCurrentOrganization).mockResolvedValue({
+      id: ORG_ID,
+      name: 'Acme Consulting',
+      countryCode: 'US',
+      baseCurrency: 'USD',
+      timezone: 'UTC',
+      industry: null,
+      status: 'active',
+      settings: {
+        id: 's-1',
+        organizationId: ORG_ID,
+        dateFormat: 'YYYY-MM-DD',
+        invoiceNumberPrefix: 'INV-',
+        invoiceNumberNext: 1,
+        taxInclusivePricing: false,
+        logoUrl: null,
+      },
+    })
     useOrganizationStore.setState({ currentOrganizationId: ORG_ID })
   })
 
@@ -93,5 +113,81 @@ describe('LeadsPage', () => {
 
     await waitFor(() => expect(createLead).toHaveBeenCalled())
     expect(vi.mocked(createLead).mock.calls[0][0]).toMatchObject({ fullName: 'New Prospect' })
+  })
+
+  it('Part C: edits a non-converted lead, clears optional fields, hides Edit on converted leads, and disables Edit when suspended', async () => {
+    mockOrganizations('owner')
+    vi.mocked(listLeads).mockResolvedValue([
+      leads[0],
+      {
+        id: 'lead-converted',
+        fullName: 'Already Converted',
+        companyName: 'Converted Co',
+        email: 'conv@acme.test',
+        phone: null,
+        source: 'website',
+        status: 'converted',
+        convertedCustomerId: 'cust-99',
+        createdAt: new Date().toISOString(),
+      },
+    ])
+    vi.mocked(updateLead).mockResolvedValue({
+      ...leads[0],
+      fullName: 'Jane Corrected',
+      companyName: null,
+      email: null,
+      source: null,
+    })
+
+    renderWithProviders(<LeadsPage />)
+
+    // Only 1 Edit button (for the non-converted lead; converted lead only shows View customer)
+    const editButtons = await screen.findAllByRole('button', { name: 'Edit' })
+    expect(editButtons).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'View customer' })).toBeInTheDocument()
+
+    await userEvent.click(editButtons[0])
+
+    const nameInput = await screen.findByLabelText(/^Full name/i)
+    await userEvent.clear(nameInput)
+    await userEvent.type(nameInput, 'Jane Corrected')
+    await userEvent.clear(screen.getByLabelText(/^Company/i))
+    await userEvent.clear(screen.getByLabelText(/^Email/i))
+    await userEvent.clear(screen.getByLabelText(/^Source/i))
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() =>
+      expect(updateLead).toHaveBeenCalledWith('lead-1', {
+        fullName: 'Jane Corrected',
+        companyName: null,
+        email: null,
+        phone: null,
+        source: null,
+      }),
+    )
+
+    // Suspended business disables Edit
+    vi.mocked(getCurrentOrganization).mockResolvedValue({
+      id: ORG_ID,
+      name: 'Acme Consulting',
+      countryCode: 'US',
+      baseCurrency: 'USD',
+      timezone: 'UTC',
+      industry: null,
+      status: 'suspended',
+      settings: {
+        id: 's-1',
+        organizationId: ORG_ID,
+        dateFormat: 'YYYY-MM-DD',
+        invoiceNumberPrefix: 'INV-',
+        invoiceNumberNext: 1,
+        taxInclusivePricing: false,
+        logoUrl: null,
+      },
+    })
+    renderWithProviders(<LeadsPage />)
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: 'Edit' }).at(-1)).toBeDisabled(),
+    )
   })
 })
