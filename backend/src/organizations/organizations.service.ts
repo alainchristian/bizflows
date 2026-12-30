@@ -131,6 +131,21 @@ export class OrganizationsService {
     }));
   }
 
+  async getPublicInfo(): Promise<{ name: string; timezone: string }> {
+    const organizationId = this.requireOrganizationId();
+    const organization = await this.organizationsRepository.findOne({
+      where: { id: organizationId },
+      select: { id: true, name: true, timezone: true },
+    });
+    if (!organization) {
+      throw new NotFoundException('Organization not found');
+    }
+    return {
+      name: organization.name,
+      timezone: organization.timezone,
+    };
+  }
+
   async getCurrentOrganization() {
     const organizationId = this.requireOrganizationId();
     const organization = await this.organizationsRepository.findOne({

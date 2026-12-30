@@ -107,6 +107,10 @@ export class InvoicesService {
     return invoice;
   }
 
+  lockForUpdate(id: string): Promise<Invoice> {
+    return this.findByIdForUpdate(id);
+  }
+
   async findDetailById(id: string): Promise<InvoiceDetail> {
     const invoice = await this.findById(id);
     const items = await this.invoiceItemsRepository.listForInvoice(id);

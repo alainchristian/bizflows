@@ -22,6 +22,10 @@ import { Lead } from './crm/entities/lead.entity.js';
 import { HealthModule } from './health/health.module.js';
 import { AuditLog } from './audit/entities/audit-log.entity.js';
 import { AuthActionToken } from './auth/entities/auth-action-token.entity.js';
+import { DocumentSharingModule } from './document-sharing/document-sharing.module.js';
+import { DocumentShareLink } from './document-sharing/entities/document-share-link.entity.js';
+import { PublicDocumentHeadersMiddleware } from './document-sharing/public-document-headers.middleware.js';
+import { PublicDocumentsController } from './document-sharing/public-documents.controller.js';
 import { CreditNote } from './invoicing/entities/credit-note.entity.js';
 import { InvoiceItem } from './invoicing/entities/invoice-item.entity.js';
 import { Invoice } from './invoicing/entities/invoice.entity.js';
@@ -63,6 +67,11 @@ import { UsersModule } from './users/users.module.js';
             ttl: config.get<number>('AUTH_REFRESH_THROTTLE_TTL_MS', 60_000),
             limit: config.get<number>('AUTH_REFRESH_THROTTLE_LIMIT', 60),
           },
+          {
+            name: 'publicShare',
+            ttl: config.get<number>('PUBLIC_SHARE_THROTTLE_TTL_MS', 60_000),
+            limit: config.get<number>('PUBLIC_SHARE_THROTTLE_LIMIT', 30),
+          },
         ],
       }),
     }),
@@ -95,6 +104,7 @@ import { UsersModule } from './users/users.module.js';
           Payment,
           AuditLog,
           AuthActionToken,
+          DocumentShareLink,
         ],
         synchronize: false,
       }),
@@ -110,12 +120,17 @@ import { UsersModule } from './users/users.module.js';
     PaymentsModule,
     ReportsModule,
     PlatformModule,
+    DocumentSharingModule,
   ],
   controllers: [AppController],
   providers: [AppService],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
+    consumer
+      .apply(PublicDocumentHeadersMiddleware)
+      .forRoutes(PublicDocumentsController);
+
     // These are the only routes that need no per-request transaction/tenant
     // context: they run before a user is authenticated (or, for health,
     // don't touch tenant data at all). Every other route -- including
