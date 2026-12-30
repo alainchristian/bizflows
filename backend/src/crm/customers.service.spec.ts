@@ -1,24 +1,39 @@
+import { Reflector } from '@nestjs/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { PERMISSION_METADATA_KEY } from '../common/decorators/require-permission.decorator.js';
+import { Permission } from '../common/permissions/permission.enum.js';
+import { CustomersController } from './customers.controller.js';
 import { CustomersService } from './customers.service.js';
 
 describe('CustomersService', () => {
-  let customersRepository: { findByIdInCurrentOrganization: ReturnType<typeof vi.fn> };
+  let customersRepository: {
+    findByIdInCurrentOrganization: ReturnType<typeof vi.fn>;
+    create: ReturnType<typeof vi.fn>;
+    mergeAndSave: ReturnType<typeof vi.fn>;
+  };
   let contactsRepository: { listForCustomer: ReturnType<typeof vi.fn>; create: ReturnType<typeof vi.fn> };
   let customerNotesRepository: {
     listForCustomer: ReturnType<typeof vi.fn>;
     create: ReturnType<typeof vi.fn>;
   };
+  let auditService: { record: ReturnType<typeof vi.fn> };
   let service: CustomersService;
 
   beforeEach(() => {
-    customersRepository = { findByIdInCurrentOrganization: vi.fn() };
+    customersRepository = {
+      findByIdInCurrentOrganization: vi.fn(),
+      create: vi.fn(),
+      mergeAndSave: vi.fn(),
+    };
     contactsRepository = { listForCustomer: vi.fn(), create: vi.fn() };
     customerNotesRepository = { listForCustomer: vi.fn(), create: vi.fn() };
+    auditService = { record: vi.fn() };
 
     service = new CustomersService(
       customersRepository as never,
       contactsRepository as never,
       customerNotesRepository as never,
+      auditService as never,
     );
   });
 
@@ -66,5 +81,15 @@ describe('CustomersService', () => {
       authorUserId: 'user-1',
       body: 'hello',
     });
+  });
+
+  it('guards POST and PATCH customer routes with CRM_CUSTOMERS_MANAGE', () => {
+    const reflector = new Reflector();
+    expect(reflector.get(PERMISSION_METADATA_KEY, CustomersController.prototype.create)).toBe(
+      Permission.CRM_CUSTOMERS_MANAGE,
+    );
+    expect(reflector.get(PERMISSION_METADATA_KEY, CustomersController.prototype.update)).toBe(
+      Permission.CRM_CUSTOMERS_MANAGE,
+    );
   });
 });

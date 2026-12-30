@@ -56,6 +56,24 @@ export function createLead(input: {
   return apiRequest<Lead>('/crm/leads', { method: 'POST', body: input, auth: true, org: true })
 }
 
+export function updateLead(
+  id: string,
+  input: {
+    fullName?: string
+    companyName?: string | null
+    email?: string | null
+    phone?: string | null
+    source?: string | null
+  },
+) {
+  return apiRequest<Lead>(`/crm/leads/${id}`, {
+    method: 'PATCH',
+    body: input,
+    auth: true,
+    org: true,
+  })
+}
+
 export function convertLead(id: string) {
   return apiRequest<Customer>(`/crm/leads/${id}/convert`, {
     method: 'POST',
@@ -66,6 +84,35 @@ export function convertLead(id: string) {
 
 export function listCustomers() {
   return apiRequest<Customer[]>('/crm/customers', { auth: true, org: true })
+}
+
+export function createCustomer(input: {
+  name: string
+  email?: string | null
+  phone?: string | null
+}) {
+  return apiRequest<Customer>('/crm/customers', {
+    method: 'POST',
+    body: input,
+    auth: true,
+    org: true,
+  })
+}
+
+export function updateCustomer(
+  id: string,
+  input: {
+    name?: string
+    email?: string | null
+    phone?: string | null
+  },
+) {
+  return apiRequest<Customer>(`/crm/customers/${id}`, {
+    method: 'PATCH',
+    body: input,
+    auth: true,
+    org: true,
+  })
 }
 
 export function getCustomer(id: string) {

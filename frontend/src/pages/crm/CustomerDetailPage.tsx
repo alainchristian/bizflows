@@ -1,13 +1,25 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Button, Callout, TextField } from '@radix-ui/themes'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useParams } from 'react-router-dom'
 import { z } from 'zod'
 import { PageHeader } from '../../components/PageHeader.tsx'
+import { SlideOver } from '../../components/SlideOver.tsx'
 import { StatusBadge } from '../../components/StatusBadge.tsx'
-import { addCustomerContact, addCustomerNote, getCustomer } from '../../features/crm/api.ts'
-import { addContactSchema, type AddContactValues } from '../../features/crm/schemas.ts'
+import {
+  addCustomerContact,
+  addCustomerNote,
+  getCustomer,
+  updateCustomer,
+} from '../../features/crm/api.ts'
+import {
+  addContactSchema,
+  customerFormSchema,
+  type AddContactValues,
+  type CustomerFormValues,
+} from '../../features/crm/schemas.ts'
 import { listInvoices } from '../../features/invoicing/api.ts'
 import { getCurrentOrganization } from '../../features/organizations/api.ts'
 import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
@@ -26,6 +38,7 @@ export function CustomerDetailPage() {
   const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
   const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
+  const [showEdit, setShowEdit] = useState(false)
 
   const { data: organization } = useQuery({
     queryKey: ['organizations', 'current', currentOrganizationId],
@@ -64,6 +77,26 @@ export function CustomerDetailPage() {
       resetContact()
     },
   })
+  const editMutation = useMutation({
+    mutationFn: (values: CustomerFormValues) =>
+      updateCustomer(id!, {
+        name: values.name,
+        email: values.email ?? null,
+        phone: values.phone ?? null,
+      }),
+    onSuccess: () => {
+      invalidate()
+      queryClient.invalidateQueries({ queryKey: ['crm', 'customers', currentOrganizationId] })
+      setShowEdit(false)
+    },
+  })
+
+  const {
+    register: registerEdit,
+    handleSubmit: handleEditSubmit,
+    reset: resetEdit,
+    formState: { errors: editErrors },
+  } = useForm<CustomerFormValues>({ resolver: zodResolver(customerFormSchema) })
 
   const {
     register: registerNote,
@@ -97,7 +130,98 @@ export function CustomerDetailPage() {
         eyebrow="Customer Profile"
         title={customer.name}
         description={`${customer.email ?? 'No email'} · ${customer.phone ?? 'No phone'}`}
+        actions={
+          <Button
+            variant="soft"
+            disabled={!canWrite}
+            title={writeDisabledReason}
+            onClick={() => {
+              resetEdit({
+                name: customer.name,
+                email: customer.email ?? '',
+                phone: customer.phone ?? '',
+              })
+              editMutation.reset()
+              setShowEdit(true)
+            }}
+          >
+            Edit
+          </Button>
+        }
       />
+
+      <SlideOver
+        open={showEdit}
+        onClose={() => setShowEdit(false)}
+        eyebrow="CRM · Edit"
+        title="Edit customer"
+        description="Update client name or contact details. Already-issued PDFs are not changed."
+      >
+        <form
+          className="flex flex-col gap-4"
+          noValidate
+          onSubmit={handleEditSubmit((values) => {
+            if (!canWrite) return
+            editMutation.mutate(values)
+          })}
+        >
+          {editMutation.isError && (
+            <Callout.Root color="red" role="alert">
+              <Callout.Text>
+                {editMutation.error instanceof ApiError
+                  ? editMutation.error.message
+                  : 'Something went wrong. Please try again.'}
+              </Callout.Text>
+            </Callout.Root>
+          )}
+
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
+            Name
+            <TextField.Root {...registerEdit('name')} />
+            {editErrors.name && (
+              <span className="text-xs font-normal text-red-600">{editErrors.name.message}</span>
+            )}
+          </label>
+
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
+            Email
+            <TextField.Root
+              type="email"
+              placeholder="Leave blank to clear"
+              {...registerEdit('email')}
+            />
+            {editErrors.email && (
+              <span className="text-xs font-normal text-red-600">{editErrors.email.message}</span>
+            )}
+          </label>
+
+          <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
+            Phone
+            <TextField.Root placeholder="Leave blank to clear" {...registerEdit('phone')} />
+            {editErrors.phone && (
+              <span className="text-xs font-normal text-red-600">{editErrors.phone.message}</span>
+            )}
+          </label>
+
+          <div className="mt-2 flex items-center gap-3 border-t border-[var(--bf-border)] pt-4">
+            <Button
+              type="submit"
+              disabled={editMutation.isPending || !canWrite}
+              title={writeDisabledReason}
+            >
+              {editMutation.isPending ? 'Saving...' : 'Save changes'}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              color="gray"
+              onClick={() => setShowEdit(false)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </form>
+      </SlideOver>
 
       {/* Related Quotations & Invoices */}
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
