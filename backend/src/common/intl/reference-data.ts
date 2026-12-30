@@ -103,29 +103,30 @@ export function normalizeTimezoneOrUtc(tz: string | null | undefined): string {
  * whole, 2 for two-decimal currencies; preserves fractional hundredths if
  * historical data has any so nothing is rounded away).
  */
-export function formatMoney(minorUnits: number, currencyCode: string): string {
-  const code = currencyCode.trim().toUpperCase();
-  const decimals = getCurrencyFractionDigits(code);
+export function formatMoney(minorUnits: number, currencyCode?: string | null): string {
+  const code = (currencyCode ?? '').trim().toUpperCase();
+  const decimals = code ? getCurrencyFractionDigits(code) : 2;
   const isNegative = minorUnits < 0;
   const absMinor = Math.abs(Math.trunc(minorUnits));
   const whole = Math.floor(absMinor / 100);
   const frac = absMinor % 100;
   const sign = isNegative && absMinor > 0 ? '-' : '';
   const wholeStr = new Intl.NumberFormat('en', { useGrouping: true }).format(whole);
+  const suffix = code ? ` ${code}` : '';
 
   if (decimals === 0 && frac === 0) {
-    return `${sign}${wholeStr} ${code}`;
+    return `${sign}${wholeStr}${suffix}`;
   }
-  return `${sign}${wholeStr}.${String(frac).padStart(2, '0')} ${code}`;
+  return `${sign}${wholeStr}.${String(frac).padStart(2, '0')}${suffix}`;
 }
 
 /**
  * Formats an integer hundredths amount for CSV export (plain ungrouped numeric
  * string using the currency's own decimal places).
  */
-export function formatCsvMoney(minorUnits: number, currencyCode: string): string {
-  const code = currencyCode.trim().toUpperCase();
-  const decimals = getCurrencyFractionDigits(code);
+export function formatCsvMoney(minorUnits: number, currencyCode?: string | null): string {
+  const code = (currencyCode ?? '').trim().toUpperCase();
+  const decimals = code ? getCurrencyFractionDigits(code) : 2;
   const isNegative = minorUnits < 0;
   const absMinor = Math.abs(Math.trunc(minorUnits));
   const whole = Math.floor(absMinor / 100);
