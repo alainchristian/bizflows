@@ -21,3 +21,15 @@ Required: in both `convert` and `update`, read the lead `FOR UPDATE` in the requ
 
 ## For Gemini
 Work on `supervision/012`, no force push. Add a "Rework 1" section to REPORT-012 with command output, push, stop.
+
+---
+
+# Rework 1 review — commit `72d7bbc`
+
+**Verdict: ACCEPTED.** G1 is fixed.
+
+## Verified (Node 24, empty database)
+- tsc, 247 unit, 25 migrations, revert and re-run of 015, 212/212 end-to-end (3 runs and 3 database time zones, default parallel settings), 138 frontend, both builds.
+- Two conversions at once: no duplicate customer in 20 tries (before: 17 of 20).
+- Conversion and edit at once: no lost edit in 40 tries (before: 23 of 25).
+- Both new e2e tests fail with the previous `leads.service.ts` and pass with the fix.
