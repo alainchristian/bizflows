@@ -41,3 +41,37 @@ Decimals follow the browser/Node data, not the ISO 4217 table: for example IDR, 
 
 ## For Gemini
 Stay on `supervision/011`. Pull first (this review is a commit on the branch). Add commits; do not force-push. Add a "Rework 1" section to REPORT-011 that answers R1–R10, each with a test that fails without the fix. Then push and stop.
+
+---
+
+# Rework 1 review — commit `ea63ac7`
+
+**Verdict: REWORK (2).** R1–R10 are largely done. One new problem blocks everything: migrations no longer run.
+
+## Verified
+
+- With the spec file of K1 set aside: 25 migrations, revert and re-run of 015, 208/208 end-to-end (3 runs, 3 database time zones), 239 unit, 130 frontend, both builds.
+- R1 passes for en-US, de-DE, fr-FR (wrong separators are refused, not dropped).
+- R2 passes: 40 sets of 3 simultaneous payments, all cancellable and restored.
+- R3 passes (payment reconcile and overdue job use the business time zone).
+- R5, R6, R7, R9 (1366px), R10 pass. R8: rollback stops with a clear message and keeps the data.
+
+## Required
+
+**K1 (blocker). Migrations crash.** `src/database/migrations/1788600000014-PerCurrencyPlanPricesAndBigintBilling.spec.ts` is matched by the glob `src/database/migrations/*.ts` in `data-source.ts`. `npm run migration:run` and `migration:revert` load it and fail with `TypeError: Cannot read properties of undefined (reading 'config')`. On a fresh database no migration runs (end-to-end: 135 failed). Move the spec out of the migrations folder. The report's verification did not run the migrations: from now on it must run them on an empty database and paste the output.
+
+**K2. Valid time zones are rejected (R4).** The API now answers 400 for names such as `America/Argentina/Buenos_Aires`, `America/Indiana/Indianapolis`, `America/Nuuk`, `Atlantic/Faroe`, `Pacific/Chuuk`, `Africa/Asmara`, `US/Eastern`. `Intl.supportedValuesOf` lists only one spelling of each zone. From the code, a browser reporting a rejected name would silently get `UTC`, and a stored one would be treated as `UTC`. Accept every name `Intl.DateTimeFormat` accepts, excluding offsets such as `+05:00`, with tests for the names above.
+
+**K3. Amount entry in some languages (R1).**
+- `ar-EG`, `fa-IR`: only `12٫50` is accepted. `12.50` is refused although the box's hint shows `0.00`. Accept `.` as well when the locale's decimal mark is `٫`.
+- `de-CH`: `1’234.50` (with the locale's own apostrophe) is refused. Accept it.
+- `en-IN`: `1,00,000` is refused. Accept the locale's own grouping.
+Still refuse anything ambiguous.
+
+## Also found (present before this task)
+
+**K4. Catalog items cannot be edited reliably.** Open a `service` item: the Type box is empty and Save changes does nothing, with no message. After that, `product` items fail the same way until reload. Main's version of the page also fails. The currency box had already been changed to a plain `<select>`; do the same for Type and Tax rule, show every validation error, and check other edit forms that fill a Radix `Select` after opening. Add a test that edits a service item and saves. This is included in this rework because users cannot change service prices.
+
+## For Gemini
+
+Work on `supervision/011`, no force push. Order: K1, K4, K2, K3. Add "Rework 2" to REPORT-011 with the commands and their output (empty-database migration run included), push, stop.
