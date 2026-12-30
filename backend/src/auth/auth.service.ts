@@ -179,8 +179,24 @@ export class AuthService {
       user.id,
       AuthActionTokenPurpose.EMAIL_VERIFICATION,
     );
-    await this.sendVerificationMail(user, rawToken);
+    const recipient = { email: user.email, fullName: user.fullName };
+    setImmediate(() => {
+      void this.deliverVerificationMail(recipient, rawToken);
+    });
     return { message: 'Verification email sent.' };
+  }
+
+  private async deliverVerificationMail(
+    recipient: Pick<User, 'email' | 'fullName'>,
+    rawToken: string,
+  ): Promise<void> {
+    try {
+      await this.sendVerificationMail(recipient, rawToken);
+    } catch (err) {
+      // Never log the verification link or token.
+      const reason = err instanceof Error ? err.message : 'unknown error';
+      this.logger.error(`Failed to send verification email: ${reason}`);
+    }
   }
 
   private async sendVerificationEmailSafely(user: User): Promise<void> {
@@ -197,7 +213,10 @@ export class AuthService {
     }
   }
 
-  private async sendVerificationMail(user: User, rawToken: string): Promise<void> {
+  private async sendVerificationMail(
+    user: Pick<User, 'email' | 'fullName'>,
+    rawToken: string,
+  ): Promise<void> {
     const verifyLink = `${this.getAppBaseUrl()}/verify-email#${rawToken}`;
     await this.emailProvider.send({
       to: user.email,

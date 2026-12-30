@@ -36,6 +36,7 @@ export const envValidationSchema = Joi.object({
   AUTH_THROTTLE_LIMIT: Joi.number().integer().positive().default(10),
   AUTH_REFRESH_THROTTLE_TTL_MS: Joi.number().integer().positive().default(60_000),
   AUTH_REFRESH_THROTTLE_LIMIT: Joi.number().integer().positive().default(60),
+  TRUST_PROXY_HOPS: Joi.number().integer().min(0).default(0),
 
   // Both default to an in-memory driver so CI/unit/e2e tests never need a
   // real S3-compatible endpoint or SMTP server -- see
@@ -74,6 +75,7 @@ export const envValidationSchema = Joi.object({
   SMTP_USER: Joi.string().optional(),
   SMTP_PASSWORD: Joi.string().optional(),
   SMTP_FROM_ADDRESS: Joi.string().default('no-reply@bizflow.example'),
+  SMTP_TIMEOUT_MS: Joi.number().integer().positive().default(10_000),
   CORS_ORIGINS: Joi.string().allow('').optional(),
 });
 

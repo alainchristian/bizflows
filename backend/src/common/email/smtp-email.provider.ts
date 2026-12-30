@@ -16,10 +16,14 @@ export class SmtpEmailProvider implements EmailProvider {
 
   constructor(config: ConfigService) {
     this.fromAddress = config.get<string>('SMTP_FROM_ADDRESS') ?? 'no-reply@bizflow.example';
+    const timeoutMs = config.get<number>('SMTP_TIMEOUT_MS') ?? 10_000;
     this.transporter = createTransport({
       host: config.get<string>('SMTP_HOST'),
       port: config.get<number>('SMTP_PORT'),
       secure: config.get<boolean>('SMTP_SECURE'),
+      connectionTimeout: timeoutMs,
+      greetingTimeout: timeoutMs,
+      socketTimeout: timeoutMs,
       auth: config.get<string>('SMTP_USER')
         ? {
             user: config.get<string>('SMTP_USER'),
