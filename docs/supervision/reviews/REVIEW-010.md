@@ -27,3 +27,16 @@ No code change is needed. Update `REPORT-010.md` with a "Rework 1" section.
 ## Required before real e-mail is switched on (deferred: the Product Owner keeps dummy e-mail for now)
 **E1.** With default settings (`SMTP_TIMEOUT_MS=10000`, pool wait 5000) and a silent mail server, 12 simultaneous invoice sends made a **login fail with 500**. A send holds a database connection while it waits. Part D2's "other requests still work" holds for one send, not for many. Fix: hold no connection during the send, or limit concurrent sends below the pool size.
 **E2.** Registration waits for the mail (10 s here). Send it after the response, as Gemini suggested.
+
+---
+
+# Re-review of Rework 1 — commit `7808ee4`
+
+**Verdict: ACCEPTED.** F1 is fixed. Only `docs/deployment.md` and the report changed, so the earlier test results stand.
+
+Followed the new steps on a second, newly created PostgreSQL 16 server: roles, empty database, restore, set passwords, start. Table, column, function and default permissions and row policies matched the source (the one difference is an explicit and an implicit owner-only entry). The step 6 output matches as documented. Tenant login, creating an invoice and platform login work.
+
+## Two errors left in the guide (first item of the next instruction)
+Both fail loudly; neither exposes data.
+- **G1.** Step 3 fails on a new server: it connects through `MIGRATION_DATABASE_URL`, whose database `bizflow` does not exist yet (`FATAL: database "bizflow" does not exist`). Connect to the `postgres` database.
+- **G2.** The guide does not say the administrator role must be named as on the source server, or how to create it. With another name the restore stops at `role "bizflow" does not exist` (`ALTER DEFAULT PRIVILEGES FOR ROLE bizflow`).
