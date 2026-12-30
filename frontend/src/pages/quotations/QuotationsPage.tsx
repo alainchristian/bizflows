@@ -8,13 +8,13 @@ import { MetricStrip } from '../../components/MetricStrip.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
 import { QueryErrorBanner } from '../../components/QueryErrorBanner.tsx'
 import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
-import { fromPriceAmount } from '../../features/catalog/schemas.ts'
 import { listCustomers } from '../../features/crm/api.ts'
 import {
   listQuotations,
   type Quotation,
   type QuotationStatus,
 } from '../../features/quotations/api.ts'
+import { formatMoney, formatTotalsByCurrency } from '../../lib/intl.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 const STATUS_TONE: Record<QuotationStatus, StatusTone> = {
@@ -75,7 +75,7 @@ export function QuotationsPage() {
     },
     {
       header: 'Total',
-      accessorFn: (q) => `${fromPriceAmount(q.totalAmount)} ${q.currencyCode}`,
+      accessorFn: (q) => formatMoney(q.totalAmount, q.currencyCode),
       cell: (c) => <span className="font-numeric font-medium">{c.getValue() as string}</span>,
     },
   ]
@@ -90,11 +90,12 @@ export function QuotationsPage() {
 
   const all = quotations ?? []
   const filtered = statusFilter === 'all' ? all : all.filter((q) => q.status === statusFilter)
-  const currency = all[0]?.currencyCode ?? 'USD'
-  const totalValue = all.reduce((sum, q) => sum + q.totalAmount, 0)
-  const acceptedValue = all
-    .filter((q) => q.status === 'accepted')
-    .reduce((sum, q) => sum + q.totalAmount, 0)
+  const totalValueDisplay = formatTotalsByCurrency(all, (q) => q.currencyCode, (q) => q.totalAmount)
+  const acceptedValueDisplay = formatTotalsByCurrency(
+    all.filter((q) => q.status === 'accepted'),
+    (q) => q.currencyCode,
+    (q) => q.totalAmount,
+  )
   const sentCount = all.filter((q) => q.status === 'sent').length
   const draftCount = all.filter((q) => q.status === 'draft').length
 
@@ -121,11 +122,10 @@ export function QuotationsPage() {
       {quotations && !quotationsQuery.isError && (
         <MetricStrip
           items={[
-            { label: 'Quoted Volume', value: fromPriceAmount(totalValue), unit: currency },
+            { label: 'Quoted Volume', value: totalValueDisplay },
             {
               label: 'Accepted',
-              value: fromPriceAmount(acceptedValue),
-              unit: currency,
+              value: acceptedValueDisplay,
               accent: 'success',
             },
             { label: 'Awaiting Reply', value: String(sentCount), detail: 'Sent to client' },

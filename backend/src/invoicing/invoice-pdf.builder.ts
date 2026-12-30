@@ -1,3 +1,4 @@
+import { formatMoney } from '../common/intl/reference-data.js';
 import type { PdfDocDefinition } from '../common/pdf/pdf-doc-definition.type.js';
 import { InvoiceItem } from './entities/invoice-item.entity.js';
 import { Invoice } from './entities/invoice.entity.js';
@@ -16,7 +17,7 @@ export function buildInvoicePdfDocDefinition(params: {
   items: InvoiceItem[];
 }): PdfDocDefinition {
   const { organizationName, customerName, customerEmail, invoice, items } = params;
-  const money = (amount: number) => `${(amount / 100).toFixed(2)} ${invoice.currencyCode}`;
+  const money = (amount: number) => formatMoney(amount, invoice.currencyCode);
   const invoiceNumber = `${invoice.numberPrefix}${String(invoice.number).padStart(4, '0')}`;
 
   return {

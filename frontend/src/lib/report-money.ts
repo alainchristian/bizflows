@@ -1,50 +1,27 @@
+import { formatDateInBusinessTimezone, formatMoney, getCurrencyDecimals } from './intl.ts'
+
 /**
  * Single money formatter for the Dashboard and Reports screens.
- *
- * BizFlow stores money as integer hundredths for EVERY currency, RWF included
- * (e.g. 10,000 RWF = 1_000_000; $25.50 USD = 2_550).
- *
- * Rules:
- * - Uses exact integer arithmetic so values are never rounded away.
- * - Thousands separators and currency code are always shown.
- * - RWF: no decimals for whole francs; shows 2 decimals when a non-zero
- *   fractional part exists (e.g. 10050 -> "100.50 RWF").
- * - Other currencies: always 2 decimals (e.g. 2550 -> "25.50 USD").
+ * Delegates to the shared `formatMoney` utility so every currency uses its own
+ * decimal places and the user's browser locale (no hard-coded `en-US` or `RWF`).
  */
 export function formatReportMoney(minorUnits: number, currencyCode: string): string {
-  const normalizedCurrency = currencyCode.trim().toUpperCase() || 'USD'
-  const isNegative = minorUnits < 0
-  const absMinor = Math.abs(Math.trunc(minorUnits))
-
-  const whole = Math.floor(absMinor / 100)
-  const frac = absMinor % 100
-
-  const wholeFormatted = whole.toLocaleString('en-US')
-  const sign = isNegative && absMinor > 0 ? '-' : ''
-
-  if (normalizedCurrency === 'RWF') {
-    if (frac === 0) {
-      return `${sign}${wholeFormatted} RWF`
-    }
-    return `${sign}${wholeFormatted}.${String(frac).padStart(2, '0')} RWF`
-  }
-
-  return `${sign}${wholeFormatted}.${String(frac).padStart(2, '0')} ${normalizedCurrency}`
+  return formatMoney(minorUnits, currencyCode)
 }
 
 /**
  * Formats a compact numeric value for chart Y-axis ticks (no currency suffix).
  */
 export function formatReportAxisAmount(minorUnits: number, currencyCode: string): string {
-  const isRwf = currencyCode.trim().toUpperCase() === 'RWF'
+  const isZeroDecimal = getCurrencyDecimals(currencyCode) === 0
   const value = minorUnits / 100
   if (Math.abs(value) >= 1_000_000) {
     return `${(value / 1_000_000).toFixed(1)}M`
   }
   if (Math.abs(value) >= 1_000) {
-    return `${(value / 1_000).toFixed(isRwf ? 0 : 1)}k`
+    return `${(value / 1_000).toFixed(isZeroDecimal ? 0 : 1)}k`
   }
-  return isRwf ? String(Math.trunc(value)) : value.toFixed(0)
+  return isZeroDecimal ? String(Math.trunc(value)) : value.toFixed(0)
 }
 
 /**
@@ -58,9 +35,16 @@ export function formatReportLabel(raw: string): string {
 }
 
 /**
- * Formats an ISO timestamp or YYYY-MM-DD string as a UTC YYYY-MM-DD date.
+ * Formats an ISO timestamp or YYYY-MM-DD string in the business's time zone
+ * (or UTC YYYY-MM-DD when no timezone is supplied).
  */
-export function formatUtcDate(value: string | null | undefined): string {
+export function formatUtcDate(
+  value: string | null | undefined,
+  timezone?: string | null,
+): string {
   if (!value) return '—'
+  if (timezone) {
+    return formatDateInBusinessTimezone(value, timezone)
+  }
   return value.slice(0, 10)
 }

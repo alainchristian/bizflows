@@ -612,7 +612,7 @@ function MemberDashboard({ currentOrganizationId }: { currentOrganizationId: str
   const allLeads = leadsQuery.data ?? []
   const allCustomers = customersQuery.data ?? []
   const allPayments = paymentsQuery.data ?? []
-  const baseCurrency = organization?.baseCurrency ?? allInvoices[0]?.currencyCode ?? 'USD'
+  const baseCurrency = organization?.baseCurrency ?? ''
   const customerNameById = new Map(allCustomers.map((c) => [c.id, c.name]))
 
   // Filter strictly to baseCurrency so amounts from different currencies are never added together

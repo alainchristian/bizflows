@@ -8,9 +8,9 @@ import { MetricStrip } from '../../components/MetricStrip.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
 import { QueryErrorBanner } from '../../components/QueryErrorBanner.tsx'
 import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
-import { fromPriceAmount } from '../../features/catalog/schemas.ts'
 import { listCustomers } from '../../features/crm/api.ts'
 import { listInvoices, type Invoice, type InvoiceStatus } from '../../features/invoicing/api.ts'
+import { formatMoney, formatTotalsByCurrency } from '../../lib/intl.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 const STATUS_TONE: Record<InvoiceStatus, StatusTone> = {
@@ -81,12 +81,12 @@ export function InvoicesPage() {
     },
     {
       header: 'Total',
-      accessorFn: (invoice) => `${fromPriceAmount(invoice.totalAmount)} ${invoice.currencyCode}`,
+      accessorFn: (invoice) => formatMoney(invoice.totalAmount, invoice.currencyCode),
       cell: (c) => <span className="font-numeric font-medium">{c.getValue() as string}</span>,
     },
     {
       header: 'Balance due',
-      accessorFn: (invoice) => `${fromPriceAmount(invoice.balanceDue)} ${invoice.currencyCode}`,
+      accessorFn: (invoice) => formatMoney(invoice.balanceDue, invoice.currencyCode),
       cell: (c) => <span className="font-numeric">{c.getValue() as string}</span>,
     },
   ]
@@ -101,10 +101,9 @@ export function InvoicesPage() {
 
   const all = invoices ?? []
   const filtered = statusFilter === 'all' ? all : all.filter((i) => i.status === statusFilter)
-  const currency = all[0]?.currencyCode ?? 'USD'
   const issued = all.filter((i) => i.status !== 'draft' && i.status !== 'void')
-  const totalBilled = issued.reduce((sum, i) => sum + i.totalAmount, 0)
-  const outstanding = issued.reduce((sum, i) => sum + i.balanceDue, 0)
+  const totalBilledDisplay = formatTotalsByCurrency(issued, (i) => i.currencyCode, (i) => i.totalAmount)
+  const outstandingDisplay = formatTotalsByCurrency(issued, (i) => i.currencyCode, (i) => i.balanceDue)
   const overdueCount = issued.filter((i) => i.status === 'overdue').length
   const draftCount = all.filter((i) => i.status === 'draft').length
 
@@ -131,8 +130,8 @@ export function InvoicesPage() {
       {invoices && !invoicesQuery.isError && (
         <MetricStrip
           items={[
-            { label: 'Total Billed', value: fromPriceAmount(totalBilled), unit: currency },
-            { label: 'Outstanding', value: fromPriceAmount(outstanding), unit: currency, accent: 'brand' },
+            { label: 'Total Billed', value: totalBilledDisplay },
+            { label: 'Outstanding', value: outstandingDisplay, accent: 'brand' },
             {
               label: 'Overdue',
               value: String(overdueCount),

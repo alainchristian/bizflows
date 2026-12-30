@@ -6,12 +6,12 @@ import { Link, useParams } from 'react-router-dom'
 import { z } from 'zod'
 import { PageHeader } from '../../components/PageHeader.tsx'
 import { StatusBadge } from '../../components/StatusBadge.tsx'
-import { fromPriceAmount } from '../../features/catalog/schemas.ts'
 import { addCustomerContact, addCustomerNote, getCustomer } from '../../features/crm/api.ts'
 import { addContactSchema, type AddContactValues } from '../../features/crm/schemas.ts'
 import { listInvoices } from '../../features/invoicing/api.ts'
 import { listQuotations } from '../../features/quotations/api.ts'
 import { ApiError } from '../../lib/api.ts'
+import { formatMoney } from '../../lib/intl.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 const addNoteSchema = z.object({
@@ -121,7 +121,7 @@ export function CustomerDetailPage() {
                         {inv.status}
                       </StatusBadge>
                       <span className="font-numeric text-xs">
-                        {fromPriceAmount(inv.totalAmount)} {inv.currencyCode}
+                        {formatMoney(inv.totalAmount, inv.currencyCode)}
                       </span>
                     </div>
                   </Link>
@@ -158,7 +158,7 @@ export function CustomerDetailPage() {
                         {q.status}
                       </StatusBadge>
                       <span className="font-numeric text-xs">
-                        {fromPriceAmount(q.totalAmount)} {q.currencyCode}
+                        {formatMoney(q.totalAmount, q.currencyCode)}
                       </span>
                     </div>
                   </Link>

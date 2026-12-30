@@ -25,6 +25,7 @@ import { listMyOrganizations } from '../../features/organizations/api.ts'
 import { listTaxRules } from '../../features/tax/api.ts'
 import { fromRateBasisPoints } from '../../features/tax/schemas.ts'
 import { ApiError } from '../../lib/api.ts'
+import { formatMoney } from '../../lib/intl.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 const NO_TAX_RULE = 'none'
@@ -81,7 +82,7 @@ export function CatalogPage() {
         name: editingItem.name,
         description: editingItem.description ?? undefined,
         type: editingItem.type,
-        price: fromPriceAmount(editingItem.priceAmount),
+        price: fromPriceAmount(editingItem.priceAmount, editingItem.currencyCode),
         currencyCode: editingItem.currencyCode,
         sku: editingItem.sku ?? undefined,
         taxRuleId: editingItem.taxRuleId ?? NO_TAX_RULE,
@@ -97,7 +98,7 @@ export function CatalogPage() {
         name: values.name,
         description: values.description,
         type: values.type,
-        priceAmount: toPriceAmount(values.price),
+        priceAmount: toPriceAmount(values.price, values.currencyCode),
         currencyCode: values.currencyCode,
         sku: values.sku,
         taxRuleId: values.taxRuleId === NO_TAX_RULE ? null : values.taxRuleId,
@@ -139,7 +140,7 @@ export function CatalogPage() {
     },
     {
       header: 'Price',
-      accessorFn: (item) => `${fromPriceAmount(item.priceAmount)} ${item.currencyCode}`,
+      accessorFn: (item) => formatMoney(item.priceAmount, item.currencyCode),
       cell: (c) => <span className="font-numeric">{c.getValue() as string}</span>,
     },
     {

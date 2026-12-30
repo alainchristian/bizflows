@@ -31,6 +31,7 @@ import {
 } from '../../features/payments/api.ts'
 import { fromRateBasisPoints } from '../../features/tax/schemas.ts'
 import { ApiError } from '../../lib/api.ts'
+import { formatAmountInput, formatMoney, parseAmountToMinor } from '../../lib/intl.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 const STATUS_TONE: Record<InvoiceStatus, StatusTone> = {
@@ -115,14 +116,19 @@ export function InvoiceDetailPage() {
     onSuccess: ({ url }) => setGeneratedLink(url),
   })
   const recordPaymentMutation = useMutation({
-    mutationFn: () =>
-      recordPayment({
+    mutationFn: () => {
+      const parsed = parseAmountToMinor(paymentAmount, invoice!.currencyCode)
+      if (parsed === null || parsed <= 0) {
+        throw new Error('Enter a valid, positive payment amount')
+      }
+      return recordPayment({
         invoiceId: id!,
-        amount: Math.round(Number(paymentAmount) * 100),
+        amount: parsed,
         method: paymentMethod,
         providerReference: paymentReference || undefined,
         notes: paymentNotes || undefined,
-      }),
+      })
+    },
     onSuccess: () => {
       setPaymentDrawerOpen(false)
       setPaymentAmount('')
@@ -142,11 +148,16 @@ export function InvoiceDetailPage() {
     defaultValues: { amount: '', reason: '' },
   })
   const creditNoteMutation = useMutation({
-    mutationFn: (values: CreditNoteFormValues) =>
-      createCreditNote(id!, {
-        amount: Math.round(Number(values.amount) * 100),
+    mutationFn: (values: CreditNoteFormValues) => {
+      const parsed = parseAmountToMinor(values.amount, invoice!.currencyCode)
+      if (parsed === null || parsed <= 0) {
+        throw new Error('Enter a valid, positive credit note amount')
+      }
+      return createCreditNote(id!, {
+        amount: parsed,
         reason: values.reason,
-      }),
+      })
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['invoices', id, 'credit-notes'] })
       invalidate()
@@ -173,7 +184,7 @@ export function InvoiceDetailPage() {
     balanceDue > 0
 
   const openPaymentDrawer = () => {
-    setPaymentAmount(fromPriceAmount(balanceDue))
+    setPaymentAmount(formatAmountInput(balanceDue, invoice.currencyCode))
     setPaymentDrawerOpen(true)
   }
 
@@ -207,21 +218,19 @@ export function InvoiceDetailPage() {
       {/* Balance Summary Strip */}
       <MetricStrip
         items={[
-          { label: 'Invoice Total', value: fromPriceAmount(invoice.totalAmount), unit: invoice.currencyCode },
+          { label: 'Invoice Total', value: formatMoney(invoice.totalAmount, invoice.currencyCode) },
           {
             label: 'Paid to Date',
-            value: fromPriceAmount(paidAmount),
-            unit: invoice.currencyCode,
+            value: formatMoney(paidAmount, invoice.currencyCode),
             detail:
               creditedAmount > 0
-                ? `Credited: ${fromPriceAmount(creditedAmount)} ${invoice.currencyCode}`
+                ? `Credited: ${formatMoney(creditedAmount, invoice.currencyCode)}`
                 : undefined,
             accent: paidAmount > 0 ? 'success' : 'default',
           },
           {
             label: 'Balance Due',
-            value: fromPriceAmount(balanceDue),
-            unit: invoice.currencyCode,
+            value: formatMoney(balanceDue, invoice.currencyCode),
             accent: balanceDue > 0 && invoice.status === 'overdue' ? 'danger' : 'brand',
           },
           { label: 'Due Date', value: invoice.dueDate },
@@ -330,7 +339,7 @@ export function InvoiceDetailPage() {
                     <Table.Cell className="font-medium">{item.name}</Table.Cell>
                     <Table.Cell className="font-numeric">{item.quantity}</Table.Cell>
                     <Table.Cell className="font-numeric">
-                      {fromPriceAmount(item.unitPriceAmount)} {invoice.currencyCode}
+                      {formatMoney(item.unitPriceAmount, invoice.currencyCode)}
                     </Table.Cell>
                     <Table.Cell className="font-numeric text-[var(--bf-text-muted)]">
                       {item.taxRuleName
@@ -338,7 +347,7 @@ export function InvoiceDetailPage() {
                         : '—'}
                     </Table.Cell>
                     <Table.Cell className="font-numeric font-medium">
-                      {fromPriceAmount(item.lineTotalAmount)} {invoice.currencyCode}
+                      {formatMoney(item.lineTotalAmount, invoice.currencyCode)}
                     </Table.Cell>
                   </Table.Row>
                 ))}
@@ -350,26 +359,26 @@ export function InvoiceDetailPage() {
             <div className="flex w-64 justify-between">
               <span>Subtotal</span>
               <span className="font-numeric">
-                {fromPriceAmount(invoice.subtotalAmount)} {invoice.currencyCode}
+                {formatMoney(invoice.subtotalAmount, invoice.currencyCode)}
               </span>
             </div>
             <div className="flex w-64 justify-between">
               <span>Tax</span>
               <span className="font-numeric">
-                {fromPriceAmount(invoice.taxTotalAmount)} {invoice.currencyCode}
+                {formatMoney(invoice.taxTotalAmount, invoice.currencyCode)}
               </span>
             </div>
             <div className="mt-1 flex w-64 justify-between border-t border-[var(--bf-border)] pt-2 text-base font-semibold text-[var(--bf-text)]">
               <span>Total</span>
               <span className="font-numeric">
-                {fromPriceAmount(invoice.totalAmount)} {invoice.currencyCode}
+                {formatMoney(invoice.totalAmount, invoice.currencyCode)}
               </span>
             </div>
             {creditedAmount > 0 && (
               <div className="flex w-64 justify-between text-sm text-[var(--bf-text-secondary)]">
                 <span>Credited</span>
                 <span className="font-numeric">
-                  -{fromPriceAmount(creditedAmount)} {invoice.currencyCode}
+                  -{formatMoney(creditedAmount, invoice.currencyCode)}
                 </span>
               </div>
             )}
@@ -377,7 +386,7 @@ export function InvoiceDetailPage() {
               <div className="flex w-64 justify-between text-sm font-semibold text-[var(--bf-text)]">
                 <span>Balance due</span>
                 <span className="font-numeric">
-                  {fromPriceAmount(balanceDue)} {invoice.currencyCode}
+                  {formatMoney(balanceDue, invoice.currencyCode)}
                 </span>
               </div>
             )}
@@ -416,7 +425,7 @@ export function InvoiceDetailPage() {
                       {p.providerReference ?? '—'}
                     </Table.Cell>
                     <Table.Cell className="font-numeric font-medium">
-                      {fromPriceAmount(p.amount)} {p.currencyCode}
+                      {formatMoney(p.amount, p.currencyCode)}
                     </Table.Cell>
                     <Table.Cell>
                       <StatusBadge tone={p.status === 'completed' ? 'success' : 'danger'}>
@@ -454,7 +463,7 @@ export function InvoiceDetailPage() {
                         CN-{String(creditNote.number).padStart(4, '0')}
                       </Table.Cell>
                       <Table.Cell className="font-numeric">
-                        {fromPriceAmount(creditNote.amount)} {creditNote.currencyCode}
+                        {formatMoney(creditNote.amount, creditNote.currencyCode)}
                       </Table.Cell>
                       <Table.Cell>{creditNote.reason}</Table.Cell>
                     </Table.Row>
@@ -507,7 +516,7 @@ export function InvoiceDetailPage() {
         onClose={() => setPaymentDrawerOpen(false)}
         eyebrow={`Invoice ${invoiceNumber}`}
         title="Record payment"
-        description={`Balance due: ${fromPriceAmount(balanceDue)} ${invoice.currencyCode}. Partial payments are supported.`}
+        description={`Balance due: ${formatMoney(balanceDue, invoice.currencyCode)}. Partial payments are supported.`}
       >
         <form
           className="flex flex-col gap-4"

@@ -1,3 +1,4 @@
+import { formatMoney } from '../../common/intl/reference-data.js';
 import type { PdfDocDefinition } from '../../common/pdf/pdf-doc-definition.type.js';
 import { QuotationItem } from './entities/quotation-item.entity.js';
 import { Quotation } from './entities/quotation.entity.js';
@@ -17,7 +18,7 @@ export function buildQuotationPdfDocDefinition(params: {
   items: QuotationItem[];
 }): PdfDocDefinition {
   const { organizationName, customerName, customerEmail, quotation, items } = params;
-  const money = (amount: number) => `${(amount / 100).toFixed(2)} ${quotation.currencyCode}`;
+  const money = (amount: number) => formatMoney(amount, quotation.currencyCode);
 
   return {
     content: [

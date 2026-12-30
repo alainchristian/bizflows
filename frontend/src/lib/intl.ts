@@ -254,3 +254,25 @@ export function formatDateTimeInBusinessTimezone(
     timeStyle: 'short',
   }).format(date)
 }
+
+/**
+ * Sums amounts strictly per currency (never adding different currencies together)
+ * and formats each currency separately with its own decimal places.
+ */
+export function formatTotalsByCurrency<T>(
+  items: readonly T[],
+  getCurrency: (item: T) => string,
+  getAmount: (item: T) => number,
+): string {
+  const byCurrency = new Map<string, number>()
+  for (const item of items) {
+    const code = getCurrency(item).trim().toUpperCase()
+    if (!code) continue
+    byCurrency.set(code, (byCurrency.get(code) ?? 0) + getAmount(item))
+  }
+  if (byCurrency.size === 0) return '—'
+  return [...byCurrency.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([code, total]) => formatMoney(total, code))
+    .join(' · ')
+}

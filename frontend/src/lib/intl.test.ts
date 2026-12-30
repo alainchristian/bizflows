@@ -4,6 +4,7 @@ import {
   CURRENCY_OPTIONS,
   formatAmountInput,
   formatMoney,
+  formatTotalsByCurrency,
   getCurrencyDecimals,
   isSupportedCurrencyCode,
   isValidCountryCode,
@@ -41,5 +42,23 @@ describe('frontend intl reference & money utilities', () => {
     expect(formatMoney(150_000, 'JPY')).toContain('JPY')
     expect(formatMoney(150_000, 'JPY')).not.toContain('.00')
     expect(formatMoney(2550, 'USD')).toContain('USD')
+  })
+
+  it('never adds different currencies together in formatTotalsByCurrency', () => {
+    const items = [
+      { currencyCode: 'USD', amount: 10000 },
+      { currencyCode: 'JPY', amount: 500000 },
+      { currencyCode: 'USD', amount: 5000 },
+    ]
+    const formatted = formatTotalsByCurrency(
+      items,
+      (i) => i.currencyCode,
+      (i) => i.amount,
+    )
+    expect(formatted).toContain('JPY')
+    expect(formatted).toContain('USD')
+    expect(formatted).toContain('5,000 JPY')
+    expect(formatted).toContain('150.00 USD')
+    expect(formatTotalsByCurrency([], () => 'USD', () => 0)).toBe('—')
   })
 })
