@@ -286,3 +286,96 @@ npm run lint          -> Found 5 warnings and 0 errors. (133 files)
 npm run test          -> Test Files 36 passed (36) | Tests 130 passed (130)
 npm run build         -> tsc -b && vite build -> ✓ built in 12.33s
 ```
+
+---
+
+## Rework 2 (REVIEW-011 K1, K4, K2, K3)
+
+Fixed **K1 -> K4 -> K2 -> K3** in the requested order on `supervision/011` with new commits (no force-push), each accompanied by tests that fail without the fix:
+
+### Rework 2 commits
+
+| Commit | Item | Summary |
+| --- | --- | --- |
+| `1faad84` | K1 | `fix(db): move migration spec out of migrations directory (REVIEW-011 K1)` |
+| `fb96d84` | K4 | `fix(catalog): replace Radix Select with native select on catalog and edit forms (REVIEW-011 K4)` |
+| `6ff232a` | K2 | `fix(intl): accept all IANA time zones supported by Intl.DateTimeFormat excluding offsets (REVIEW-011 K2)` |
+| `b2f50d9` | K3 | `fix(intl): support ar-EG/fa-IR dot decimal, de-CH apostrophe grouping, and en-IN 2-2-3 grouping (REVIEW-011 K3)` |
+
+### Answers to K1, K4, K2, K3
+
+- **K1 (blocker) — Migrations crash**:
+  - Moved `1788600000014-PerCurrencyPlanPricesAndBigintBilling.spec.ts` out of `backend/src/database/migrations/` to `backend/src/database/migration-014-rollback.spec.ts` so TypeORM's `src/database/migrations/*.ts` glob never loads test files.
+  - Added a regression test in `backend/src/database/migration-014-rollback.spec.ts` asserting `src/database/migrations/` contains zero `.spec.`/`.test.` files.
+  - Verified all 25 migrations execute cleanly from scratch on a brand-new empty database (output below).
+
+- **K4 — Catalog items cannot be edited reliably (and other edit forms with Radix `Select`)**:
+  - Replaced Radix `Select.Root` with plain native `<select>` elements for **Type** and **Tax rule** on `CatalogPage.tsx` (preserving inactive tax rules when editing an existing item, and displaying field validation errors for `type` and `taxRuleId` alongside `name`, `price`, and `currencyCode`).
+  - Audited all other edit forms that populate a Radix `Select` after opening and replaced **Customer** on `InvoiceBuilderPage.tsx` and `QuotationBuilderPage.tsx` and **Date format** on `AccountPage.tsx` with native `<select>` elements.
+  - **Test**: `frontend/src/pages/catalog/CatalogPage.test.tsx` ("K4: edits a service item and then a product item reliably without losing Type or failing to save").
+
+- **K2 — Valid time zones rejected**:
+  - Updated `canonicalizeIanaTimezone` in both `backend/src/common/intl/reference-data.ts` and `frontend/src/lib/intl.ts` to accept every IANA time zone name accepted by `Intl.DateTimeFormat` (resolving aliases/links via `resolvedOptions().timeZone` to canonical IANA names recognized by PostgreSQL), while still rejecting fixed offsets (`+05:00`, `-04:00`, `GMT+05:00`, `UTC-05:00`).
+  - **Tests**: `backend/src/common/intl/reference-data.spec.ts`, `backend/test/worldwide.e2e-spec.ts`, and `frontend/src/lib/intl.test.ts` all verify `America/Argentina/Buenos_Aires`, `America/Indiana/Indianapolis`, `America/Nuuk`, `Atlantic/Faroe`, `Pacific/Chuuk`, `Africa/Asmara`, and `US/Eastern` are accepted and not silently coerced to `UTC`.
+
+- **K3 — Amount entry in `ar-EG`, `fa-IR`, `de-CH`, `en-IN`**:
+  - Updated `getLocaleNumberSeparators` and `parseLocalizedDecimalToHundredths` in `frontend/src/lib/intl.ts` to:
+    - Accept both `٫` (`\u066B`) and `.` as the decimal mark when the locale's decimal mark is `٫` (`ar-EG`, `fa-IR`).
+    - Accept both `’` (`\u2019`) and `'` (`\u0027`) when the locale's group separator is an apostrophe (`de-CH`).
+    - Detect primary and secondary group sizes directly from `Intl.NumberFormat(locale).formatToParts(1234567.89)` so `en-IN` `1,00,000` and `12,34,567.89` are accepted while ambiguous inputs (`12,50`, `1,23,45`, `1’23.50`, mixed decimal marks) remain refused.
+  - **Test**: `frontend/src/lib/intl.test.ts` ("K3: accepts ar-EG/fa-IR dot or Arabic decimal mark, de-CH apostrophe grouping, and en-IN 2-2-3 grouping while refusing ambiguous input").
+
+### Rework 2 empty-database migration run
+
+```text
+psql -d "postgres://bizflow:bizflow@localhost:5432/postgres" -c "DROP DATABASE IF EXISTS bizflow_empty_check;" -c "CREATE DATABASE bizflow_empty_check;"
+MIGRATION_DATABASE_URL="postgres://bizflow:bizflow@localhost:5432/bizflow_empty_check" npm run migration:run
+
+CREATE DATABASE
+0 migrations are already loaded in the database.
+25 migrations were found in the source code.
+25 migrations are new migrations must be executed.
+Migration CreateUsers1788546886153 has been executed successfully.
+Migration CreateAppRole1788549000000 has been executed successfully.
+Migration CreateOrganizations1788549595845 has been executed successfully.
+Migration CreateInvitations1788554058164 has been executed successfully.
+Migration AddInvitationExpiry1788556107798 has been executed successfully.
+Migration CreateCrm1788556753838 has been executed successfully.
+Migration CreateCatalogItems1788587645099 has been executed successfully.
+Migration CreateTaxRules1788588777066 has been executed successfully.
+Migration CreateQuotations1788591797850 has been executed successfully.
+Migration CreateSystemRole1788600000000 has been executed successfully.
+Migration CreateAuditLogs1788600000001 has been executed successfully.
+Migration CreateInvoicing1788600000002 has been executed successfully.
+Migration CreatePayments1788600000003 has been executed successfully.
+Migration AddQuotationNumberSequence1788600000004 has been executed successfully.
+Migration AddPaymentIdempotency1788600000005 has been executed successfully.
+Migration AddReportingIndexes1788600000006 has been executed successfully.
+Migration NormalizeEmails1788600000007 has been executed successfully.
+Migration AddInvoiceVoidedAtAndCreditNoteTimestamptz1788600000008 has been executed successfully.
+Migration CreatePlatformIdentity1788600000009 has been executed successfully.
+Migration CreateOrganizationStatusAndPlatformDirectory1788600000010 has been executed successfully.
+Migration CreatePlansAndSubscriptions1788600000011 has been executed successfully.
+Migration TrackOwnerTrialHistory1788600000012 has been executed successfully.
+Migration CreateAuthActionTokensAndUserVerification1788600000013 has been executed successfully.
+Migration PerCurrencyPlanPricesAndBigintBilling1788600000014 has been executed successfully.
+Migration AddSubscriptionPaymentCancellation1788600000015 has been executed successfully.
+query: COMMIT
+DROP DATABASE
+```
+
+### Rework 2 verification output
+
+```text
+=== BACKEND ===
+npm run lint          -> Found 0 warnings and 0 errors. (292 files)
+npx tsc --noEmit      -> exit code 0
+npm run test          -> Test Files 27 passed (27) | Tests 243 passed (243) (8.49s)
+npm run build         -> exit code 0
+npm run test:e2e      -> Test Files 25 passed (25) | Tests 208 passed (208) (69.61s)
+
+=== FRONTEND ===
+npm run lint          -> Found 5 warnings and 0 errors. (133 files)
+npm run test          -> Test Files 36 passed (36) | Tests 132 passed (132) (27.02s)
+npm run build         -> tsc -b && vite build -> ✓ built in 4.21s
+```
