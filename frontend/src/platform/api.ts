@@ -163,6 +163,9 @@ export interface PlatformSubscriptionPaymentItem {
   periodEnd: string
   recordedByPlatformUserId: string
   recordedAt: string
+  cancelledAt: string | null
+  cancelledByPlatformUserId: string | null
+  cancellationReason: string | null
 }
 
 export interface PlatformOrganizationItem {
@@ -303,6 +306,21 @@ export function recordPlatformSubscriptionPayment(
   }>(`/platform/organizations/${organizationId}/payments`, {
     method: 'POST',
     body,
+    auth: true,
+  })
+}
+
+export function cancelPlatformSubscriptionPayment(
+  organizationId: string,
+  paymentId: string,
+  reason: string,
+) {
+  return platformApiRequest<{
+    payment: PlatformSubscriptionPaymentItem
+    organization: PlatformOrganizationDetail
+  }>(`/platform/organizations/${organizationId}/payments/${paymentId}/cancel`, {
+    method: 'POST',
+    body: { reason },
     auth: true,
   })
 }

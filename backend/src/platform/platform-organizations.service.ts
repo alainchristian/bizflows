@@ -56,6 +56,9 @@ export interface PlatformSubscriptionPaymentItem {
   periodEnd: string;
   recordedByPlatformUserId: string;
   recordedAt: string;
+  cancelledAt: string | null;
+  cancelledByPlatformUserId: string | null;
+  cancellationReason: string | null;
 }
 
 export interface PlatformOrganizationDetail extends PlatformOrganizationListItem {
@@ -110,6 +113,12 @@ interface RawPaymentRow {
   period_end: Date | string;
   recorded_by_platform_user_id: string;
   recorded_at: Date | string;
+  previous_plan_code?: PlanCode | null;
+  previous_paid_until?: Date | string | null;
+  previous_free_chosen_at?: Date | string | null;
+  cancelled_at: Date | string | null;
+  cancelled_by_platform_user_id: string | null;
+  cancellation_reason: string | null;
 }
 
 function toIso(value: Date | string | null): string | null {
@@ -159,6 +168,9 @@ function mapPaymentRow(row: RawPaymentRow): PlatformSubscriptionPaymentItem {
     periodEnd: toIso(row.period_end)!,
     recordedByPlatformUserId: row.recorded_by_platform_user_id,
     recordedAt: toIso(row.recorded_at)!,
+    cancelledAt: toIso(row.cancelled_at),
+    cancelledByPlatformUserId: row.cancelled_by_platform_user_id ?? null,
+    cancellationReason: row.cancellation_reason ?? null,
   };
 }
 
@@ -317,7 +329,8 @@ export class PlatformOrganizationsService {
 
     const paymentRows = await this.platformDataSource.query<RawPaymentRow[]>(
       `SELECT id, organization_id, plan_code, currency, amount, months, method, reference,
-              period_start, period_end, recorded_by_platform_user_id, recorded_at
+              period_start, period_end, recorded_by_platform_user_id, recorded_at,
+              cancelled_at, cancelled_by_platform_user_id, cancellation_reason
        FROM subscription_payments
        WHERE organization_id = $1
        ORDER BY recorded_at DESC, id DESC`,
@@ -496,9 +509,10 @@ export class PlatformOrganizationsService {
         plan_code: PlanCode;
         trial_ends_at: Date | string | null;
         paid_until: Date | string | null;
+        free_chosen_at: Date | string | null;
         db_now: Date | string;
       }> = await manager.query(
-        `SELECT plan_code, trial_ends_at, paid_until, now() AS db_now
+        `SELECT plan_code, trial_ends_at, paid_until, free_chosen_at, now() AS db_now
          FROM subscriptions
          WHERE organization_id = $1
          FOR UPDATE`,
@@ -549,10 +563,12 @@ export class PlatformOrganizationsService {
         insertedRows = await manager.query(
           `INSERT INTO subscription_payments
              (organization_id, plan_code, currency, amount, months, method, reference,
-              period_start, period_end, recorded_by_platform_user_id)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+              period_start, period_end, recorded_by_platform_user_id,
+              previous_plan_code, previous_paid_until, previous_free_chosen_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
            RETURNING id, organization_id, plan_code, currency, amount, months, method, reference,
-                     period_start, period_end, recorded_by_platform_user_id, recorded_at`,
+                     period_start, period_end, recorded_by_platform_user_id, recorded_at,
+                     cancelled_at, cancelled_by_platform_user_id, cancellation_reason`,
           [
             organizationId,
             dto.planCode,
@@ -564,6 +580,9 @@ export class PlatformOrganizationsService {
             periodStart,
             periodEnd,
             actorPlatformUserId,
+            sub.plan_code,
+            sub.paid_until,
+            sub.free_chosen_at,
           ],
         );
       } catch (err: unknown) {
@@ -622,6 +641,160 @@ export class PlatformOrganizationsService {
       );
 
       return recordedPayment;
+    });
+
+    const organization = await this.findById(organizationId);
+    return { payment, organization };
+  }
+
+  async cancelPayment(
+    organizationId: string,
+    paymentId: string,
+    reason: string,
+    actorPlatformUserId: string,
+    ip: string | null,
+  ): Promise<{ payment: PlatformSubscriptionPaymentItem; organization: PlatformOrganizationDetail }> {
+    const payment = await this.platformDataSource.transaction(async (manager) => {
+      const orgRows: Array<{ id: string; name: string }> = await manager.query(
+        'SELECT id, name FROM organizations WHERE id = $1',
+        [organizationId],
+      );
+      if (orgRows.length === 0) {
+        throw new NotFoundException('Organization not found');
+      }
+
+      // Lock the subscription row (same lock as recordPayment) to serialize
+      // simultaneous cancellations and races between cancel and new payments.
+      const subRows: Array<{
+        plan_code: PlanCode;
+        trial_ends_at: Date | string | null;
+        paid_until: Date | string | null;
+        free_chosen_at: Date | string | null;
+      }> = await manager.query(
+        `SELECT plan_code, trial_ends_at, paid_until, free_chosen_at
+         FROM subscriptions
+         WHERE organization_id = $1
+         FOR UPDATE`,
+        [organizationId],
+      );
+      if (subRows.length === 0) {
+        throw new NotFoundException('Organization subscription not found');
+      }
+      const sub = subRows[0];
+
+      const paymentRows: RawPaymentRow[] = await manager.query(
+        `SELECT id, organization_id, plan_code, currency, amount, months, method, reference,
+                period_start, period_end, recorded_by_platform_user_id, recorded_at,
+                previous_plan_code, previous_paid_until, previous_free_chosen_at,
+                cancelled_at, cancelled_by_platform_user_id, cancellation_reason
+         FROM subscription_payments
+         WHERE id = $1 AND organization_id = $2`,
+        [paymentId, organizationId],
+      );
+      if (paymentRows.length === 0) {
+        throw new NotFoundException('Subscription payment not found');
+      }
+      const target = paymentRows[0];
+
+      if (target.cancelled_at !== null) {
+        throw new ConflictException('This subscription payment has already been cancelled');
+      }
+
+      // Only the most recent payment that is not already cancelled can be cancelled.
+      const latestRows: Array<{ id: string }> = await manager.query(
+        `SELECT id
+         FROM subscription_payments
+         WHERE organization_id = $1 AND cancelled_at IS NULL
+         ORDER BY recorded_at DESC, id DESC
+         LIMIT 1`,
+        [organizationId],
+      );
+      if (latestRows.length === 0 || latestRows[0].id !== target.id) {
+        throw new ConflictException(
+          'Only the most recent active subscription payment can be cancelled',
+        );
+      }
+
+      // Legacy payments recorded before previous-state tracking cannot be rolled back automatically.
+      if (!target.previous_plan_code) {
+        throw new ConflictException(
+          'This payment was recorded before cancellation support was added and cannot be cancelled because its previous subscription state was not recorded',
+        );
+      }
+
+      // Refuse if the subscription no longer matches what this payment set
+      // (e.g. the business chose Free after the paid period lapsed).
+      const expectedPaidUntilIso = toIso(target.period_end);
+      const currentPaidUntilIso = toIso(sub.paid_until);
+      if (
+        sub.plan_code !== target.plan_code ||
+        currentPaidUntilIso !== expectedPaidUntilIso ||
+        sub.free_chosen_at !== null
+      ) {
+        throw new ConflictException(
+          'Cannot cancel this payment because the subscription has changed since the payment was recorded',
+        );
+      }
+
+      const [updatedPaymentRows]: [RawPaymentRow[], number] = await manager.query(
+        `UPDATE subscription_payments
+         SET cancelled_at = now(),
+             cancelled_by_platform_user_id = $2,
+             cancellation_reason = $3
+         WHERE id = $1 AND cancelled_at IS NULL
+         RETURNING id, organization_id, plan_code, currency, amount, months, method, reference,
+                   period_start, period_end, recorded_by_platform_user_id, recorded_at,
+                   cancelled_at, cancelled_by_platform_user_id, cancellation_reason`,
+        [paymentId, actorPlatformUserId, reason],
+      );
+      if (updatedPaymentRows.length === 0) {
+        throw new ConflictException('This subscription payment has already been cancelled');
+      }
+
+      await manager.query(
+        `UPDATE subscriptions
+         SET plan_code = $2,
+             paid_until = $3,
+             free_chosen_at = $4,
+             updated_at = now()
+         WHERE organization_id = $1`,
+        [
+          organizationId,
+          target.previous_plan_code,
+          target.previous_paid_until ?? null,
+          target.previous_free_chosen_at ?? null,
+        ],
+      );
+
+      const cancelledPayment = mapPaymentRow(updatedPaymentRows[0]);
+
+      await manager.query(
+        `INSERT INTO platform_audit_logs
+           (actor_platform_user_id, action, entity_type, entity_id, metadata, ip)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+        [
+          actorPlatformUserId,
+          'platform.subscription_payment_cancelled',
+          'organization',
+          organizationId,
+          JSON.stringify({
+            organizationName: orgRows[0].name,
+            paymentId: cancelledPayment.id,
+            reference: cancelledPayment.reference,
+            planCode: cancelledPayment.planCode,
+            currency: cancelledPayment.currency,
+            amount: cancelledPayment.amount,
+            months: cancelledPayment.months,
+            reason,
+            restoredPlanCode: target.previous_plan_code,
+            restoredPaidUntil: toIso(target.previous_paid_until ?? null),
+            restoredFreeChosenAt: toIso(target.previous_free_chosen_at ?? null),
+          }),
+          ip,
+        ],
+      );
+
+      return cancelledPayment;
     });
 
     const organization = await this.findById(organizationId);
