@@ -814,15 +814,19 @@ describe('Invoicing (e2e)', () => {
         .set('Authorization', `Bearer ${owner.accessToken}`)
         .expect(201);
 
-      const yesterday = new Date();
-      yesterday.setDate(yesterday.getDate() - 1);
+      const now = new Date();
+      const yesterdayUtc = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1),
+      )
+        .toISOString()
+        .slice(0, 10);
       await backdateColumn(app, {
         table: 'invoices',
         column: 'due_date',
         id: created.body.id,
         organizationId: owner.organizationId,
         userId: owner.userId,
-        value: yesterday,
+        value: yesterdayUtc,
       });
 
       const overdueInvoicesService = app.get(OverdueInvoicesService);
@@ -859,15 +863,19 @@ describe('Invoicing (e2e)', () => {
         .set('Authorization', `Bearer ${owner.accessToken}`)
         .expect(201);
 
-      const yesterday = new Date();
-      yesterday.setDate(yesterday.getDate() - 1);
+      const now = new Date();
+      const yesterdayUtc = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1),
+      )
+        .toISOString()
+        .slice(0, 10);
       await backdateColumn(app, {
         table: 'invoices',
         column: 'due_date',
         id: created.body.id,
         organizationId: owner.organizationId,
         userId: owner.userId,
-        value: yesterday,
+        value: yesterdayUtc,
       });
 
       const overdueInvoicesService = app.get(OverdueInvoicesService);
