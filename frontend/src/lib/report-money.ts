@@ -31,6 +31,7 @@ export function formatReportAxisAmount(minorUnits: number, currencyCode: string)
 export function formatReportLabel(raw: string): string {
   const cleaned = raw.replace(/_/g, ' ').trim()
   if (!cleaned) return ''
+  if (cleaned.toLowerCase() === 'sent') return 'Issued'
   return `${cleaned.charAt(0).toUpperCase()}${cleaned.slice(1).toLowerCase()}`
 }
 

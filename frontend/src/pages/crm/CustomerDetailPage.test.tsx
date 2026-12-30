@@ -19,6 +19,7 @@ vi.mock('../../features/crm/api.ts', () => ({
 vi.mock('../../features/invoicing/api.ts', () => ({
   listInvoices: vi.fn().mockResolvedValue([]),
   getInvoice: vi.fn(),
+  issueInvoice: vi.fn(),
   sendInvoice: vi.fn(),
   voidInvoice: vi.fn(),
   getInvoicePdfUrl: vi.fn(),
@@ -28,6 +29,7 @@ vi.mock('../../features/invoicing/api.ts', () => ({
 vi.mock('../../features/quotations/api.ts', () => ({
   listQuotations: vi.fn().mockResolvedValue([]),
   getQuotation: vi.fn(),
+  issueQuotation: vi.fn(),
   sendQuotation: vi.fn(),
   acceptQuotation: vi.fn(),
   rejectQuotation: vi.fn(),
@@ -187,9 +189,10 @@ describe('CustomerDetailPage & no-email send links (Part B)', () => {
     )
 
     const rInv = renderRoute('/invoices/inv-1', <InvoiceDetailPage />, '/invoices/:id')
-    await userEvent.click(await screen.findByRole('button', { name: 'Send to customer' }))
     const invLink = await screen.findByRole('link', { name: /add an email address/i })
     expect(invLink).toHaveAttribute('href', '/crm/customers/cust-no-email')
+    expect(screen.getByRole('button', { name: 'Issue and email' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Issue' })).toBeEnabled()
     rInv.unmount()
 
     vi.mocked(getQuotation).mockResolvedValue({
@@ -214,9 +217,10 @@ describe('CustomerDetailPage & no-email send links (Part B)', () => {
     )
 
     const rQuote = renderRoute('/quotations/q-1', <QuotationDetailPage />, '/quotations/:id')
-    await userEvent.click(await screen.findByRole('button', { name: 'Send to customer' }))
     const quoteLink = await screen.findByRole('link', { name: /add an email address/i })
     expect(quoteLink).toHaveAttribute('href', '/crm/customers/cust-no-email')
+    expect(screen.getByRole('button', { name: 'Issue and email' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Issue' })).toBeEnabled()
     rQuote.unmount()
   })
 })

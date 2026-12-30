@@ -38,6 +38,7 @@ export interface Invoice {
   notes: string | null
   pdfStorageKey: string | null
   sentAt: string | null
+  emailedAt?: string | null
   voidedAt?: string | null
   createdAt: string
 }
@@ -101,6 +102,14 @@ export function convertQuotationToInvoice(quotationId: string, dueDate?: string)
   return apiRequest<InvoiceDetail>(`/invoicing/invoices/from-quotation/${quotationId}`, {
     method: 'POST',
     body: dueDate ? { dueDate } : {},
+    auth: true,
+    org: true,
+  })
+}
+
+export function issueInvoice(id: string) {
+  return apiRequest<InvoiceDetail>(`/invoicing/invoices/${id}/issue`, {
+    method: 'POST',
     auth: true,
     org: true,
   })

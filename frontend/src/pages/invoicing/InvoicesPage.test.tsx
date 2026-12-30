@@ -56,7 +56,7 @@ describe('InvoicesPage', () => {
 
     expect(await screen.findByText('INV-0001')).toBeInTheDocument()
     expect(screen.getByText('Acme Co')).toBeInTheDocument()
-    expect(screen.getByText('sent')).toBeInTheDocument()
+    expect(screen.getAllByText('Issued').length).toBeGreaterThanOrEqual(2)
     expect(screen.getAllByText('110.00 USD').length).toBeGreaterThanOrEqual(1)
   })
 

@@ -1,16 +1,20 @@
 import { Button, Callout, Table } from '@radix-ui/themes'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ApiErrorMessage } from '../../components/ApiErrorMessage.tsx'
+import { ConfirmDialog } from '../../components/ConfirmDialog.tsx'
 import { StatusBadge, type StatusTone } from '../../components/StatusBadge.tsx'
 import { getCustomer } from '../../features/crm/api.ts'
 import { convertQuotationToInvoice } from '../../features/invoicing/api.ts'
+import { getCurrentOrganization } from '../../features/organizations/api.ts'
 import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import {
   acceptQuotation,
   expireQuotation,
   getQuotation,
   getQuotationPdfUrl,
+  issueQuotation,
   rejectQuotation,
   sendQuotation,
   type QuotationStatus,
@@ -18,6 +22,8 @@ import {
 import { fromRateBasisPoints } from '../../features/tax/schemas.ts'
 import { ApiError } from '../../lib/api.ts'
 import { formatMoney } from '../../lib/intl.ts'
+import { formatReportLabel, formatUtcDate } from '../../lib/report-money.ts'
+import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 const STATUS_TONE: Record<QuotationStatus, StatusTone> = {
   draft: 'neutral',
@@ -31,7 +37,9 @@ export function QuotationDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
   const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
+  const [confirmIssueOpen, setConfirmIssueOpen] = useState(false)
 
   const { data: quotation, isLoading } = useQuery({
     queryKey: ['quotations', id],
@@ -43,9 +51,24 @@ export function QuotationDetailPage() {
     queryFn: () => getCustomer(quotation!.customerId),
     enabled: !!quotation?.customerId,
   })
+  const { data: organization } = useQuery({
+    queryKey: ['organizations', 'current', currentOrganizationId],
+    queryFn: getCurrentOrganization,
+    enabled: currentOrganizationId !== null,
+  })
 
-  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['quotations', id] })
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: ['quotations', id] })
+    queryClient.invalidateQueries({ queryKey: ['quotations'] })
+  }
 
+  const issueMutation = useMutation({
+    mutationFn: () => issueQuotation(id!),
+    onSuccess: () => {
+      setConfirmIssueOpen(false)
+      invalidate()
+    },
+  })
   const sendMutation = useMutation({ mutationFn: () => sendQuotation(id!), onSuccess: invalidate })
   const acceptMutation = useMutation({ mutationFn: () => acceptQuotation(id!), onSuccess: invalidate })
   const rejectMutation = useMutation({ mutationFn: () => rejectQuotation(id!), onSuccess: invalidate })
@@ -60,6 +83,7 @@ export function QuotationDetailPage() {
   })
 
   const activeMutation = [
+    issueMutation,
     sendMutation,
     acceptMutation,
     rejectMutation,
@@ -70,6 +94,16 @@ export function QuotationDetailPage() {
   if (isLoading || !quotation) {
     return <p className="text-sm text-[var(--bf-text-muted)]">Loading...</p>
   }
+
+  const quoteNumber = `Q-${String(quotation.number).padStart(4, '0')}`
+  const canEmailQuotation = quotation.status === 'draft' || quotation.status === 'sent'
+  const customerMissingEmail = Boolean(customer && !customer.email)
+  const emailDisabledReason = !canWrite
+    ? writeDisabledReason
+    : customerMissingEmail
+      ? 'This customer has no email address on file.'
+      : undefined
+  const businessTimezone = organization?.timezone ?? 'UTC'
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -109,9 +143,11 @@ export function QuotationDetailPage() {
             </p>
             <div className="mt-1 flex items-center gap-3">
               <h1 className="font-numeric text-2xl font-semibold text-[var(--bf-text)]">
-                Quotation Q-{String(quotation.number).padStart(4, '0')}
+                Quotation {quoteNumber}
               </h1>
-              <StatusBadge tone={STATUS_TONE[quotation.status]}>{quotation.status}</StatusBadge>
+              <StatusBadge tone={STATUS_TONE[quotation.status]}>
+                {formatReportLabel(quotation.status)}
+              </StatusBadge>
             </div>
             <p className="mt-1.5 text-sm text-[var(--bf-text-secondary)]">
               Customer:{' '}
@@ -126,6 +162,14 @@ export function QuotationDetailPage() {
                 '…'
               )}
               {quotation.validUntil ? ` · Valid until ${quotation.validUntil}` : ''}
+              {quotation.status !== 'draft' && (
+                <>
+                  {' · '}
+                  {quotation.emailedAt
+                    ? `Emailed on ${formatUtcDate(quotation.emailedAt, businessTimezone)}`
+                    : 'Not emailed yet'}
+                </>
+              )}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -137,6 +181,21 @@ export function QuotationDetailPage() {
                 disabled={pdfMutation.isPending}
               >
                 {pdfMutation.isPending ? 'Preparing PDF...' : 'Download PDF'}
+              </Button>
+            )}
+            {quotation.status === 'sent' && (
+              <Button
+                variant="outline"
+                color="gray"
+                onClick={() => sendMutation.mutate()}
+                disabled={sendMutation.isPending || !canWrite || customerMissingEmail}
+                title={emailDisabledReason}
+              >
+                {sendMutation.isPending
+                  ? 'Emailing...'
+                  : quotation.emailedAt
+                    ? 'Email again'
+                    : 'Email to customer'}
               </Button>
             )}
             {quotation.status === 'draft' && (
@@ -151,11 +210,19 @@ export function QuotationDetailPage() {
                   Edit draft
                 </Button>
                 <Button
-                  onClick={() => sendMutation.mutate()}
-                  disabled={sendMutation.isPending || !canWrite}
+                  variant="soft"
+                  onClick={() => setConfirmIssueOpen(true)}
+                  disabled={issueMutation.isPending || !canWrite}
                   title={writeDisabledReason}
                 >
-                  {sendMutation.isPending ? 'Sending...' : 'Send to customer'}
+                  {issueMutation.isPending ? 'Issuing...' : 'Issue'}
+                </Button>
+                <Button
+                  onClick={() => sendMutation.mutate()}
+                  disabled={sendMutation.isPending || !canWrite || customerMissingEmail}
+                  title={emailDisabledReason}
+                >
+                  {sendMutation.isPending ? 'Emailing...' : 'Issue and email'}
                 </Button>
               </>
             )}
@@ -170,6 +237,19 @@ export function QuotationDetailPage() {
             )}
           </div>
         </div>
+
+        {canEmailQuotation && customerMissingEmail && customer && (
+          <div className="border-b border-[var(--bf-border)] bg-amber-50/70 px-6 py-3 text-sm text-amber-950 dark:bg-amber-950/30 dark:text-amber-100">
+            Emailing is unavailable because {customer.name} has no email address on file.{' '}
+            <Link
+              to={`/crm/customers/${customer.id}`}
+              className="font-medium underline"
+            >
+              Add an email address for {customer.name}
+            </Link>
+            .
+          </div>
+        )}
 
         <div className="p-6">
           {quotation.notes && (
@@ -267,6 +347,16 @@ export function QuotationDetailPage() {
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirmIssueOpen}
+        title={`Issue Quotation ${quoteNumber}?`}
+        description="Issuing this quotation generates its PDF and locks it so it can no longer be edited. No email will be sent."
+        confirmLabel="Issue quotation"
+        loading={issueMutation.isPending}
+        onConfirm={() => issueMutation.mutate()}
+        onCancel={() => setConfirmIssueOpen(false)}
+      />
     </div>
   )
 }
