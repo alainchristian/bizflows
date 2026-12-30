@@ -61,6 +61,9 @@ export class Quotation {
   @Column({ type: 'timestamptz', name: 'sent_at', nullable: true })
   sentAt!: Date | null;
 
+  @Column({ type: 'timestamptz', name: 'emailed_at', nullable: true })
+  emailedAt!: Date | null;
+
   @Column({ type: 'timestamptz', name: 'responded_at', nullable: true })
   respondedAt!: Date | null;
 

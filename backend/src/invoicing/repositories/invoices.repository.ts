@@ -43,4 +43,49 @@ export class InvoicesRepository extends TenantScopedRepository<Invoice> {
       .andWhere('invoice.organizationId = :organizationId', { organizationId })
       .getOne();
   }
+
+  /**
+   * Returns true if another concurrent request emailed this invoice while this
+   * transaction was already open (and waiting on `FOR UPDATE`), using
+   * PostgreSQL's microsecond-resolution `transaction_timestamp()` vs the
+   * committed `emailed_at` stamped with `clock_timestamp()`.
+   */
+  async wasEmailedInOrAfterCurrentTransaction(id: string): Promise<boolean> {
+    const organizationId = this.tenantContextStore.organizationId;
+    if (!organizationId) {
+      throw new Error(
+        'No organization context is set for this request. Is OrganizationContextGuard applied to this route?',
+      );
+    }
+    const rows = (await this.tenantContextStore.getRepository(Invoice).query(
+      `SELECT ("emailed_at" IS NOT NULL AND "emailed_at" >= transaction_timestamp()) AS "raced"
+       FROM "invoices"
+       WHERE "id" = $1 AND "organization_id" = $2`,
+      [id, organizationId],
+    )) as Array<{ raced: boolean }>;
+    return Boolean(rows[0]?.raced);
+  }
+
+  /**
+   * Stamps `emailed_at = clock_timestamp()` at the moment the email finishes
+   * sending so any concurrent transaction waiting on `FOR UPDATE` sees
+   * `emailed_at >= transaction_timestamp()`, while any subsequent sequential
+   * request starts with a strictly later `transaction_timestamp()`.
+   */
+  async stampEmailedAtNow(id: string): Promise<Date> {
+    const organizationId = this.tenantContextStore.organizationId;
+    if (!organizationId) {
+      throw new Error(
+        'No organization context is set for this request. Is OrganizationContextGuard applied to this route?',
+      );
+    }
+    const rows = (await this.tenantContextStore.getRepository(Invoice).query(
+      `UPDATE "invoices"
+          SET "emailed_at" = clock_timestamp(), "updated_at" = now()
+        WHERE "id" = $1 AND "organization_id" = $2
+      RETURNING "emailed_at"`,
+      [id, organizationId],
+    )) as Array<{ emailed_at: Date }>;
+    return rows[0].emailed_at;
+  }
 }

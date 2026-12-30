@@ -1,4 +1,11 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { AuditService } from '../../audit/audit.service.js';
 import { CustomersService } from '../../crm/customers.service.js';
 import { EMAIL_PROVIDER } from '../../common/email/email-provider.interface.js';
 import type { EmailProvider } from '../../common/email/email-provider.interface.js';
@@ -37,6 +44,7 @@ export class QuotationsService {
     private readonly taxCalculationService: TaxCalculationService,
     private readonly customersService: CustomersService,
     private readonly organizationsService: OrganizationsService,
+    private readonly auditService: AuditService,
     private readonly pdfService: PdfService,
     @Inject(STORAGE_PROVIDER) private readonly storageProvider: StorageProvider,
     @Inject(EMAIL_PROVIDER) private readonly emailProvider: EmailProvider,
@@ -79,6 +87,7 @@ export class QuotationsService {
       notes: dto.notes ?? null,
       pdfStorageKey: null,
       sentAt: null,
+      emailedAt: null,
       respondedAt: null,
     });
 
@@ -87,7 +96,7 @@ export class QuotationsService {
   }
 
   async update(id: string, dto: UpdateQuotationDto): Promise<QuotationDetail> {
-    const quotation = await this.findById(id);
+    const quotation = await this.findByIdForUpdate(id);
     if (quotation.status !== QuotationStatus.DRAFT) {
       throw new BadRequestException('Only a draft quotation can be edited');
     }
@@ -128,17 +137,16 @@ export class QuotationsService {
     return { ...updated, items };
   }
 
-  /** Generates the PDF, uploads it, emails it to the customer, and transitions draft -> sent. */
-  async send(id: string): Promise<QuotationDetail> {
-    const quotation = await this.findById(id);
+  /** Generates the PDF, uploads it, and transitions draft -> sent without emailing. */
+  async issue(id: string, actorUserId: string): Promise<QuotationDetail> {
+    const quotation = await this.findByIdForUpdate(id);
     assertValidQuotationTransition(quotation.status, QuotationStatus.SENT);
+    const previousStatus = quotation.status;
 
     const items = await this.quotationItemsRepository.listForQuotation(id);
     const customer = await this.customersService.findById(quotation.customerId);
-    if (!customer.email) {
-      throw new BadRequestException('Customer has no email address on file');
-    }
     const organization = await this.organizationsService.getCurrentOrganization();
+    const issuedAt = new Date();
 
     const pdfBuffer = await this.pdfService.generate(
       buildQuotationPdfDocDefinition({
@@ -146,7 +154,7 @@ export class QuotationsService {
         organizationTimezone: organization.timezone,
         customerName: customer.name,
         customerEmail: customer.email,
-        quotation,
+        quotation: { ...quotation, sentAt: issuedAt },
         items,
       }),
     );
@@ -158,10 +166,124 @@ export class QuotationsService {
       contentType: 'application/pdf',
     });
 
+    const updated = await this.quotationsRepository.mergeAndSave(quotation, {
+      status: QuotationStatus.SENT,
+      pdfStorageKey,
+      sentAt: issuedAt,
+    });
+
+    await this.auditService.record({
+      actorUserId,
+      action: 'quotation.issued',
+      entityType: 'quotation',
+      entityId: id,
+      oldValue: { status: previousStatus },
+      newValue: { status: QuotationStatus.SENT, sentAt: issuedAt.toISOString() },
+    });
+
+    return { ...updated, items };
+  }
+
+  /**
+   * On a draft: generates the PDF, uploads it, emails it to the customer, and
+   * transitions draft -> sent. On an already-issued (`sent`) quotation:
+   * downloads the stored PDF (never generates a new one), emails it, and
+   * updates `emailedAt`.
+   */
+  async send(id: string, actorUserId: string): Promise<QuotationDetail> {
+    const quotation = await this.findByIdForUpdate(id);
+    if (
+      quotation.status !== QuotationStatus.DRAFT &&
+      quotation.status !== QuotationStatus.SENT
+    ) {
+      assertValidQuotationTransition(quotation.status, QuotationStatus.SENT);
+    }
+    if (await this.quotationsRepository.wasEmailedInOrAfterCurrentTransaction(id)) {
+      throw new ConflictException('This quotation was already emailed by a concurrent request');
+    }
+
+    const items = await this.quotationItemsRepository.listForQuotation(id);
+    const customer = await this.customersService.findById(quotation.customerId);
+    if (!customer.email) {
+      throw new BadRequestException('Customer has no email address on file');
+    }
+    const organization = await this.organizationsService.getCurrentOrganization();
+    const quoteNumber = `Q-${String(quotation.number).padStart(4, '0')}`;
+
+    if (quotation.status === QuotationStatus.DRAFT) {
+      const previousStatus = quotation.status;
+      const issuedAt = new Date();
+
+      const pdfBuffer = await this.pdfService.generate(
+        buildQuotationPdfDocDefinition({
+          organizationName: organization.name,
+          organizationTimezone: organization.timezone,
+          customerName: customer.name,
+          customerEmail: customer.email,
+          quotation: { ...quotation, sentAt: issuedAt },
+          items,
+        }),
+      );
+
+      const pdfStorageKey = `org/${quotation.organizationId}/quotations/${quotation.id}/quotation-${quotation.number}.pdf`;
+      await this.storageProvider.upload({
+        key: pdfStorageKey,
+        body: pdfBuffer,
+        contentType: 'application/pdf',
+      });
+
+      await this.emailProvider.send({
+        to: customer.email,
+        subject: `${organization.name}: Quotation ${quoteNumber}`,
+        text: `Hi ${customer.name},\n\nPlease find attached quotation ${quoteNumber} for your review.\n\nThanks,\n${organization.name}`,
+        attachments: [
+          {
+            filename: `quotation-${quotation.number}.pdf`,
+            content: pdfBuffer,
+            contentType: 'application/pdf',
+          },
+        ],
+      });
+
+      const updated = await this.quotationsRepository.mergeAndSave(quotation, {
+        status: QuotationStatus.SENT,
+        pdfStorageKey,
+        sentAt: issuedAt,
+      });
+      const emailedAt = await this.quotationsRepository.stampEmailedAtNow(id);
+      updated.emailedAt = emailedAt;
+
+      await this.auditService.record({
+        actorUserId,
+        action: 'quotation.issued',
+        entityType: 'quotation',
+        entityId: id,
+        oldValue: { status: previousStatus },
+        newValue: { status: QuotationStatus.SENT, sentAt: issuedAt.toISOString() },
+      });
+      await this.auditService.record({
+        actorUserId,
+        action: 'quotation.emailed',
+        entityType: 'quotation',
+        entityId: id,
+        oldValue: { emailedAt: null },
+        newValue: { emailedAt: emailedAt.toISOString(), to: customer.email },
+      });
+
+      return { ...updated, items };
+    }
+
+    if (!quotation.pdfStorageKey) {
+      throw new BadRequestException('This quotation has no stored PDF to email');
+    }
+
+    const previousEmailedAt = quotation.emailedAt;
+    const pdfBuffer = await this.storageProvider.download(quotation.pdfStorageKey);
+
     await this.emailProvider.send({
       to: customer.email,
-      subject: `${organization.name}: Quotation Q-${String(quotation.number).padStart(4, '0')}`,
-      text: `Hi ${customer.name},\n\nPlease find attached quotation Q-${String(quotation.number).padStart(4, '0')} for your review.\n\nThanks,\n${organization.name}`,
+      subject: `${organization.name}: Quotation ${quoteNumber}`,
+      text: `Hi ${customer.name},\n\nPlease find attached quotation ${quoteNumber} for your review.\n\nThanks,\n${organization.name}`,
       attachments: [
         {
           filename: `quotation-${quotation.number}.pdf`,
@@ -171,12 +293,19 @@ export class QuotationsService {
       ],
     });
 
-    const updated = await this.quotationsRepository.mergeAndSave(quotation, {
-      status: QuotationStatus.SENT,
-      pdfStorageKey,
-      sentAt: new Date(),
+    const emailedAt = await this.quotationsRepository.stampEmailedAtNow(id);
+    quotation.emailedAt = emailedAt;
+
+    await this.auditService.record({
+      actorUserId,
+      action: 'quotation.emailed',
+      entityType: 'quotation',
+      entityId: id,
+      oldValue: { emailedAt: previousEmailedAt ? previousEmailedAt.toISOString() : null },
+      newValue: { emailedAt: emailedAt.toISOString(), to: customer.email },
     });
-    return { ...updated, items };
+
+    return { ...quotation, items };
   }
 
   async accept(id: string): Promise<Quotation> {
@@ -203,8 +332,16 @@ export class QuotationsService {
     return { url };
   }
 
+  private async findByIdForUpdate(id: string): Promise<Quotation> {
+    const quotation = await this.quotationsRepository.findByIdForUpdate(id);
+    if (!quotation) {
+      throw new NotFoundException('Quotation not found');
+    }
+    return quotation;
+  }
+
   private async transition(id: string, to: QuotationStatus): Promise<Quotation> {
-    const quotation = await this.findById(id);
+    const quotation = await this.findByIdForUpdate(id);
     assertValidQuotationTransition(quotation.status, to);
     return this.quotationsRepository.mergeAndSave(quotation, {
       status: to,

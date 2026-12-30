@@ -1,4 +1,10 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import { CustomersService } from '../crm/customers.service.js';
 import { EMAIL_PROVIDER } from '../common/email/email-provider.interface.js';
@@ -141,6 +147,7 @@ export class InvoicesService {
       notes: dto.notes ?? null,
       pdfStorageKey: null,
       sentAt: null,
+      emailedAt: null,
       voidedAt: null,
     });
 
@@ -194,6 +201,7 @@ export class InvoicesService {
       notes: quotation.notes,
       pdfStorageKey: null,
       sentAt: null,
+      emailedAt: null,
       voidedAt: null,
     });
 
@@ -230,7 +238,7 @@ export class InvoicesService {
   }
 
   async update(id: string, dto: UpdateInvoiceDto, actorUserId: string): Promise<InvoiceDetail> {
-    const invoice = await this.findById(id);
+    const invoice = await this.findByIdForUpdate(id);
     if (invoice.status !== InvoiceStatus.DRAFT) {
       throw new BadRequestException('Only a draft invoice can be edited');
     }
@@ -288,24 +296,15 @@ export class InvoicesService {
     };
   }
 
-  async send(id: string, actorUserId: string): Promise<InvoiceDetail> {
-    const invoice = await this.findById(id);
+  async issue(id: string, actorUserId: string): Promise<InvoiceDetail> {
+    const invoice = await this.findByIdForUpdate(id);
     assertValidInvoiceTransition(invoice.status, InvoiceStatus.SENT);
-    // Captured before mergeAndSave, which mutates `invoice` in place
-    // (TypeORM's `Repository.merge` assigns onto and returns the same
-    // object) -- reading `invoice.status` after that call would silently
-    // read back the *new* status. This is exactly the bug the docker
-    // compose browser walkthrough caught: the audit log's oldValue showed
-    // "sent" instead of "draft" until this was captured up front.
     const previousStatus = invoice.status;
 
     const items = await this.invoiceItemsRepository.listForInvoice(id);
     const customer = await this.customersService.findById(invoice.customerId);
-    if (!customer.email) {
-      throw new BadRequestException('Customer has no email address on file');
-    }
     const organization = await this.organizationsService.getCurrentOrganization();
-    const invoiceNumber = `${invoice.numberPrefix}${String(invoice.number).padStart(4, '0')}`;
+    const issuedAt = new Date();
 
     const pdfBuffer = await this.pdfService.generate(
       buildInvoicePdfDocDefinition({
@@ -313,7 +312,7 @@ export class InvoicesService {
         organizationTimezone: organization.timezone,
         customerName: customer.name,
         customerEmail: customer.email,
-        invoice,
+        invoice: { ...invoice, sentAt: issuedAt },
         items,
       }),
     );
@@ -324,6 +323,123 @@ export class InvoicesService {
       body: pdfBuffer,
       contentType: 'application/pdf',
     });
+
+    const updated = await this.invoicesRepository.mergeAndSave(invoice, {
+      status: InvoiceStatus.SENT,
+      pdfStorageKey,
+      sentAt: issuedAt,
+    });
+
+    await this.auditService.record({
+      actorUserId,
+      action: 'invoice.issued',
+      entityType: 'invoice',
+      entityId: id,
+      oldValue: { status: previousStatus },
+      newValue: { status: InvoiceStatus.SENT, sentAt: issuedAt.toISOString() },
+    });
+
+    return {
+      ...updated,
+      creditedAmount: 0,
+      paidAmount: 0,
+      balanceDue: updated.totalAmount,
+      items,
+    };
+  }
+
+  async send(id: string, actorUserId: string): Promise<InvoiceDetail> {
+    const invoice = await this.findByIdForUpdate(id);
+    if (invoice.status === InvoiceStatus.VOID) {
+      throw new BadRequestException('Cannot email a void invoice');
+    }
+    if (await this.invoicesRepository.wasEmailedInOrAfterCurrentTransaction(id)) {
+      throw new ConflictException('This invoice was already emailed by a concurrent request');
+    }
+
+    const items = await this.invoiceItemsRepository.listForInvoice(id);
+    const customer = await this.customersService.findById(invoice.customerId);
+    if (!customer.email) {
+      throw new BadRequestException('Customer has no email address on file');
+    }
+    const organization = await this.organizationsService.getCurrentOrganization();
+    const invoiceNumber = `${invoice.numberPrefix}${String(invoice.number).padStart(4, '0')}`;
+
+    if (invoice.status === InvoiceStatus.DRAFT) {
+      const previousStatus = invoice.status;
+      const issuedAt = new Date();
+
+      const pdfBuffer = await this.pdfService.generate(
+        buildInvoicePdfDocDefinition({
+          organizationName: organization.name,
+          organizationTimezone: organization.timezone,
+          customerName: customer.name,
+          customerEmail: customer.email,
+          invoice: { ...invoice, sentAt: issuedAt },
+          items,
+        }),
+      );
+
+      const pdfStorageKey = `org/${invoice.organizationId}/invoices/${invoice.id}/invoice-${invoice.number}.pdf`;
+      await this.storageProvider.upload({
+        key: pdfStorageKey,
+        body: pdfBuffer,
+        contentType: 'application/pdf',
+      });
+
+      await this.emailProvider.send({
+        to: customer.email,
+        subject: `${organization.name}: Invoice ${invoiceNumber}`,
+        text: `Hi ${customer.name},\n\nPlease find attached invoice ${invoiceNumber}, due ${invoice.dueDate}.\n\nThanks,\n${organization.name}`,
+        attachments: [
+          {
+            filename: `invoice-${invoice.number}.pdf`,
+            content: pdfBuffer,
+            contentType: 'application/pdf',
+          },
+        ],
+      });
+
+      const updated = await this.invoicesRepository.mergeAndSave(invoice, {
+        status: InvoiceStatus.SENT,
+        pdfStorageKey,
+        sentAt: issuedAt,
+      });
+      const emailedAt = await this.invoicesRepository.stampEmailedAtNow(id);
+      updated.emailedAt = emailedAt;
+
+      await this.auditService.record({
+        actorUserId,
+        action: 'invoice.status_changed',
+        entityType: 'invoice',
+        entityId: id,
+        oldValue: { status: previousStatus },
+        newValue: { status: InvoiceStatus.SENT },
+      });
+      await this.auditService.record({
+        actorUserId,
+        action: 'invoice.emailed',
+        entityType: 'invoice',
+        entityId: id,
+        oldValue: { emailedAt: null },
+        newValue: { emailedAt: emailedAt.toISOString(), to: customer.email },
+      });
+
+      return {
+        ...updated,
+        creditedAmount: 0,
+        paidAmount: 0,
+        balanceDue: updated.totalAmount,
+        items,
+      };
+    }
+
+    if (!invoice.pdfStorageKey) {
+      throw new BadRequestException('This invoice has no stored PDF to email');
+    }
+
+    const previousEmailedAt = invoice.emailedAt;
+    const pdfBuffer = await this.storageProvider.download(invoice.pdfStorageKey);
 
     await this.emailProvider.send({
       to: customer.email,
@@ -338,32 +454,31 @@ export class InvoicesService {
       ],
     });
 
-    const updated = await this.invoicesRepository.mergeAndSave(invoice, {
-      status: InvoiceStatus.SENT,
-      pdfStorageKey,
-      sentAt: new Date(),
-    });
+    const emailedAt = await this.invoicesRepository.stampEmailedAtNow(id);
+    invoice.emailedAt = emailedAt;
 
     await this.auditService.record({
       actorUserId,
-      action: 'invoice.status_changed',
+      action: 'invoice.emailed',
       entityType: 'invoice',
       entityId: id,
-      oldValue: { status: previousStatus },
-      newValue: { status: InvoiceStatus.SENT },
+      oldValue: { emailedAt: previousEmailedAt ? previousEmailedAt.toISOString() : null },
+      newValue: { emailedAt: emailedAt.toISOString(), to: customer.email },
     });
 
+    const creditedAmount = await this.creditNotesRepository.sumForInvoice(id);
+    const paidAmount = await this.paymentTotalsService.getCompletedPaidAmountForInvoice(id);
     return {
-      ...updated,
-      creditedAmount: 0,
-      paidAmount: 0,
-      balanceDue: updated.totalAmount,
+      ...invoice,
+      creditedAmount,
+      paidAmount,
+      balanceDue: computeBalanceDue(invoice.totalAmount, creditedAmount, paidAmount),
       items,
     };
   }
 
   async void(id: string, actorUserId: string): Promise<Invoice> {
-    const invoice = await this.findById(id);
+    const invoice = await this.findByIdForUpdate(id);
     assertValidInvoiceTransition(invoice.status, InvoiceStatus.VOID);
     const previousStatus = invoice.status; // see the identical note in send() above
 

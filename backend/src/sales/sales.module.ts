@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AuditModule } from '../audit/audit.module.js';
 import { EmailModule } from '../common/email/email.module.js';
 import { CommonGuardsModule } from '../common/guards/common-guards.module.js';
 import { PdfModule } from '../common/pdf/pdf.module.js';
@@ -19,6 +20,7 @@ import { TaxRulesService } from './tax-rules.service.js';
 
 @Module({
   imports: [
+    AuditModule,
     CommonGuardsModule,
     CrmModule,
     OrganizationsModule,

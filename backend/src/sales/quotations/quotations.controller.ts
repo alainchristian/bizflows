@@ -1,10 +1,12 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
+import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator.js';
 import { EmailVerifiedGuard } from '../../common/guards/email-verified.guard.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { OrganizationContextGuard } from '../../common/guards/organization-context.guard.js';
 import { PermissionGuard } from '../../common/guards/permission.guard.js';
 import { Permission } from '../../common/permissions/permission.enum.js';
+import type { JwtPayload } from '../../common/types/jwt-payload.type.js';
 import { CreateQuotationDto } from './dto/create-quotation.dto.js';
 import { UpdateQuotationDto } from './dto/update-quotation.dto.js';
 import { QuotationsService } from './quotations.service.js';
@@ -44,11 +46,17 @@ export class QuotationsController {
     return this.quotationsService.update(id, dto);
   }
 
+  @RequirePermission(Permission.SALES_QUOTATIONS_SEND)
+  @Post(':id/issue')
+  issue(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: JwtPayload) {
+    return this.quotationsService.issue(id, user.sub);
+  }
+
   @UseGuards(EmailVerifiedGuard)
   @RequirePermission(Permission.SALES_QUOTATIONS_SEND)
   @Post(':id/send')
-  send(@Param('id', ParseUUIDPipe) id: string) {
-    return this.quotationsService.send(id);
+  send(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: JwtPayload) {
+    return this.quotationsService.send(id, user.sub);
   }
 
   @RequirePermission(Permission.SALES_QUOTATIONS_MANAGE)
