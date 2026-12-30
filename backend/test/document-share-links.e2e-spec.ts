@@ -290,11 +290,14 @@ describe('Secure document share links (INSTRUCTION-014)', () => {
     assertPublicSecurityHeaders(pubQuoteRes);
     expect(Object.keys(pubQuoteRes.body).sort()).toEqual([
       'businessName',
+      'canRespond',
       'currency',
       'customerName',
       'documentNumber',
       'documentType',
       'issueDate',
+      'respondedAt',
+      'responseOutcome',
       'status',
       'totalAmount',
       'validUntil',
