@@ -23,6 +23,7 @@ vi.mock('react-router-dom', async () => {
 vi.mock('../../features/organizations/api.ts', () => ({
   createOrganization: vi.fn(),
   listMyOrganizations: vi.fn(),
+  getCanCreateOrganization: vi.fn().mockResolvedValue({ canCreate: true, reason: null }),
 }))
 
 import { createOrganization, listMyOrganizations } from '../../features/organizations/api.ts'

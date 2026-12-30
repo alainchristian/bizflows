@@ -11,6 +11,7 @@ import {
   CURRENCY_OPTIONS,
   type CreateOrganizationValues,
 } from '../../features/organizations/schemas.ts'
+import { useCanCreateOrganization } from '../../features/organizations/use-organization-write-access.ts'
 import { ApiError } from '../../lib/api.ts'
 import { getBrowserTimezone, TIMEZONE_OPTIONS } from '../../lib/intl.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
@@ -21,6 +22,7 @@ export function CreateOrganizationPage() {
   const setCurrentOrganizationId = useOrganizationStore(
     (state) => state.setCurrentOrganizationId,
   )
+  const { canCreate, disabledReason } = useCanCreateOrganization()
 
   const {
     register,
@@ -59,8 +61,17 @@ export function CreateOrganizationPage() {
 
       <form
         className="mt-6 flex flex-col gap-5 bf-card p-6"
-        onSubmit={handleSubmit((values) => mutation.mutate(values))}
+        onSubmit={handleSubmit((values) => {
+          if (!canCreate) return
+          mutation.mutate(values)
+        })}
       >
+        {!canCreate && disabledReason ? (
+          <Callout.Root color="amber" role="status">
+            <Callout.Text>{disabledReason}</Callout.Text>
+          </Callout.Root>
+        ) : null}
+
         {mutation.isError && (
           <Callout.Root color="red">
             <Callout.Text>
@@ -135,7 +146,13 @@ export function CreateOrganizationPage() {
           )}
         </label>
 
-        <Button type="submit" size="3" className="mt-1 w-fit" disabled={mutation.isPending}>
+        <Button
+          type="submit"
+          size="3"
+          className="mt-1 w-fit"
+          disabled={mutation.isPending || !canCreate}
+          title={disabledReason}
+        >
           {mutation.isPending ? 'Creating...' : 'Create organization'}
         </Button>
       </form>

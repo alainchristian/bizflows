@@ -10,7 +10,8 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
 import { AppModule } from './../src/app.module.js';
-import { verifyUserEmailThroughApi } from './utils/tenant-fixtures.js';
+import { inviteAndAcceptMember, verifyUserEmailThroughApi } from './utils/tenant-fixtures.js';
+import { MembershipRole } from '../src/common/memberships/membership-role.enum.js';
 import { OrganizationContextGuard } from './../src/common/guards/organization-context.guard.js';
 import { OverdueInvoicesService } from './../src/invoicing/jobs/overdue-invoices.service.js';
 import { PlatformDataSourceService } from './../src/platform/platform-data-source.service.js';
@@ -828,6 +829,55 @@ describe('Platform Tenant Directory & Suspension (e2e)', () => {
         .set('Authorization', `Bearer ${platformToken}`)
         .send({ reason: 'Invalid\u0000reason' })
         .expect(400);
+    });
+
+    it('REVIEW-011 R10: GET /organizations/can-create returns false for owner of suspended business and true for member of suspended business', async () => {
+      const org = await registerAndCreateOrg(`CanCreate-${randomUUID().slice(0, 6)}`);
+      const meRes = await request(app.getHttpServer())
+        .get('/api/v1/auth/me')
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .expect(200);
+      const member = await inviteAndAcceptMember(
+        app,
+        {
+          organizationId: org.organizationId,
+          organizationName: org.organizationName,
+          accessToken: org.accessToken,
+          userId: meRes.body.id as string,
+          email: org.email,
+        },
+        MembershipRole.MEMBER,
+      );
+      const memberToken = member.accessToken;
+
+      // Before suspension: owner can create
+      const ownerBefore = await request(app.getHttpServer())
+        .get('/api/v1/organizations/can-create')
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .expect(200);
+      expect(ownerBefore.body.canCreate).toBe(true);
+
+      // Suspend the business
+      await request(app.getHttpServer())
+        .post(`/api/v1/platform/organizations/${org.organizationId}/suspend`)
+        .set('Authorization', `Bearer ${platformToken}`)
+        .send({ reason: 'R10 can-create verification' })
+        .expect(200);
+
+      // Owner of suspended business -> canCreate: false
+      const ownerAfter = await request(app.getHttpServer())
+        .get('/api/v1/organizations/can-create')
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .expect(200);
+      expect(ownerAfter.body.canCreate).toBe(false);
+      expect(ownerAfter.body.reason).toMatch(/suspended/i);
+
+      // Member of suspended business (owns no suspended business) -> canCreate: true
+      const memberAfter = await request(app.getHttpServer())
+        .get('/api/v1/organizations/can-create')
+        .set('Authorization', `Bearer ${memberToken}`)
+        .expect(200);
+      expect(memberAfter.body.canCreate).toBe(true);
     });
   });
 });

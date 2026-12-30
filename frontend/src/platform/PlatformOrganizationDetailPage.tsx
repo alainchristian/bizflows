@@ -491,47 +491,51 @@ export function PlatformOrganizationDetailPage() {
               <div className="p-6 text-sm text-slate-500">No subscription payments recorded yet.</div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
-                  <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <table className="w-full divide-y divide-slate-200 text-left text-xs">
+                  <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                     <tr>
-                      <th className="px-4 py-3">Recorded</th>
-                      <th className="px-4 py-3">Plan</th>
-                      <th className="px-4 py-3">Amount</th>
-                      <th className="px-4 py-3">Months</th>
-                      <th className="px-4 py-3">Method</th>
-                      <th className="px-4 py-3">Reference</th>
-                      <th className="px-4 py-3">Period</th>
-                      <th className="px-4 py-3">Status</th>
+                      <th className="px-3 py-2.5">Recorded</th>
+                      <th className="px-3 py-2.5">Plan</th>
+                      <th className="px-3 py-2.5">Amount</th>
+                      <th className="px-3 py-2.5">Method</th>
+                      <th className="px-3 py-2.5">Reference</th>
+                      <th className="px-3 py-2.5">Period</th>
+                      <th className="px-3 py-2.5">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 bg-white">
                     {org.subscriptionPayments.map((p) => (
                       <tr key={p.id} className={p.cancelledAt ? 'bg-slate-50/70 text-slate-500' : undefined}>
-                        <td className="whitespace-nowrap px-4 py-3 text-slate-600">
+                        <td className="px-3 py-2.5 text-slate-600">
                           {formatDateTime(p.recordedAt)}
                         </td>
-                        <td className="px-4 py-3 capitalize font-medium text-slate-900">
-                          {p.planCode}
+                        <td className="px-3 py-2.5 font-medium text-slate-900">
+                          <span className="capitalize">{p.planCode}</span>
+                          <span className="ml-1 font-normal text-slate-500">({p.months} mo)</span>
                         </td>
-                        <td className="whitespace-nowrap px-4 py-3 text-slate-900">
+                        <td className="whitespace-nowrap px-3 py-2.5 text-slate-900">
                           <span className={p.cancelledAt ? 'line-through text-slate-500' : undefined}>
                             {formatBillingMoney(p.amount, p.currency)}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-slate-700">{p.months}</td>
-                        <td className="px-4 py-3 text-slate-600">{p.method.replace('_', ' ')}</td>
-                        <td className="px-4 py-3 font-mono text-xs text-slate-700">{p.reference}</td>
-                        <td className="whitespace-nowrap px-4 py-3 text-xs text-slate-600">
-                          {formatDateTime(p.periodStart)} → {formatDateTime(p.periodEnd)}
+                        <td className="px-3 py-2.5 text-slate-600">{p.method.replace('_', ' ')}</td>
+                        <td className="max-w-[160px] break-all px-3 py-2.5 font-mono text-[11px] text-slate-700">
+                          {p.reference}
                         </td>
-                        <td className="px-4 py-3 text-xs">
+                        <td className="px-3 py-2.5 text-[11px] leading-snug text-slate-600">
+                          <div>{formatDateTime(p.periodStart)}</div>
+                          <div>→ {formatDateTime(p.periodEnd)}</div>
+                        </td>
+                        <td className="px-3 py-2.5 text-xs">
                           {p.cancelledAt ? (
                             <div className="space-y-0.5">
                               <span className="inline-flex rounded-full bg-red-100 px-2 py-0.5 font-medium text-red-800">
                                 Cancelled
                               </span>
                               {p.cancellationReason ? (
-                                <p className="text-slate-600">Reason: {p.cancellationReason}</p>
+                                <p className="max-w-[180px] break-words text-slate-600">
+                                  Reason: {p.cancellationReason}
+                                </p>
                               ) : null}
                             </div>
                           ) : p.id === latestActivePaymentId ? (

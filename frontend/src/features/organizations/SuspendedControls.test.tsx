@@ -11,6 +11,7 @@ import { LeadsPage } from '../../pages/crm/LeadsPage.tsx'
 import { InvoiceBuilderPage } from '../../pages/invoicing/InvoiceBuilderPage.tsx'
 import { InvoiceDetailPage } from '../../pages/invoicing/InvoiceDetailPage.tsx'
 import { InvoicesPage } from '../../pages/invoicing/InvoicesPage.tsx'
+import { CreateOrganizationPage } from '../../pages/organizations/CreateOrganizationPage.tsx'
 import { PaymentsPage } from '../../pages/payments/PaymentsPage.tsx'
 import { QuotationBuilderPage } from '../../pages/quotations/QuotationBuilderPage.tsx'
 import { QuotationDetailPage } from '../../pages/quotations/QuotationDetailPage.tsx'
@@ -19,7 +20,10 @@ import { TaxRulesPage } from '../../pages/tax/TaxRulesPage.tsx'
 import { TeamPage } from '../../pages/team/TeamPage.tsx'
 import { useAuthStore } from '../../stores/auth-store.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
-import { SUSPENDED_WRITE_DISABLED_REASON } from './use-organization-write-access.ts'
+import {
+  OWNER_SUSPENDED_CREATE_ORG_REASON,
+  SUSPENDED_WRITE_DISABLED_REASON,
+} from './use-organization-write-access.ts'
 
 vi.mock('./api.ts', async () => {
   const actual = await vi.importActual<typeof import('./api.ts')>('./api.ts')
@@ -28,6 +32,7 @@ vi.mock('./api.ts', async () => {
     getCurrentOrganization: vi.fn(),
     listMyOrganizations: vi.fn(),
     getCurrentOrganizationBilling: vi.fn(),
+    getCanCreateOrganization: vi.fn().mockResolvedValue({ canCreate: true, reason: null }),
   }
 })
 
@@ -445,5 +450,44 @@ describe('Suspended business read-only controls (Part C)', () => {
       expect(screen.getByRole('button', { name: /switch to free/i })).toBeDisabled(),
     )
     r3.unmount()
+  })
+
+  it('R10: disables New Organization controls and CreateOrganizationPage for an owner of a suspended business, but keeps them enabled for a member who owns no suspended business', async () => {
+    const { getCanCreateOrganization } = await import('./api.ts')
+
+    // Case 1: Owner of a suspended business -> canCreate: false
+    vi.mocked(getCanCreateOrganization).mockResolvedValue({
+      canCreate: false,
+      reason: OWNER_SUSPENDED_CREATE_ORG_REASON,
+    })
+
+    const rAccount = renderAt('/account', <AccountPage />)
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /\+ new organization/i })).toBeDisabled(),
+    )
+    rAccount.unmount()
+
+    const rCreateOwner = renderAt('/organizations/new', <CreateOrganizationPage />)
+    expect(await screen.findByText(OWNER_SUSPENDED_CREATE_ORG_REASON)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /create organization/i })).toBeDisabled()
+    rCreateOwner.unmount()
+
+    // Case 2: Member of a suspended business who owns no suspended business -> canCreate: true
+    vi.mocked(getCanCreateOrganization).mockResolvedValue({
+      canCreate: true,
+      reason: null,
+    })
+
+    const rAccountMember = renderAt('/account', <AccountPage />)
+    await waitFor(() =>
+      expect(screen.getByRole('link', { name: /\+ new organization/i })).toBeInTheDocument(),
+    )
+    rAccountMember.unmount()
+
+    const rCreateMember = renderAt('/organizations/new', <CreateOrganizationPage />)
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /create organization/i })).toBeEnabled(),
+    )
+    rCreateMember.unmount()
   })
 })

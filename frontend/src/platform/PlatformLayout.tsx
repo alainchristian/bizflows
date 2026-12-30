@@ -121,7 +121,7 @@ export function PlatformLayout() {
       </aside>
 
       <main className="min-w-0 flex-1 p-4 sm:p-6 md:p-8">
-        <div className="mx-auto max-w-5xl">
+        <div className="mx-auto max-w-7xl">
           <Outlet />
         </div>
       </main>

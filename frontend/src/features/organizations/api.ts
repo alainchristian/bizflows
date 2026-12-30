@@ -100,6 +100,12 @@ export function listMyOrganizations() {
   return apiRequest<OrganizationSummary[]>('/organizations', { auth: true })
 }
 
+export function getCanCreateOrganization() {
+  return apiRequest<{ canCreate: boolean; reason: string | null }>('/organizations/can-create', {
+    auth: true,
+  })
+}
+
 export function getCurrentOrganization() {
   return apiRequest<CurrentOrganization>('/organizations/current', {
     auth: true,

@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useOrganizationWriteAccess } from '../features/organizations/use-organization-write-access.ts'
+import {
+  useCanCreateOrganization,
+  useOrganizationWriteAccess,
+} from '../features/organizations/use-organization-write-access.ts'
 import { useThemeStore } from '../stores/theme-store.ts'
 import { IconSearch } from './Icons.tsx'
 
@@ -25,6 +28,8 @@ export function CommandPalette({
   const toggleTheme = useThemeStore((s) => s.toggleMode)
   const themeMode = useThemeStore((s) => s.mode)
   const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
+  const { canCreate: canCreateOrg, disabledReason: createOrgDisabledReason } =
+    useCanCreateOrganization()
   const [query, setQuery] = useState('')
 
   useEffect(() => {
@@ -73,7 +78,15 @@ export function CommandPalette({
       disabledReason: writeDisabledReason,
       action: () => go('/invoices/new'),
     },
-    { id: 'new-org', label: 'Create new organization', section: 'Quick Actions', hint: 'Action', action: () => go('/organizations/new') },
+    {
+      id: 'new-org',
+      label: 'Create new organization',
+      section: 'Quick Actions',
+      hint: canCreateOrg ? 'Action' : 'Suspended',
+      disabled: !canCreateOrg,
+      disabledReason: createOrgDisabledReason,
+      action: () => go('/organizations/new'),
+    },
     {
       id: 'theme',
       label: `Switch to ${themeMode === 'light' ? 'dark' : 'light'} theme`,

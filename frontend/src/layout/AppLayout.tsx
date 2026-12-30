@@ -26,7 +26,10 @@ import { OrgSwitcher } from '../components/OrgSwitcher.tsx'
 import { meRequest, resendVerificationRequest } from '../features/auth/api.ts'
 import { getCurrentOrganization } from '../features/organizations/api.ts'
 import { useCurrentOrganizationRole } from '../features/organizations/use-current-org-role.ts'
-import { useOrganizationWriteAccess } from '../features/organizations/use-organization-write-access.ts'
+import {
+  useCanCreateOrganization,
+  useOrganizationWriteAccess,
+} from '../features/organizations/use-organization-write-access.ts'
 import { ORGANIZATION_SUSPENDED_MESSAGE } from '../lib/api.ts'
 import { useAuthStore } from '../stores/auth-store.ts'
 import { useOrganizationStore } from '../stores/organization-store.ts'
@@ -126,6 +129,10 @@ export function AppLayout() {
   })
   const isEmailUnverified = meQuery.data?.emailVerified === false
   const { isSuspended, writeDisabledReason } = useOrganizationWriteAccess()
+  const {
+    canCreate: canCreateOrganization,
+    disabledReason: createOrgDisabledReason,
+  } = useCanCreateOrganization()
   const subscription = currentOrgQuery.data?.subscription
   const isExpired = !isSuspended && subscription?.state === 'expired'
   const hasPrepaidTrial =
@@ -315,7 +322,11 @@ export function AppLayout() {
                   New Lead
                 </DropdownMenu.Item>
                 <DropdownMenu.Separator />
-                <DropdownMenu.Item onClick={() => navigate('/organizations/new')}>
+                <DropdownMenu.Item
+                  disabled={!canCreateOrganization}
+                  title={createOrgDisabledReason}
+                  onClick={() => navigate('/organizations/new')}
+                >
                   New Organization
                 </DropdownMenu.Item>
               </DropdownMenu.Content>

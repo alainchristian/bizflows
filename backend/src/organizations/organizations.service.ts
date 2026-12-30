@@ -50,6 +50,20 @@ export class OrganizationsService {
    * any of the three inserts run, satisfying their RLS policies from the
    * first statement rather than needing a bypass for creation.
    */
+  async canCreateOrganization(): Promise<{ canCreate: boolean; reason: string | null }> {
+    const suspendedCheck: Array<{ has_suspended: boolean }> =
+      await this.tenantContext.manager.query(
+        'SELECT public.user_owns_suspended_organization() AS has_suspended',
+      );
+    const hasSuspended = Boolean(suspendedCheck[0]?.has_suspended);
+    return {
+      canCreate: !hasSuspended,
+      reason: hasSuspended
+        ? 'You cannot create a new business while you own a suspended business.'
+        : null,
+    };
+  }
+
   async createOrganization(
     userId: string,
     dto: CreateOrganizationDto,

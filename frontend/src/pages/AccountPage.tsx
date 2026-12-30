@@ -9,7 +9,10 @@ import {
   updateOrganizationSettings,
 } from '../features/organizations/api.ts'
 import { useCurrentOrganizationRole } from '../features/organizations/use-current-org-role.ts'
-import { useOrganizationWriteAccess } from '../features/organizations/use-organization-write-access.ts'
+import {
+  useCanCreateOrganization,
+  useOrganizationWriteAccess,
+} from '../features/organizations/use-organization-write-access.ts'
 import { ApiError } from '../lib/api.ts'
 import { TIMEZONE_OPTIONS } from '../lib/intl.ts'
 import { useAuthStore } from '../stores/auth-store.ts'
@@ -26,6 +29,8 @@ export function AccountPage() {
     (state) => state.clearCurrentOrganizationId,
   )
   const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
+  const { canCreate: canCreateOrg, disabledReason: createOrgDisabledReason } =
+    useCanCreateOrganization()
 
   const { data: user, isLoading, isError } = useQuery({
     queryKey: ['auth', 'me'],
@@ -111,12 +116,23 @@ export function AccountPage() {
             <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--bf-text-muted)]">
               Organization
             </h2>
-            <Link
-              to="/organizations/new"
-              className="text-xs font-medium text-[var(--bf-brand)] hover:underline"
-            >
-              + New organization
-            </Link>
+            {canCreateOrg ? (
+              <Link
+                to="/organizations/new"
+                className="text-xs font-medium text-[var(--bf-brand)] hover:underline"
+              >
+                + New organization
+              </Link>
+            ) : (
+              <button
+                type="button"
+                disabled
+                title={createOrgDisabledReason}
+                className="cursor-not-allowed text-xs font-medium text-[var(--bf-text-muted)] opacity-60"
+              >
+                + New organization
+              </button>
+            )}
           </div>
 
           {currentOrganizationId === null ? (

@@ -30,6 +30,12 @@ export class OrganizationsController {
     return this.organizationsService.listForUser(user.sub);
   }
 
+  @UseGuards(JwtAuthGuard)
+  @Get('can-create')
+  canCreateOrganization() {
+    return this.organizationsService.canCreateOrganization();
+  }
+
   @UseGuards(JwtAuthGuard, OrganizationContextGuard)
   @Get('current')
   getCurrentOrganization() {

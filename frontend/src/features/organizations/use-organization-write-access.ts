@@ -1,9 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
-import { getCurrentOrganization } from './api.ts'
+import { getCanCreateOrganization, getCurrentOrganization } from './api.ts'
 
 export const SUSPENDED_WRITE_DISABLED_REASON =
   'This business is suspended. Changes are disabled until it is reactivated.'
+
+export const OWNER_SUSPENDED_CREATE_ORG_REASON =
+  'You cannot create a new business while you own a suspended business.'
 
 /**
  * Single shared source of truth for whether mutating controls on tenant screens
@@ -23,5 +26,25 @@ export function useOrganizationWriteAccess() {
     isSuspended,
     canWrite: !isSuspended,
     writeDisabledReason: isSuspended ? SUSPENDED_WRITE_DISABLED_REASON : undefined,
+  }
+}
+
+/**
+ * Checks whether the signed-in user is allowed to create a new business.
+ * Owners of a suspended business cannot create another; members/admins who
+ * own no suspended business remain allowed.
+ */
+export function useCanCreateOrganization() {
+  const query = useQuery({
+    queryKey: ['organizations', 'can-create'],
+    queryFn: getCanCreateOrganization,
+    retry: false,
+  })
+  const canCreate = query.data?.canCreate !== false
+  return {
+    canCreate,
+    disabledReason: canCreate
+      ? undefined
+      : (query.data?.reason ?? OWNER_SUSPENDED_CREATE_ORG_REASON),
   }
 }

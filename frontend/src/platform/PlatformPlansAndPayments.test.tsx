@@ -192,6 +192,12 @@ describe('Platform Plans & Subscription Payments UI (T4)', () => {
     )
     expect(await screen.findByText('CARD-999')).toBeInTheDocument()
     expect(screen.getByText('2,000 JPY')).toBeInTheDocument()
+    // R9: Payment history table fits compactly (no wide 8-column layout or single-line Period cell)
+    const table = screen.getByRole('table')
+    const headers = Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent)
+    expect(headers).toEqual(['Recorded', 'Plan', 'Amount', 'Method', 'Reference', 'Period', 'Status'])
+    const periodCell = table.querySelector('tbody tr td:nth-child(6)')
+    expect(periodCell?.className).not.toContain('whitespace-nowrap')
   })
 
   it('shows both trial end and paid-until dates and displays PLAN_CHANGE_NOT_ALLOWED refusal with date', async () => {
