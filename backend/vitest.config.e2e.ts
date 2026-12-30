@@ -62,8 +62,20 @@ export default defineConfig({
         test: {
           name: 'e2e',
           include: ['**/*.e2e-spec.ts'],
-          exclude: ['**/set-role-passwords.e2e-spec.ts', '**/node_modules/**'],
+          exclude: [
+            '**/platform-organizations.e2e-spec.ts',
+            '**/set-role-passwords.e2e-spec.ts',
+            '**/node_modules/**',
+          ],
           sequence: { groupOrder: 0 },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'e2e-platform-orgs',
+          include: ['**/platform-organizations.e2e-spec.ts'],
+          sequence: { groupOrder: 1 },
         },
       },
       {
@@ -71,7 +83,7 @@ export default defineConfig({
         test: {
           name: 'e2e-role-passwords',
           include: ['**/set-role-passwords.e2e-spec.ts'],
-          sequence: { groupOrder: 1 },
+          sequence: { groupOrder: 2 },
         },
       },
     ],
