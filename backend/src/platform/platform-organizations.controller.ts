@@ -14,6 +14,7 @@ import {
 import type { Request } from 'express';
 import { CurrentPlatformUser } from './decorators/current-platform-user.decorator.js';
 import { RequirePlatformPermission } from './decorators/require-platform-permission.decorator.js';
+import { CancelSubscriptionPaymentDto } from './dto/cancel-subscription-payment.dto.js';
 import { PlatformOrganizationsQueryDto } from './dto/platform-organizations-query.dto.js';
 import { RecordSubscriptionPaymentDto } from './dto/record-subscription-payment.dto.js';
 import { SuspendOrganizationDto } from './dto/suspend-organization.dto.js';
@@ -80,5 +81,24 @@ export class PlatformOrganizationsController {
     @Req() req: Request,
   ) {
     return this.platformOrganizationsService.recordPayment(id, dto, user.id, req.ip ?? null);
+  }
+
+  @RequirePlatformPermission(PlatformPermission.PLATFORM_BILLING_RECORD)
+  @Post(':id/payments/:paymentId/cancel')
+  @HttpCode(HttpStatus.OK)
+  cancelPayment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('paymentId', ParseUUIDPipe) paymentId: string,
+    @Body() dto: CancelSubscriptionPaymentDto,
+    @CurrentPlatformUser() user: PlatformUser,
+    @Req() req: Request,
+  ) {
+    return this.platformOrganizationsService.cancelPayment(
+      id,
+      paymentId,
+      dto.reason,
+      user.id,
+      req.ip ?? null,
+    );
   }
 }

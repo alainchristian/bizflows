@@ -18,10 +18,12 @@ vi.mock('./api.ts', async () => {
     updatePlatformPlan: vi.fn(),
     getPlatformOrganization: vi.fn(),
     recordPlatformSubscriptionPayment: vi.fn(),
+    cancelPlatformSubscriptionPayment: vi.fn(),
   }
 })
 
 import {
+  cancelPlatformSubscriptionPayment,
   getPlatformOrganization,
   listPlatformPlans,
   PlatformApiError,
@@ -57,6 +59,7 @@ describe('Platform Plans & Subscription Payments UI (T4)', () => {
     vi.mocked(updatePlatformPlan).mockReset()
     vi.mocked(getPlatformOrganization).mockReset()
     vi.mocked(recordPlatformSubscriptionPayment).mockReset()
+    vi.mocked(cancelPlatformSubscriptionPayment).mockReset()
     usePlatformAuthStore.getState().setAuth({
       accessToken: 'platform-jwt',
       user: {
@@ -146,6 +149,9 @@ describe('Platform Plans & Subscription Payments UI (T4)', () => {
       periodEnd: '2027-01-29T12:00:00.000Z',
       recordedByPlatformUserId: 'p-1',
       recordedAt: '2026-12-29T12:00:00.000Z',
+      cancelledAt: null,
+      cancelledByPlatformUserId: null,
+      cancellationReason: null,
     }
     vi.mocked(getPlatformOrganization).mockResolvedValue(baseOrg)
     vi.mocked(recordPlatformSubscriptionPayment).mockResolvedValue({
@@ -223,5 +229,106 @@ describe('Platform Plans & Subscription Payments UI (T4)', () => {
     expect(alert).toHaveTextContent(/plan changes are only allowed at renewal/i)
     expect(alert).toHaveTextContent(/starter/i)
     expect(alert).toHaveTextContent(/2027/)
+  })
+
+  it('marks cancelled payments with reason and offers Cancel payment with confirmation only on the latest active payment', async () => {
+    const latestActive = {
+      id: 'pay-latest',
+      organizationId: 'org-3',
+      planCode: 'starter' as const,
+      currency: 'USD' as const,
+      amount: 1500,
+      months: 1,
+      method: 'bank_transfer' as const,
+      reference: 'WIRE-LATEST',
+      periodStart: '2026-12-20T00:00:00.000Z',
+      periodEnd: '2027-01-20T00:00:00.000Z',
+      recordedByPlatformUserId: 'p-1',
+      recordedAt: '2026-12-20T00:00:00.000Z',
+      cancelledAt: null,
+      cancelledByPlatformUserId: null,
+      cancellationReason: null,
+    }
+    const olderActive = {
+      ...latestActive,
+      id: 'pay-older',
+      reference: 'WIRE-OLDER',
+      recordedAt: '2026-11-20T00:00:00.000Z',
+    }
+    const alreadyCancelled = {
+      ...latestActive,
+      id: 'pay-cancelled',
+      reference: 'WIRE-BAD',
+      recordedAt: '2026-12-25T00:00:00.000Z',
+      cancelledAt: '2026-12-26T00:00:00.000Z',
+      cancelledByPlatformUserId: 'p-1',
+      cancellationReason: 'Wrong customer account',
+    }
+
+    const baseOrg = {
+      id: 'org-3',
+      name: 'Global Ventures',
+      countryCode: 'US',
+      baseCurrency: 'USD',
+      timezone: 'UTC',
+      industry: null,
+      createdAt: '2026-11-01T00:00:00.000Z',
+      status: 'active' as const,
+      memberCount: 2,
+      ownerName: 'Sam',
+      ownerEmail: 'sam@global.test',
+      planCode: 'starter' as const,
+      subscriptionState: 'active' as const,
+      trialEndsAt: null,
+      paidUntil: latestActive.periodEnd,
+      suspendedReason: null,
+      suspendedAt: null,
+      members: [],
+      subscriptionPayments: [alreadyCancelled, latestActive, olderActive],
+    }
+
+    const cancelledLatest = {
+      ...latestActive,
+      cancelledAt: '2026-12-30T10:00:00.000Z',
+      cancelledByPlatformUserId: 'p-1',
+      cancellationReason: 'Duplicate entry',
+    }
+
+    vi.mocked(getPlatformOrganization).mockResolvedValue(baseOrg)
+    vi.mocked(cancelPlatformSubscriptionPayment).mockResolvedValue({
+      payment: cancelledLatest,
+      organization: {
+        ...baseOrg,
+        subscriptionPayments: [alreadyCancelled, cancelledLatest, olderActive],
+      },
+    })
+
+    renderPlatform(['/platform/organizations/org-3'])
+
+    // Cancelled payment shows reason
+    expect(await screen.findByText(/Wrong customer account/i)).toBeInTheDocument()
+
+    // Only ONE "Cancel payment" button is rendered (for the latest uncancelled payment)
+    const cancelButtons = screen.getAllByRole('button', { name: /cancel payment/i })
+    expect(cancelButtons).toHaveLength(1)
+
+    await userEvent.click(cancelButtons[0])
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    // Empty reason is rejected client-side
+    await userEvent.click(screen.getByRole('button', { name: /confirm cancellation/i }))
+    expect(screen.getByText(/reason must be between 1 and 500 characters/i)).toBeInTheDocument()
+
+    await userEvent.type(screen.getByLabelText(/reason/i), 'Duplicate entry')
+    await userEvent.click(screen.getByRole('button', { name: /confirm cancellation/i }))
+
+    await waitFor(() =>
+      expect(cancelPlatformSubscriptionPayment).toHaveBeenCalledWith(
+        'org-3',
+        'pay-latest',
+        'Duplicate entry',
+      ),
+    )
+    expect(await screen.findByText(/Duplicate entry/i)).toBeInTheDocument()
   })
 })
