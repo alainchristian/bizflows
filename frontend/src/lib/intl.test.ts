@@ -4,11 +4,13 @@ import {
   CURRENCY_OPTIONS,
   formatAmountInput,
   formatMoney,
+  formatRateInput,
   formatTotalsByCurrency,
   getCurrencyDecimals,
   isSupportedCurrencyCode,
   isValidCountryCode,
   parseAmountToMinor,
+  parseRateToBasisPoints,
 } from './intl.ts'
 
 describe('frontend intl reference & money utilities', () => {
@@ -60,5 +62,50 @@ describe('frontend intl reference & money utilities', () => {
     expect(formatted).toContain('5,000 JPY')
     expect(formatted).toContain('150.00 USD')
     expect(formatTotalsByCurrency([], () => 'USD', () => 0)).toBe('—')
+  })
+
+  it('R1: parses and formats amounts and rates strictly using locale decimal & group separators (en-US, de-DE, fr-FR) without silently deleting commas', () => {
+    // de-DE: decimal is ',', group is '.'
+    expect(parseAmountToMinor('12,50', 'EUR', { locale: 'de-DE' })).toBe(1250)
+    expect(parseAmountToMinor('9,00', 'EUR', { locale: 'de-DE' })).toBe(900)
+    expect(parseAmountToMinor('0,5', 'EUR', { locale: 'de-DE' })).toBe(50)
+    expect(parseAmountToMinor('1.234,56', 'EUR', { locale: 'de-DE' })).toBe(123456)
+    expect(parseAmountToMinor('10.000', 'JPY', { locale: 'de-DE' })).toBe(1_000_000)
+    expect(formatAmountInput(1250, 'EUR', 'de-DE')).toBe('12,50')
+    expect(formatAmountInput(1_000_000, 'JPY', 'de-DE')).toBe('10000')
+    // Ambiguous / wrong-locale separator in de-DE MUST be refused, never silently stripped
+    expect(() => parseAmountToMinor('12.50', 'EUR', { locale: 'de-DE' })).toThrow()
+    expect(() => parseAmountToMinor('0.5', 'EUR', { locale: 'de-DE' })).toThrow()
+    expect(() => parseAmountToMinor('10,50', 'JPY', { locale: 'de-DE' })).toThrow()
+
+    // fr-FR: decimal is ',', group is space / NBSP / narrow NBSP
+    expect(parseAmountToMinor('12,50', 'EUR', { locale: 'fr-FR' })).toBe(1250)
+    expect(parseAmountToMinor('0,5', 'EUR', { locale: 'fr-FR' })).toBe(50)
+    expect(parseAmountToMinor('1 234,56', 'EUR', { locale: 'fr-FR' })).toBe(123456)
+    expect(parseAmountToMinor('1\u202f234,56', 'EUR', { locale: 'fr-FR' })).toBe(123456)
+    expect(parseAmountToMinor('10 000', 'JPY', { locale: 'fr-FR' })).toBe(1_000_000)
+    expect(formatAmountInput(1250, 'EUR', 'fr-FR')).toBe('12,50')
+    expect(() => parseAmountToMinor('12.50', 'EUR', { locale: 'fr-FR' })).toThrow()
+    expect(() => parseAmountToMinor('1 23,50', 'EUR', { locale: 'fr-FR' })).toThrow()
+
+    // en-US: decimal is '.', group is ','
+    expect(parseAmountToMinor('12.50', 'USD', { locale: 'en-US' })).toBe(1250)
+    expect(parseAmountToMinor('0.5', 'USD', { locale: 'en-US' })).toBe(50)
+    expect(parseAmountToMinor('1,234.56', 'USD', { locale: 'en-US' })).toBe(123456)
+    expect(parseAmountToMinor('10,000', 'JPY', { locale: 'en-US' })).toBe(1_000_000)
+    expect(formatAmountInput(1250, 'USD', 'en-US')).toBe('12.50')
+    // Typing German/French comma decimal in en-US MUST be refused, NEVER turned into 1250.00!
+    expect(() => parseAmountToMinor('12,50', 'USD', { locale: 'en-US' })).toThrow()
+    expect(() => parseAmountToMinor('0,5', 'USD', { locale: 'en-US' })).toThrow()
+
+    // Tax rate inputs use the exact same locale rules
+    expect(parseRateToBasisPoints('18,5', 'de-DE')).toBe(1850)
+    expect(parseRateToBasisPoints('18,5', 'fr-FR')).toBe(1850)
+    expect(parseRateToBasisPoints('18.5', 'en-US')).toBe(1850)
+    expect(formatRateInput(1850, 'de-DE')).toBe('18,50')
+    expect(formatRateInput(1850, 'fr-FR')).toBe('18,50')
+    expect(formatRateInput(1850, 'en-US')).toBe('18.50')
+    expect(() => parseRateToBasisPoints('18,5', 'en-US')).toThrow()
+    expect(() => parseRateToBasisPoints('18.5', 'de-DE')).toThrow()
   })
 })

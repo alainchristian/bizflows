@@ -44,12 +44,7 @@ const STATUS_TONE: Record<InvoiceStatus, StatusTone> = {
 }
 
 const creditNoteFormSchema = z.object({
-  amount: z
-    .string()
-    .min(1, 'Required')
-    .refine((value) => !Number.isNaN(Number(value)) && Number(value) > 0, {
-      message: 'Enter a valid, positive amount',
-    }),
+  amount: z.string().min(1, 'Required'),
   reason: z.string().min(1, 'Reason is required'),
 })
 type CreditNoteFormValues = z.infer<typeof creditNoteFormSchema>

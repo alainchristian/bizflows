@@ -10,20 +10,23 @@ export type BillingCurrency = string
 export function formatBillingMoney(
   minorUnits: number | null | undefined,
   currency: BillingCurrency,
+  locale?: string,
 ): string {
-  return formatMoney(minorUnits, currency, 'Price not set')
+  return formatMoney(minorUnits, currency, 'Price not set', locale)
 }
 
 export function minorToBillingInput(
   minorUnits: number | null | undefined,
   currency: BillingCurrency,
+  locale?: string,
 ): string {
-  return formatAmountInput(minorUnits, currency)
+  return formatAmountInput(minorUnits, currency, locale)
 }
 
 export function parseBillingInputToMinor(
   raw: string,
   currency: BillingCurrency,
+  locale?: string,
 ): number | null {
-  return parseAmountToMinor(raw, currency)
+  return parseAmountToMinor(raw, currency, { locale })
 }

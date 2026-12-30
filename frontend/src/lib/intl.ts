@@ -111,6 +111,18 @@ export function isValidIanaTimezone(tz: string): boolean {
   }
 }
 
+export interface LocaleNumberSeparators {
+  decimal: string
+  group: string
+}
+
+export function getLocaleNumberSeparators(locale?: string): LocaleNumberSeparators {
+  const parts = new Intl.NumberFormat(locale).formatToParts(12345.6)
+  const decimal = parts.find((p) => p.type === 'decimal')?.value ?? '.'
+  const group = parts.find((p) => p.type === 'group')?.value ?? ','
+  return { decimal, group }
+}
+
 /**
  * Formats an integer hundredths amount using the currency's own decimal places
  * and the user's browser locale (never hardcoded `en-US`).
@@ -119,6 +131,7 @@ export function formatMoney(
   minorUnits: number | null | undefined,
   currencyCode: string,
   emptyLabel = '—',
+  locale?: string,
 ): string {
   if (minorUnits === null || minorUnits === undefined) {
     return emptyLabel
@@ -132,14 +145,14 @@ export function formatMoney(
   const sign = isNegative && absMinor > 0 ? '-' : ''
 
   if (decimals === 0 && frac === 0) {
-    const formattedWhole = new Intl.NumberFormat(undefined, {
+    const formattedWhole = new Intl.NumberFormat(locale, {
       maximumFractionDigits: 0,
     }).format(whole)
     return code ? `${sign}${formattedWhole} ${code}` : `${sign}${formattedWhole}`
   }
 
   const major = absMinor / 100
-  const formatted = new Intl.NumberFormat(undefined, {
+  const formatted = new Intl.NumberFormat(locale, {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(major)
@@ -147,12 +160,14 @@ export function formatMoney(
 }
 
 /**
- * Formats an integer hundredths amount as an editable input value (no grouping
- * separators, respecting the currency's own decimal places).
+ * Formats an integer hundredths amount as an editable input value using the
+ * active locale's decimal separator (no grouping separators, respecting the
+ * currency's own decimal places).
  */
 export function formatAmountInput(
   minorUnits: number | null | undefined,
   currencyCode: string,
+  locale?: string,
 ): string {
   if (minorUnits === null || minorUnits === undefined) {
     return ''
@@ -163,50 +178,150 @@ export function formatAmountInput(
   if (decimals === 0 && frac === 0) {
     return String(Math.trunc(minorUnits / 100))
   }
-  return (minorUnits / 100).toFixed(2)
+  const { decimal } = getLocaleNumberSeparators(locale)
+  const fixed = (minorUnits / 100).toFixed(2)
+  return decimal === '.' ? fixed : fixed.replace('.', decimal)
 }
 
 const MAX_SAFE_HUNDREDTHS = 90_000_000_000_000_00 // 900 trillion major units (fits JS safe int & PG bigint)
 
 /**
+ * Parses a localized non-negative decimal string strictly using the active
+ * locale's decimal and group separators. Never silently deletes separators.
+ * Returns `{ whole, fracHundredths }` or `null` when empty.
+ */
+function parseLocalizedDecimalToHundredths(
+  raw: string,
+  options: {
+    allowDecimals: boolean
+    label: string
+    locale?: string
+  },
+): number | null {
+  const trimmed = raw.trim()
+  if (trimmed === '') {
+    return null
+  }
+  const { decimal, group } = getLocaleNumberSeparators(options.locale)
+  const groupIsSpace = /^\s$/.test(group)
+
+  const decParts = trimmed.split(decimal)
+  if (decParts.length > 2) {
+    throw new Error(`${options.label} is not a valid number.`)
+  }
+  const [intRaw, fracRaw] = decParts
+
+  if (fracRaw !== undefined) {
+    if (!options.allowDecimals) {
+      throw new Error(`${options.label} does not use decimals; enter a whole number.`)
+    }
+    if (!/^\d{1,2}$/.test(fracRaw)) {
+      throw new Error(
+        `${options.label} must be a non-negative number with up to 2 decimal places.`,
+      )
+    }
+  }
+
+  let digitsOnlyInt: string
+  if (groupIsSpace) {
+    if (/[ \u00A0\u202F]/.test(intRaw)) {
+      const chunks = intRaw.split(/[ \u00A0\u202F]/)
+      if (
+        chunks.length < 2 ||
+        !/^\d{1,3}$/.test(chunks[0]) ||
+        !chunks.slice(1).every((c) => /^\d{3}$/.test(c))
+      ) {
+        throw new Error(`${options.label} is not a valid number.`)
+      }
+      digitsOnlyInt = chunks.join('')
+    } else {
+      if (!/^\d+$/.test(intRaw)) {
+        throw new Error(
+          options.allowDecimals
+            ? `${options.label} must be a non-negative number with up to 2 decimal places.`
+            : `${options.label} does not use decimals; enter a whole number.`,
+        )
+      }
+      digitsOnlyInt = intRaw
+    }
+  } else if (group && intRaw.includes(group)) {
+    const chunks = intRaw.split(group)
+    if (
+      chunks.length < 2 ||
+      !/^\d{1,3}$/.test(chunks[0]) ||
+      !chunks.slice(1).every((c) => /^\d{3}$/.test(c))
+    ) {
+      throw new Error(`${options.label} is not a valid number.`)
+    }
+    digitsOnlyInt = chunks.join('')
+  } else {
+    if (!/^\d+$/.test(intRaw)) {
+      throw new Error(
+        options.allowDecimals
+          ? `${options.label} must be a non-negative number with up to 2 decimal places.`
+          : `${options.label} does not use decimals; enter a whole number.`,
+      )
+    }
+    digitsOnlyInt = intRaw
+  }
+
+  const whole = Number(digitsOnlyInt)
+  const frac = fracRaw !== undefined ? Number(fracRaw.padEnd(2, '0')) : 0
+  return whole * 100 + frac
+}
+
+/**
  * Parses a user-entered amount string into integer hundredths, enforcing the
- * currency's own decimal places (0-decimal currencies accept whole numbers only).
- * Returns `null` when empty.
+ * currency's own decimal places and the active browser locale's decimal and
+ * group separators. Never silently deletes separators. Returns `null` when empty.
  */
 export function parseAmountToMinor(
   raw: string,
   currencyCode: string,
-  options?: { maxMinor?: number },
+  options?: { maxMinor?: number; locale?: string },
 ): number | null {
-  const trimmed = raw.trim().replace(/,/g, '')
-  if (trimmed === '') {
-    return null
-  }
   const code = currencyCode.trim().toUpperCase()
   const decimals = getCurrencyDecimals(code)
   const maxMinor = options?.maxMinor ?? MAX_SAFE_HUNDREDTHS
 
-  if (decimals === 0) {
-    if (!/^\d+$/.test(trimmed)) {
-      throw new Error(`${code || 'This currency'} does not use decimals; enter a whole number.`)
-    }
-    const whole = Number(trimmed)
-    const minor = whole * 100
-    if (!Number.isSafeInteger(minor) || minor > maxMinor) {
-      throw new Error(`${code || 'Amount'} is out of range.`)
-    }
-    return minor
+  const minor = parseLocalizedDecimalToHundredths(raw, {
+    allowDecimals: decimals > 0,
+    label: code || 'Amount',
+    locale: options?.locale,
+  })
+  if (minor === null) {
+    return null
   }
-
-  if (!/^\d+(\.\d{1,2})?$/.test(trimmed)) {
-    throw new Error(`${code || 'Amount'} must be a non-negative number with up to 2 decimal places.`)
-  }
-  const [wholePart, fracPart = ''] = trimmed.split('.')
-  const minor = Number(wholePart) * 100 + Number(fracPart.padEnd(2, '0'))
   if (!Number.isSafeInteger(minor) || minor > maxMinor) {
     throw new Error(`${code || 'Amount'} is out of range.`)
   }
   return minor
+}
+
+/**
+ * Formats integer basis points (e.g. 1850 -> "18.50" in en-US, "18,50" in de-DE/fr-FR)
+ * using the active locale's decimal separator.
+ */
+export function formatRateInput(basisPoints: number, locale?: string): string {
+  const { decimal } = getLocaleNumberSeparators(locale)
+  const fixed = (basisPoints / 100).toFixed(2)
+  return decimal === '.' ? fixed : fixed.replace('.', decimal)
+}
+
+/**
+ * Parses a localized percentage rate string (0 to 100, up to 2 decimal places)
+ * into integer basis points (0 to 10000).
+ */
+export function parseRateToBasisPoints(raw: string, locale?: string): number {
+  const bp = parseLocalizedDecimalToHundredths(raw, {
+    allowDecimals: true,
+    label: 'Rate',
+    locale,
+  })
+  if (bp === null || bp < 0 || bp > 10_000) {
+    throw new Error('Enter a rate between 0 and 100')
+  }
+  return bp
 }
 
 /**
