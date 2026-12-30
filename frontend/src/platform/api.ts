@@ -321,3 +321,39 @@ export function cancelPlatformSubscriptionPayment(
     auth: true,
   })
 }
+
+export interface PlatformOverviewRevenueMonth {
+  month: string
+  totalsByCurrency: Record<string, { amount: number; paymentCount: number }>
+}
+
+export interface PlatformOverviewExpiringBusiness {
+  organizationId: string
+  organizationName: string
+  status: OrganizationStatusValue
+  subscriptionState: PlatformSubscriptionState
+  planCode: PlatformPlanCode
+  endingKind: 'trial' | 'paid'
+  endsAt: string
+}
+
+export interface PlatformOverviewResponse {
+  businesses: {
+    total: number
+    suspended: number
+    bySubscriptionState: Record<PlatformSubscriptionState, number>
+    byPlan: Record<PlatformPlanCode, number>
+  }
+  revenueLast12MonthsUtc: {
+    currencies: string[]
+    months: PlatformOverviewRevenueMonth[]
+  }
+  expiringNext14Days: PlatformOverviewExpiringBusiness[]
+}
+
+export function getPlatformOverview() {
+  return platformApiRequest<PlatformOverviewResponse>('/platform/overview', {
+    method: 'GET',
+    auth: true,
+  })
+}

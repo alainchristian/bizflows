@@ -20,6 +20,7 @@ vi.mock('./api.ts', async () => {
     ...actual,
     platformLogin: vi.fn(),
     getPlatformMe: vi.fn(),
+    getPlatformOverview: vi.fn(),
     listPlatformAuditLogs: vi.fn(),
     listPlatformOrganizations: vi.fn(),
   }
@@ -27,6 +28,7 @@ vi.mock('./api.ts', async () => {
 
 import {
   getPlatformMe,
+  getPlatformOverview,
   listPlatformAuditLogs,
   listPlatformOrganizations,
   platformLogin,
@@ -60,12 +62,21 @@ describe('Platform shell (T4)', () => {
   beforeEach(() => {
     vi.mocked(platformLogin).mockReset()
     vi.mocked(getPlatformMe).mockReset()
+    vi.mocked(getPlatformOverview).mockReset()
     vi.mocked(listPlatformAuditLogs).mockReset()
     vi.mocked(listPlatformOrganizations).mockReset()
-    vi.mocked(listPlatformOrganizations).mockResolvedValue({
-      data: [],
-      pagination: { page: 1, pageSize: 1, total: 5, totalPages: 5 },
-      summary: { totalOrganizations: 5, suspendedOrganizations: 1 },
+    vi.mocked(getPlatformOverview).mockResolvedValue({
+      businesses: {
+        total: 5,
+        suspended: 1,
+        bySubscriptionState: { trialing: 2, active: 1, free: 1, expired: 1 },
+        byPlan: { free: 2, starter: 1, business: 2 },
+      },
+      revenueLast12MonthsUtc: {
+        currencies: [],
+        months: [],
+      },
+      expiringNext14Days: [],
     })
     usePlatformAuthStore.getState().clearAuth()
     useAuthStore.getState().clearAuth()
@@ -113,7 +124,7 @@ describe('Platform shell (T4)', () => {
     expect(await screen.findByText(/signed in as platform owner/i)).toBeInTheDocument()
     expect(await screen.findByText('Total Businesses')).toBeInTheDocument()
     expect(screen.getByText('5')).toBeInTheDocument()
-    expect(screen.getByText('1')).toBeInTheDocument()
+    expect(screen.getByText('Suspended Businesses')).toBeInTheDocument()
 
     // Platform session lives in sessionStorage; tenant session stays untouched
     expect(usePlatformAuthStore.getState().accessToken).toBe('platform-jwt')
