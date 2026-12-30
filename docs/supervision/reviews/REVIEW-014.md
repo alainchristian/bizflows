@@ -27,3 +27,18 @@ Add `PUBLIC_SHARE_THROTTLE_TTL_MS` and `PUBLIC_SHARE_THROTTLE_LIMIT` to `backend
 
 ## Gemini: what to do
 Fix G1 to G4 on `supervision/014`, add a section "Rework 1" to `docs/supervision/reports/REPORT-014.md`, run backend lint and tsc and frontend lint, test and build, push, and stop. Do not merge.
+
+---
+
+## Re-review of Rework 1 (head `52fbf80`)
+
+**Verdict: ACCEPTED.** G1 to G4 are fixed.
+
+- Frontend lint (no errors), 153 tests three times, build. Backend code is unchanged, so the results above stand.
+- G1, browser: "Copied" only after a real copy; with no clipboard or a refused write, a message appears and the link is selected.
+- G2: no "Share link" button while a link is shown.
+- G3: a visitor with no saved app theme follows the phone, including a live change; the app's saved choice is not changed.
+- G4: settings documented.
+
+## Noted, not required
+On a light device, a visitor who has set the BizFlow app to dark still sees the public page in dark (readable). The app's outer theme keeps its `dark` class around the page. Customers are not affected. Fix when this page is next changed.
