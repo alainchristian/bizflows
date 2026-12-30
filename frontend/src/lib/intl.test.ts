@@ -133,4 +133,27 @@ describe('frontend intl reference & money utilities', () => {
     expect(() => parseRateToBasisPoints('18,5', 'en-US')).toThrow()
     expect(() => parseRateToBasisPoints('18.5', 'de-DE')).toThrow()
   })
+
+  it('K3: accepts ar-EG/fa-IR dot or Arabic decimal mark, de-CH apostrophe grouping, and en-IN 2-2-3 grouping while refusing ambiguous input', () => {
+    // ar-EG & fa-IR: decimal is '٫' (\u066B); accept both '٫' and '.'
+    expect(parseAmountToMinor('12\u066B50', 'EGP', { locale: 'ar-EG' })).toBe(1250)
+    expect(parseAmountToMinor('12.50', 'EGP', { locale: 'ar-EG' })).toBe(1250)
+    expect(parseAmountToMinor('12\u066B50', 'USD', { locale: 'fa-IR' })).toBe(1250)
+    expect(parseAmountToMinor('12.50', 'USD', { locale: 'fa-IR' })).toBe(1250)
+    expect(() => parseAmountToMinor('12,50', 'EGP', { locale: 'ar-EG' })).toThrow()
+    expect(() => parseAmountToMinor('12.50\u066B1', 'EGP', { locale: 'ar-EG' })).toThrow()
+
+    // de-CH: apostrophe grouping (' or ’)
+    expect(parseAmountToMinor('1\u2019234.50', 'CHF', { locale: 'de-CH' })).toBe(123450)
+    expect(parseAmountToMinor("1'234.50", 'CHF', { locale: 'de-CH' })).toBe(123450)
+    expect(() => parseAmountToMinor('12,50', 'CHF', { locale: 'de-CH' })).toThrow()
+    expect(() => parseAmountToMinor('1\u201923.50', 'CHF', { locale: 'de-CH' })).toThrow()
+
+    // en-IN: Indian 2-2-3 grouping (e.g. 1,00,000 and 12,34,567.89)
+    expect(parseAmountToMinor('1,00,000', 'INR', { locale: 'en-IN' })).toBe(10_000_000)
+    expect(parseAmountToMinor('12,34,567.89', 'INR', { locale: 'en-IN' })).toBe(123_456_789)
+    expect(parseAmountToMinor('1,00,000', 'JPY', { locale: 'en-IN' })).toBe(10_000_000)
+    expect(() => parseAmountToMinor('12,50', 'INR', { locale: 'en-IN' })).toThrow()
+    expect(() => parseAmountToMinor('1,23,45', 'INR', { locale: 'en-IN' })).toThrow()
+  })
 })

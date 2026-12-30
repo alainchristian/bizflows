@@ -150,13 +150,19 @@ export function isValidIanaTimezone(tz: string): boolean {
 export interface LocaleNumberSeparators {
   decimal: string
   group: string
+  primaryGroupSize: number
+  secondaryGroupSize: number
 }
 
 export function getLocaleNumberSeparators(locale?: string): LocaleNumberSeparators {
-  const parts = new Intl.NumberFormat(locale).formatToParts(12345.6)
+  const parts = new Intl.NumberFormat(locale).formatToParts(1234567.89)
   const decimal = parts.find((p) => p.type === 'decimal')?.value ?? '.'
   const group = parts.find((p) => p.type === 'group')?.value ?? ','
-  return { decimal, group }
+  const intLengths = parts.filter((p) => p.type === 'integer').map((p) => p.value.length)
+  const primaryGroupSize = intLengths.length >= 1 ? intLengths[intLengths.length - 1] : 3
+  const secondaryGroupSize =
+    intLengths.length >= 2 ? intLengths[intLengths.length - 2] : primaryGroupSize
+  return { decimal, group, primaryGroupSize, secondaryGroupSize }
 }
 
 /**
@@ -221,10 +227,49 @@ export function formatAmountInput(
 
 const MAX_SAFE_HUNDREDTHS = 90_000_000_000_000_00 // 900 trillion major units (fits JS safe int & PG bigint)
 
+function escapeRegexChar(ch: string): string {
+  return ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function isValidGroupedIntegerChunks(
+  chunks: string[],
+  primaryGroupSize: number,
+  secondaryGroupSize: number,
+): boolean {
+  if (chunks.length < 2) return false
+  if (!chunks.every((c) => /^\d+$/.test(c))) return false
+
+  const last = chunks[chunks.length - 1]
+  const middle = chunks.slice(1, -1)
+  const first = chunks[0]
+
+  const matchesLocaleGrouping =
+    last.length === primaryGroupSize &&
+    middle.every((c) => c.length === secondaryGroupSize) &&
+    first.length >= 1 &&
+    first.length <= secondaryGroupSize
+
+  const matchesStandard3Grouping =
+    last.length === 3 &&
+    middle.every((c) => c.length === 3) &&
+    first.length >= 1 &&
+    first.length <= 3
+
+  return matchesLocaleGrouping || matchesStandard3Grouping
+}
+
 /**
  * Parses a localized non-negative decimal string strictly using the active
  * locale's decimal and group separators. Never silently deletes separators.
- * Returns `{ whole, fracHundredths }` or `null` when empty.
+ *
+ * Locale accommodations (without introducing ambiguity):
+ * - When the locale's decimal mark is `٫` (e.g. `ar-EG`, `fa-IR`), `.` is also
+ *   accepted as the decimal mark (their group separator is `٬`, never `.`).
+ * - When the locale's group separator is an apostrophe (`'` or `’`, e.g. `de-CH`),
+ *   both `'` and `’` are accepted.
+ * - When the locale's group separator is whitespace (e.g. `fr-FR`), ASCII space,
+ *   NBSP, and narrow NBSP are accepted.
+ * - Supports non-3-digit secondary grouping (e.g. `en-IN` `1,00,000`).
  */
 function parseLocalizedDecimalToHundredths(
   raw: string,
@@ -238,14 +283,25 @@ function parseLocalizedDecimalToHundredths(
   if (trimmed === '') {
     return null
   }
-  const { decimal, group } = getLocaleNumberSeparators(options.locale)
-  const groupIsSpace = /^\s$/.test(group)
+  const { decimal, group, primaryGroupSize, secondaryGroupSize } = getLocaleNumberSeparators(
+    options.locale,
+  )
 
-  const decParts = trimmed.split(decimal)
-  if (decParts.length > 2) {
+  // Determine accepted decimal characters
+  const decimalChars = decimal === '\u066B' ? ['\u066B', '.'] : [decimal]
+  const decimalRegex = new RegExp(`[${decimalChars.map(escapeRegexChar).join('')}]`, 'g')
+  const decimalMatches = trimmed.match(decimalRegex)
+  if (decimalMatches && decimalMatches.length > 1) {
     throw new Error(`${options.label} is not a valid number.`)
   }
-  const [intRaw, fracRaw] = decParts
+
+  let intRaw = trimmed
+  let fracRaw: string | undefined
+  if (decimalMatches && decimalMatches.length === 1) {
+    const idx = trimmed.indexOf(decimalMatches[0])
+    intRaw = trimmed.slice(0, idx)
+    fracRaw = trimmed.slice(idx + 1)
+  }
 
   if (fracRaw !== undefined) {
     if (!options.allowDecimals) {
@@ -258,35 +314,20 @@ function parseLocalizedDecimalToHundredths(
     }
   }
 
+  // Determine accepted group separator regex
+  let groupRegex: RegExp | null = null
+  if (/^\s$/.test(group)) {
+    groupRegex = /[ \u00A0\u202F]/
+  } else if (group === "'" || group === '\u2019') {
+    groupRegex = /['\u2019]/
+  } else if (group) {
+    groupRegex = new RegExp(escapeRegexChar(group))
+  }
+
   let digitsOnlyInt: string
-  if (groupIsSpace) {
-    if (/[ \u00A0\u202F]/.test(intRaw)) {
-      const chunks = intRaw.split(/[ \u00A0\u202F]/)
-      if (
-        chunks.length < 2 ||
-        !/^\d{1,3}$/.test(chunks[0]) ||
-        !chunks.slice(1).every((c) => /^\d{3}$/.test(c))
-      ) {
-        throw new Error(`${options.label} is not a valid number.`)
-      }
-      digitsOnlyInt = chunks.join('')
-    } else {
-      if (!/^\d+$/.test(intRaw)) {
-        throw new Error(
-          options.allowDecimals
-            ? `${options.label} must be a non-negative number with up to 2 decimal places.`
-            : `${options.label} does not use decimals; enter a whole number.`,
-        )
-      }
-      digitsOnlyInt = intRaw
-    }
-  } else if (group && intRaw.includes(group)) {
-    const chunks = intRaw.split(group)
-    if (
-      chunks.length < 2 ||
-      !/^\d{1,3}$/.test(chunks[0]) ||
-      !chunks.slice(1).every((c) => /^\d{3}$/.test(c))
-    ) {
+  if (groupRegex && groupRegex.test(intRaw)) {
+    const chunks = intRaw.split(groupRegex)
+    if (!isValidGroupedIntegerChunks(chunks, primaryGroupSize, secondaryGroupSize)) {
       throw new Error(`${options.label} is not a valid number.`)
     }
     digitsOnlyInt = chunks.join('')
