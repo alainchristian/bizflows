@@ -304,6 +304,22 @@ describe('Customer accepts or declines a quotation from share link (INSTRUCTION-
       { responderName: 'Alice\nSmith' },
       { responderName: '\tAlice' },
       { responderName: 'Alice\x1b[31m' },
+      // REVIEW-015 G1: invisible Unicode spaces, <2 letters/numbers, bidi controls, C1 controls
+      { responderName: '\u00A0\u00A0\u00A0' },
+      { responderName: '\u200B\u200B\u200B' },
+      { responderName: '\u3000\u3000' },
+      { responderName: '---' },
+      { responderName: 'A\u00A0\u3000' },
+      { responderName: 'Alice\u202E' },
+      { responderName: 'Alice\u202A' },
+      { responderName: 'Alice\u2066' },
+      { responderName: 'Alice\u2069' },
+      { responderName: 'Alice\u0080' },
+      { responderName: 'Alice\u0085' },
+      { responderName: 'Alice\u009F' },
+      // REVIEW-015 G2: unpaired surrogates (must return 400, never 500)
+      { responderName: 'ab\ud800' },
+      { responderName: 'ab\udfff' },
     ];
     for (const payload of badPayloads) {
       const res = await request(app.getHttpServer())
@@ -318,6 +334,12 @@ describe('Customer accepts or declines a quotation from share link (INSTRUCTION-
       { responderName: 'Valid Name', reason: 'Bad\u0000reason' },
       { responderName: 'Valid Name', reason: 'Line1\nLine2' },
       { responderName: 'Valid Name', reason: 'Bell\x07char' },
+      // REVIEW-015 G1 & G2 in reason
+      { responderName: 'Valid Name', reason: 'bidi\u202Etext' },
+      { responderName: 'Valid Name', reason: 'bidi\u2066text' },
+      { responderName: 'Valid Name', reason: 'c1\u0085text' },
+      { responderName: 'Valid Name', reason: 'x\ud800' },
+      { responderName: 'Valid Name', reason: 'x\udfff' },
     ];
     for (const payload of badDeclinePayloads) {
       const res = await request(app.getHttpServer())
@@ -326,6 +348,28 @@ describe('Customer accepts or declines a quotation from share link (INSTRUCTION-
         .expect(400);
       assertPublicHeaders(res);
     }
+
+    // Quotation must still be 'sent' after all rejected inputs
+    const stillSent = await request(app.getHttpServer())
+      .get(`/api/v1/public/documents/${token}`)
+      .expect(200);
+    expect(stillSent.body.status).toBe('sent');
+    expect(stillSent.body.canRespond).toBe(true);
+
+    // REVIEW-015 G1: two-character non-Latin name is accepted (with surrounding Unicode spaces trimmed)
+    const nonLatinRes = await request(app.getHttpServer())
+      .post(`/api/v1/public/documents/${token}/accept`)
+      .send({ responderName: '\u3000李明\u00A0' })
+      .expect(200);
+    expect(nonLatinRes.body.status).toBe('accepted');
+
+    // REVIEW-015 G1: U+200C (ZWNJ) inside a name is preserved and accepted
+    const zwnjQ = await createIssuedQuotationWithLink(org, item.id, customer.id);
+    const zwnjRes = await request(app.getHttpServer())
+      .post(`/api/v1/public/documents/${zwnjQ.token}/accept`)
+      .send({ responderName: 'می\u200Cر' })
+      .expect(200);
+    expect(zwnjRes.body.status).toBe('accepted');
   });
 
   it('enforces 409 for draft, past validUntil, read-only org, and invoice tokens; accepts validUntil today in business timezone differing from UTC; returns identical 404 for suspended/unknown/switched-off', async () => {

@@ -20,6 +20,9 @@ function getStatusDisplay(doc: PublicDocument): { label: string; tone: StatusTon
   if (doc.status === 'void') {
     return { label: 'Cancelled', tone: 'neutral' }
   }
+  if (doc.status === 'rejected') {
+    return { label: 'Declined', tone: 'danger' }
+  }
   const label = formatReportLabel(doc.status)
   switch (doc.status) {
     case 'sent':
@@ -31,19 +34,44 @@ function getStatusDisplay(doc: PublicDocument): { label: string; tone: StatusTon
     case 'accepted':
       return { label, tone: 'success' }
     case 'overdue':
-    case 'rejected':
       return { label, tone: 'danger' }
     default:
       return { label, tone: 'neutral' }
   }
 }
 
-function hasControlChars(value: string): boolean {
+const EDGE_UNICODE_SPACES_RE = /^[\p{Zs}\u200B\uFEFF]+|[\p{Zs}\u200B\uFEFF]+$/gu
+const LETTER_OR_NUMBER_RE = /[\p{L}\p{N}]/gu
+
+function trimUnicodeSpaces(value: string): string {
+  return value.replace(EDGE_UNICODE_SPACES_RE, '')
+}
+
+function hasForbiddenPlainTextChars(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i)
-    if (code <= 0x1f || code === 0x7f) return true
+    if (
+      code <= 0x1f ||
+      code === 0x7f ||
+      (code >= 0x80 && code <= 0x9f) ||
+      (code >= 0x202a && code <= 0x202e) ||
+      (code >= 0x2066 && code <= 0x2069)
+    ) {
+      return true
+    }
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0
+      if (next < 0xdc00 || next > 0xdfff) return true
+      i += 1
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true
+    }
   }
   return false
+}
+
+function hasAtLeastTwoLettersOrNumbers(value: string): boolean {
+  return (value.match(LETTER_OR_NUMBER_RE)?.length ?? 0) >= 2
 }
 
 export function PublicDocumentPage() {
@@ -56,6 +84,7 @@ export function PublicDocumentPage() {
   const [declineReason, setDeclineReason] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
   const [conflictMessage, setConflictMessage] = useState<string | null>(null)
+  const [notFoundAfterSubmit, setNotFoundAfterSubmit] = useState(false)
 
   useEffect(() => {
     const root = document.documentElement
@@ -122,7 +151,11 @@ export function PublicDocumentPage() {
       setConflictMessage(null)
     },
     onError: (err) => {
-      if (err instanceof ApiError && err.status === 409) {
+      if (err instanceof ApiError && err.status === 404) {
+        setDialogAction(null)
+        setFormError(null)
+        setNotFoundAfterSubmit(true)
+      } else if (err instanceof ApiError && err.status === 409) {
         setDialogAction(null)
         setFormError(null)
         setConflictMessage(err.message || 'This quotation could not be answered.')
@@ -147,23 +180,27 @@ export function PublicDocumentPage() {
     e.preventDefault()
     if (!dialogAction || respondMutation.isPending) return
 
-    const trimmedName = responderName.replace(/^ +| +$/g, '')
-    if (trimmedName.length < 2 || trimmedName.length > 100) {
-      setFormError('Please enter your name (2 to 100 characters).')
+    const trimmedName = trimUnicodeSpaces(responderName)
+    if (
+      trimmedName.length < 2 ||
+      trimmedName.length > 100 ||
+      !hasAtLeastTwoLettersOrNumbers(trimmedName)
+    ) {
+      setFormError('Please enter your name (at least 2 letters or numbers, up to 100 characters).')
       return
     }
-    if (hasControlChars(trimmedName)) {
+    if (hasForbiddenPlainTextChars(trimmedName)) {
       setFormError('Your name must contain plain text only.')
       return
     }
 
-    const trimmedReason = declineReason.replace(/^ +| +$/g, '')
+    const trimmedReason = trimUnicodeSpaces(declineReason)
     if (dialogAction === 'decline') {
       if (trimmedReason.length > 500) {
         setFormError('Reason must be 500 characters or fewer.')
         return
       }
-      if (trimmedReason.length > 0 && hasControlChars(trimmedReason)) {
+      if (trimmedReason.length > 0 && hasForbiddenPlainTextChars(trimmedReason)) {
         setFormError('Reason must contain plain text only.')
         return
       }
@@ -200,8 +237,8 @@ export function PublicDocumentPage() {
     )
   }
 
-  if (error || !doc) {
-    const isRateLimited = error instanceof ApiError && error.status === 429
+  if (notFoundAfterSubmit || error || !doc) {
+    const isRateLimited = !notFoundAfterSubmit && error instanceof ApiError && error.status === 429
     return renderShell(
       <div className="bf-card p-6 sm:p-8">
         <h1 className="text-lg font-semibold text-[var(--bf-text)]">

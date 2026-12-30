@@ -184,3 +184,96 @@ Found 5 warnings and 0 errors.
 
 ✓ built in 2.70s
 ```
+
+---
+
+## Rework 1 (REVIEW-015 G1–G4)
+
+### Changes
+- **G1 & G2 — Unicode name/reason validation & unpaired surrogate rejection** (`backend/src/document-sharing/dto/respond-public-quotation.dto.ts`, `frontend/src/pages/public/PublicDocumentPage.tsx`):
+  - Trims all Unicode space separators (`\p{Zs}`), `U+200B`, and `U+FEFF` at the edges without stripping ASCII controls prior to validation.
+  - Requires `responderName` to contain at least two letters or numbers in any script (`[\p{L}\p{N}]`), rejecting invisible/punctuation-only names with `400` on both server and screen.
+  - Rejects ASCII C0 controls (`U+0000`–`U+001F`), DEL (`U+007F`), C1 controls (`U+0080`–`U+009F`), bidirectional override/isolate controls (`U+202A`–`U+202E`, `U+2066`–`U+2069`), and unpaired UTF-16 surrogates (`U+D800`–`U+DFFF` not forming a valid pair) in both `responderName` and `reason` with `400` (never `500`), while preserving `U+200C` (ZWNJ) and `U+200D` (ZWJ) inside names.
+- **G3 — Link switched off while public page is open** (`frontend/src/pages/public/PublicDocumentPage.tsx`):
+  - On a `404` response from `POST /accept` or `POST /decline`, closes the confirmation dialog and transitions the page to the `"Document not found"` state (removing Accept/Decline buttons).
+- **G4 — Consistent `"Declined"` wording on public badge** (`frontend/src/pages/public/PublicDocumentPage.tsx`):
+  - Maps quotation status `'rejected'` to `"Declined"` in `getStatusDisplay` so the badge matches `"Quotation declined on ..."`.
+- **Tests added**:
+  - `backend/test/quotation-share-response.e2e-spec.ts`: verifies every G1 and G2 input returns `400` while the quotation remains `'sent'`, and verifies a two-character non-Latin name (`"李明"`) with surrounding Unicode spaces and a name containing `U+200C` (ZWNJ) are both accepted (`200`).
+  - `frontend/src/pages/public/PublicDocumentPage.test.tsx`: verifies G3 (404 from POST closes dialog and renders `"Document not found"`), G4 (`"Declined"` badge, never `"Rejected"`), and G1 client-side rejection of invisible Unicode-space names.
+
+### Verification Output
+
+```text
+=== BACKEND LINT ===
+> backend@0.0.1 lint
+> oxlint src/ test/
+
+Found 0 warnings and 0 errors.
+Finished in 77ms on 311 files with 96 rules using 8 threads.
+
+=== BACKEND TSC ===
+tsc exit: 0
+
+=== BACKEND UNIT ===
+> backend@0.0.1 test
+> vitest run
+
+ Test Files  27 passed (27)
+      Tests  253 passed (253)
+   Start at  23:32:12
+   Duration  10.42s (transform 9.95s, setup 0ms, import 44.53s, tests 4.04s, environment 15ms)
+
+=== BACKEND BUILD ===
+> backend@0.0.1 build
+> nest build
+build exit: 0
+
+=== BACKEND E2E RUN 1 OF 3 ===
+> backend@0.0.1 test:e2e
+> vitest run --config ./vitest.config.e2e.ts --no-file-parallelism
+
+ Test Files  28 passed (28)
+      Tests  227 passed (227)
+   Start at  23:34:24
+   Duration  227.77s (transform 6.04s, setup 0ms, import 59.10s, tests 162.74s, environment 3ms)
+
+=== BACKEND E2E RUN 2 OF 3 ===
+> backend@0.0.1 test:e2e
+> vitest run --config ./vitest.config.e2e.ts --no-file-parallelism
+
+ Test Files  28 passed (28)
+      Tests  227 passed (227)
+   Start at  23:38:14
+   Duration  232.81s (transform 5.64s, setup 0ms, import 60.76s, tests 165.92s, environment 3ms)
+
+=== BACKEND E2E RUN 3 OF 3 ===
+> backend@0.0.1 test:e2e
+> vitest run --config ./vitest.config.e2e.ts --no-file-parallelism
+
+ Test Files  28 passed (28)
+      Tests  227 passed (227)
+   Start at  23:42:08
+   Duration  232.44s (transform 5.55s, setup 0ms, import 58.39s, tests 167.90s, environment 3ms)
+
+=== FRONTEND LINT ===
+> frontend@0.0.0 lint
+> oxlint
+
+Found 5 warnings and 0 errors.
+
+=== FRONTEND TEST ===
+> frontend@0.0.0 test
+> vitest run
+
+ Test Files  42 passed (42)
+      Tests  161 passed (161)
+   Start at  23:32:43
+   Duration  59.60s (import 36%, tests 32%, environment 23%, setup 6%, transform 3%)
+
+=== FRONTEND BUILD ===
+> frontend@0.0.0 build
+> tsc -b && vite build
+
+✓ built in 8.98s
+```
