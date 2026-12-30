@@ -224,3 +224,63 @@ None. No existing migrations were edited.
 
 - `1788600000009-CreatePlatformIdentity.ts` interpolates `PLATFORM_DATABASE_URL`'s password inside a `DO $$ ... $$` block (only escaping `'`). If someone ever runs that initial migration on a brand-new database with a `PLATFORM_DATABASE_URL` password containing `$$`, that historical migration's `DO $$` delimiter would break. Using URL-safe base64 (`openssl rand -base64 48` or `base64url`) avoids `$$`, and `npm run db:set-role-passwords` handles `$$` and all other special characters safely afterwards.
 - `POST /auth/register` still awaits `sendVerificationEmailSafely` (which catches errors so registration never fails, but waits up to `SMTP_TIMEOUT_MS` if SMTP is silent). Moving registration verification email dispatch after the response (matching `forgot-password` and `resend-verification`) could be a small follow-up if desired.
+
+---
+
+## Rework 1 — F1 (`docs/deployment.md` PostgreSQL restore procedure)
+
+### Changes made
+- Updated `docs/deployment.md` (`PostgreSQL backup` and `PostgreSQL restore`):
+  - Replaced the old restore procedure (`migration:run` + `pg_restore --clean`) with restoring **only into a brand-new, empty database** with no migrations run beforehand and no `--clean` flag.
+  - Added an explicit warning explaining why restoring over an existing or already-migrated database is not allowed (`ALTER DEFAULT PRIVILEGES` set by migrations causes recreated tables to inherit `SELECT, INSERT, UPDATE, DELETE` grants for `bizflow_app` and `bizflow_system`, which the dump does not revoke).
+  - Added the exact `CREATE ROLE` commands for a new PostgreSQL server, including all migration-defined attributes (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS` for `bizflow_app` and `bizflow_platform`; `NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS` for `bizflow_system`).
+  - Documented the exact order: stop API -> create roles (new server only) -> create empty database -> `pg_restore --no-owner --single-transaction` -> `npm run db:set-role-passwords` -> verify permissions -> restore documents -> point API at restored database and start.
+  - Added the post-restore permission verification query and its exact expected 10-row output.
+  - Updated `pg_dump` to pass `--dbname="$MIGRATION_DATABASE_URL"` explicitly (so flags work identically on both GNU and POSIX/Windows `getopt`).
+- No application code, test, or migration files were changed. E1 and E2 were not started (deferred per review).
+
+### Verification on a throwaway database (`bizflow_restore_verify_tmp`)
+
+```text
+=== 1. pg_dump ===
+pg_dump --dbname=postgres://bizflow:***@localhost:5432/bizflow_test --format=custom --no-owner --file=bizflow-throwaway.dump
+pg_dump exit=0
+
+=== 2. CREATE DATABASE (empty, no migrations) ===
+NOTICE:  database "bizflow_restore_verify_tmp" does not exist, skipping
+DROP DATABASE
+CREATE DATABASE
+
+=== 3. pg_restore (no --clean) ===
+pg_restore --dbname=postgres://bizflow:***@localhost:5432/bizflow_restore_verify_tmp --no-owner --single-transaction bizflow-throwaway.dump
+pg_restore exit=0
+
+=== 4. db:set-role-passwords ===
+> backend@0.0.1 db:set-role-passwords
+> tsx src/database/scripts/set-role-passwords.ts
+
+Updated passwords for roles: bizflow_app, bizflow_system, bizflow_platform.
+
+=== 5. Permission verification query ===
+      table_name       |     grantee      |       privileges       
+-----------------------+------------------+------------------------
+ organization_status   | bizflow_platform | INSERT, SELECT, UPDATE
+ plans                 | bizflow_app      | SELECT
+ plans                 | bizflow_platform | SELECT
+ plans                 | bizflow_system   | SELECT
+ platform_audit_logs   | bizflow_platform | INSERT, SELECT
+ platform_users        | bizflow_platform | SELECT
+ subscription_payments | bizflow_platform | INSERT, SELECT
+ subscriptions         | bizflow_app      | SELECT
+ subscriptions         | bizflow_platform | SELECT
+ subscriptions         | bizflow_system   | SELECT
+(10 rows)
+
+=== 6. Prove bizflow_app cannot read platform_users ===
+psql -d postgres://bizflow_app:***@localhost:5432/bizflow_restore_verify_tmp -c "SELECT email, password_hash FROM platform_users;"
+ERROR:  permission denied for table platform_users
+bizflow_app SELECT platform_users exit=1
+
+=== 7. Cleanup throwaway DB and dump ===
+DROP DATABASE
+```
