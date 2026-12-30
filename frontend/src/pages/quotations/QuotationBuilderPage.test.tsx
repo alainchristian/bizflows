@@ -1,5 +1,8 @@
-import { screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { Theme } from '@radix-ui/themes'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 import { renderWithProviders } from '../../test-utils.tsx'
@@ -7,6 +10,8 @@ import { QuotationBuilderPage } from './QuotationBuilderPage.tsx'
 
 vi.mock('../../features/quotations/api.ts', () => ({
   createQuotation: vi.fn(),
+  getQuotation: vi.fn(),
+  updateQuotation: vi.fn(),
 }))
 vi.mock('../../features/crm/api.ts', () => ({
   listCustomers: vi.fn(),
@@ -20,7 +25,7 @@ vi.mock('../../features/catalog/api.ts', async () => {
 
 import { listCatalogItems } from '../../features/catalog/api.ts'
 import { listCustomers } from '../../features/crm/api.ts'
-import { createQuotation } from '../../features/quotations/api.ts'
+import { createQuotation, getQuotation } from '../../features/quotations/api.ts'
 
 const ORG_ID = 'org-1'
 
@@ -88,6 +93,96 @@ describe('QuotationBuilderPage', () => {
       customerId: 'customer-1',
       currencyCode: 'USD',
       items: [{ catalogItemId: 'catalog-1', quantity: 1 }],
+    })
+  })
+
+  it('Part A: shows the saved customer and line item on draft edit even when customer and catalog lists arrive after the draft', async () => {
+    vi.mocked(getQuotation).mockResolvedValue({
+      id: 'quote-draft-1',
+      number: 3,
+      customerId: 'customer-1',
+      status: 'draft',
+      currencyCode: 'USD',
+      subtotalAmount: 20000,
+      taxTotalAmount: 0,
+      totalAmount: 20000,
+      validUntil: '2027-03-01',
+      notes: 'Scope draft',
+      pdfStorageKey: null,
+      sentAt: null,
+      respondedAt: null,
+      createdAt: '2026-12-30T00:00:00.000Z',
+      items: [
+        {
+          id: 'qline-1',
+          catalogItemId: 'catalog-1',
+          name: 'Consulting Hour',
+          description: null,
+          quantity: 2,
+          unitPriceAmount: 10000,
+          taxRuleId: null,
+          taxRuleName: null,
+          taxRateBasisPoints: 0,
+          taxIsInclusive: false,
+          lineTaxableAmount: 20000,
+          lineTaxAmount: 0,
+          lineTotalAmount: 20000,
+        },
+      ],
+    })
+
+    let resolveCustomers!: (v: Awaited<ReturnType<typeof listCustomers>>) => void
+    let resolveCatalog!: (v: Awaited<ReturnType<typeof listCatalogItems>>) => void
+    vi.mocked(listCustomers).mockReturnValue(
+      new Promise((res) => {
+        resolveCustomers = res
+      }),
+    )
+    vi.mocked(listCatalogItems).mockReturnValue(
+      new Promise((res) => {
+        resolveCatalog = res
+      }),
+    )
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <Theme>
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={['/quotations/quote-draft-1/edit']}>
+            <Routes>
+              <Route path="/quotations/:id/edit" element={<QuotationBuilderPage />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </Theme>,
+    )
+
+    await waitFor(() =>
+      expect((screen.getByLabelText('Valid until') as HTMLInputElement).value).toBe('2027-03-01'),
+    )
+
+    resolveCustomers([
+      { id: 'customer-1', name: 'Acme Co', email: 'acme@test.com', phone: null, convertedFromLeadId: null, createdAt: '' },
+    ])
+    resolveCatalog([
+      {
+        id: 'catalog-1',
+        name: 'Consulting Hour',
+        description: null,
+        type: 'service',
+        priceAmount: 10000,
+        currencyCode: 'USD',
+        sku: null,
+        isActive: true,
+        taxRuleId: null,
+        createdAt: '',
+      },
+    ])
+
+    await waitFor(() => {
+      expect((screen.getByLabelText('Customer') as HTMLSelectElement).value).toBe('customer-1')
+      expect((screen.getByLabelText('Currency') as HTMLSelectElement).value).toBe('USD')
+      expect((screen.getByLabelText('Line item 1') as HTMLSelectElement).value).toBe('catalog-1')
     })
   })
 })

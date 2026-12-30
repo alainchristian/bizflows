@@ -1,4 +1,4 @@
-import { Button, Select, Table, TextField } from '@radix-ui/themes'
+import { Button, Table, TextField } from '@radix-ui/themes'
 import {
   Controller,
   useFieldArray,
@@ -70,24 +70,31 @@ export function LineItemTable<T extends LineItemsFormValues>({
                   <Controller
                     control={control}
                     name={`items.${index}.catalogItemId` as FieldPath<T>}
-                    render={({ field: selectField }) => (
-                      <Select.Root
-                        value={selectField.value as string}
-                        onValueChange={selectField.onChange}
-                        disabled={disabled}
-                      >
-                        <Select.Trigger placeholder="Select an item" className="min-w-48" />
-                        <Select.Content>
-                          {catalogItems
-                            .filter((item) => item.isActive)
-                            .map((item) => (
-                              <Select.Item key={item.id} value={item.id}>
-                                {item.name} ({formatMoney(item.priceAmount, item.currencyCode)})
-                              </Select.Item>
-                            ))}
-                        </Select.Content>
-                      </Select.Root>
-                    )}
+                    render={({ field: selectField }) => {
+                      const currentValue = (selectField.value as string) ?? ''
+                      const selectableItems = catalogItems.filter(
+                        (item) => item.isActive || item.id === currentValue,
+                      )
+                      return (
+                        <select
+                          aria-label={`Line item ${index + 1}`}
+                          className="h-9 min-w-48 rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-3 text-sm font-normal text-[var(--bf-text)] disabled:opacity-60"
+                          value={currentValue}
+                          onChange={selectField.onChange}
+                          onBlur={selectField.onBlur}
+                          name={selectField.name}
+                          ref={selectField.ref}
+                          disabled={disabled}
+                        >
+                          <option value="">Select an item</option>
+                          {selectableItems.map((item) => (
+                            <option key={item.id} value={item.id}>
+                              {item.name} ({formatMoney(item.priceAmount, item.currencyCode)})
+                            </option>
+                          ))}
+                        </select>
+                      )
+                    }}
                   />
                   {itemErrors?.[index]?.catalogItemId && (
                     <div className="mt-1 text-xs text-red-500">

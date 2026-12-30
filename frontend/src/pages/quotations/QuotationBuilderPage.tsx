@@ -2,7 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { Button, Callout, TextArea, TextField } from '@radix-ui/themes'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
-import { FormProvider, useForm } from 'react-hook-form'
+import { Controller, FormProvider, useForm } from 'react-hook-form'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { LineItemTable } from '../../components/LineItemTable.tsx'
 import { PageHeader } from '../../components/PageHeader.tsx'
@@ -51,6 +51,7 @@ export function QuotationBuilderPage() {
     },
   })
   const {
+    control,
     register,
     handleSubmit,
     reset,
@@ -141,18 +142,28 @@ export function QuotationBuilderPage() {
           <div className="grid grid-cols-1 gap-4 bf-card p-6 sm:grid-cols-3">
             <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               Customer
-              <select
-                aria-label="Customer"
-                className="h-9 rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-3 text-sm font-normal text-[var(--bf-text)]"
-                {...register('customerId')}
-              >
-                <option value="">Select a customer</option>
-                {(customers ?? []).map((customer) => (
-                  <option key={customer.id} value={customer.id}>
-                    {customer.name}
-                  </option>
-                ))}
-              </select>
+              <Controller
+                control={control}
+                name="customerId"
+                render={({ field }) => (
+                  <select
+                    aria-label="Customer"
+                    className="h-9 rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-3 text-sm font-normal text-[var(--bf-text)]"
+                    value={field.value}
+                    onChange={field.onChange}
+                    onBlur={field.onBlur}
+                    name={field.name}
+                    ref={field.ref}
+                  >
+                    <option value="">Select a customer</option>
+                    {(customers ?? []).map((customer) => (
+                      <option key={customer.id} value={customer.id}>
+                        {customer.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              />
               {errors.customerId && (
                 <span className="text-xs font-normal text-red-600">{errors.customerId.message}</span>
               )}
@@ -160,18 +171,28 @@ export function QuotationBuilderPage() {
 
             <label className="flex flex-col gap-1.5 text-sm font-medium text-[var(--bf-text)]">
               Currency
-              <select
-                aria-label="Currency"
-                className="h-9 rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-3 text-sm font-normal text-[var(--bf-text)]"
-                {...register('currencyCode')}
-              >
-                <option value="">Select a currency</option>
-                {CURRENCY_OPTIONS.map((option) => (
-                  <option key={option.code} value={option.code}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
+              <Controller
+                control={control}
+                name="currencyCode"
+                render={({ field }) => (
+                  <select
+                    aria-label="Currency"
+                    className="h-9 rounded-md border border-[var(--bf-border)] bg-[var(--bf-surface)] px-3 text-sm font-normal text-[var(--bf-text)]"
+                    value={field.value}
+                    onChange={field.onChange}
+                    onBlur={field.onBlur}
+                    name={field.name}
+                    ref={field.ref}
+                  >
+                    <option value="">Select a currency</option>
+                    {CURRENCY_OPTIONS.map((option) => (
+                      <option key={option.code} value={option.code}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              />
               {errors.currencyCode && (
                 <span className="text-xs font-normal text-red-600">
                   {errors.currencyCode.message}
