@@ -349,11 +349,18 @@ export class InvoicesService {
   }
 
   async send(id: string, actorUserId: string): Promise<InvoiceDetail> {
+    const snapshot = await this.findById(id);
+    const initialEmailedAtMs = snapshot.emailedAt ? snapshot.emailedAt.getTime() : null;
+
     const invoice = await this.findByIdForUpdate(id);
     if (invoice.status === InvoiceStatus.VOID) {
       throw new BadRequestException('Cannot email a void invoice');
     }
-    if (await this.invoicesRepository.wasEmailedInOrAfterCurrentTransaction(id)) {
+    const lockedEmailedAtMs = invoice.emailedAt ? invoice.emailedAt.getTime() : null;
+    if (
+      lockedEmailedAtMs !== initialEmailedAtMs ||
+      this.invoicesRepository.wasEmailedSinceRequestStart(id)
+    ) {
       throw new ConflictException('This invoice was already emailed by a concurrent request');
     }
 
@@ -407,6 +414,7 @@ export class InvoicesService {
       });
       const emailedAt = await this.invoicesRepository.stampEmailedAtNow(id);
       updated.emailedAt = emailedAt;
+      this.invoicesRepository.recordEmailed(id);
 
       await this.auditService.record({
         actorUserId,
@@ -456,6 +464,7 @@ export class InvoicesService {
 
     const emailedAt = await this.invoicesRepository.stampEmailedAtNow(id);
     invoice.emailedAt = emailedAt;
+    this.invoicesRepository.recordEmailed(id);
 
     await this.auditService.record({
       actorUserId,

@@ -38,26 +38,12 @@ export class QuotationsRepository extends TenantScopedRepository<Quotation> {
       .getOne();
   }
 
-  async wasEmailedInOrAfterCurrentTransaction(id: string): Promise<boolean> {
-    const organizationId = this.tenantContextStore.organizationId;
-    if (!organizationId) {
-      throw new Error(
-        'No organization context is set for this request. Is OrganizationContextGuard applied to this route?',
-      );
-    }
-    const rows = (await this.tenantContextStore.getRepository(Quotation).query(
-      `SELECT (
-         "emailed_at" IS NOT NULL
-         AND (
-           "emailed_at" >= transaction_timestamp()
-           OR "emailed_at" >= $3::timestamptz
-         )
-       ) AS "raced"
-       FROM "quotations"
-       WHERE "id" = $1 AND "organization_id" = $2`,
-      [id, organizationId, this.tenantContextStore.requestStartedAt],
-    )) as Array<{ raced: boolean }>;
-    return Boolean(rows[0]?.raced);
+  wasEmailedSinceRequestStart(id: string): boolean {
+    return this.tenantContextStore.wasDocumentEmailedSinceRequestStart(`quotation:${id}`);
+  }
+
+  recordEmailed(id: string): void {
+    this.tenantContextStore.recordDocumentEmailed(`quotation:${id}`);
   }
 
   async stampEmailedAtNow(id: string): Promise<Date> {

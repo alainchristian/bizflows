@@ -7,7 +7,7 @@ export interface TenantContext {
   queryRunner: QueryRunner | null;
   userId: string | null;
   organizationId: string | null;
-  requestStartedAt: Date;
+  emailSeqAtRequestStart: number;
 }
 
 /**
@@ -27,6 +27,8 @@ export interface TenantContext {
 @Injectable()
 export class TenantContextStore {
   private readonly als = new AsyncLocalStorage<TenantContext>();
+  private emailSeq = 0;
+  private readonly lastEmailedSeq = new Map<string, number>();
 
   run<T>(
     queryRunnerOrFactory: QueryRunner | (() => QueryRunner),
@@ -38,9 +40,30 @@ export class TenantContextStore {
       queryRunner: isFactory ? null : queryRunnerOrFactory,
       userId: null,
       organizationId: null,
-      requestStartedAt: new Date(),
+      emailSeqAtRequestStart: this.emailSeq,
     };
     return this.als.run(context, callback);
+  }
+
+  /**
+   * Clock-free in-process concurrency marker for document emails: if two
+   * simultaneous `send` requests enter the same Node process together and the
+   * first finishes synchronous PDF generation before the second even reads the
+   * database, the second still sees `lastEmailedSeq > emailSeqAtRequestStart`
+   * without ever comparing clocks.
+   */
+  recordDocumentEmailed(key: string): void {
+    if (this.lastEmailedSeq.size > 10_000) {
+      this.lastEmailedSeq.clear();
+    }
+    this.emailSeq += 1;
+    this.lastEmailedSeq.set(key, this.emailSeq);
+  }
+
+  wasDocumentEmailedSinceRequestStart(key: string): boolean {
+    const ctx = this.als.getStore();
+    if (!ctx) return false;
+    return (this.lastEmailedSeq.get(key) ?? 0) > ctx.emailSeqAtRequestStart;
   }
 
   private get context(): TenantContext {
@@ -90,10 +113,6 @@ export class TenantContextStore {
 
   get organizationId(): string | null {
     return this.context.organizationId;
-  }
-
-  get requestStartedAt(): Date {
-    return this.context.requestStartedAt;
   }
 
   async setUserId(userId: string): Promise<void> {

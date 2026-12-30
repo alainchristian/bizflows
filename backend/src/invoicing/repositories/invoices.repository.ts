@@ -44,39 +44,18 @@ export class InvoicesRepository extends TenantScopedRepository<Invoice> {
       .getOne();
   }
 
-  /**
-   * Returns true if another concurrent request emailed this invoice while this
-   * transaction was already open (and waiting on `FOR UPDATE`), using
-   * PostgreSQL's microsecond-resolution `transaction_timestamp()` vs the
-   * committed `emailed_at` stamped with `clock_timestamp()`.
-   */
-  async wasEmailedInOrAfterCurrentTransaction(id: string): Promise<boolean> {
-    const organizationId = this.tenantContextStore.organizationId;
-    if (!organizationId) {
-      throw new Error(
-        'No organization context is set for this request. Is OrganizationContextGuard applied to this route?',
-      );
-    }
-    const rows = (await this.tenantContextStore.getRepository(Invoice).query(
-      `SELECT (
-         "emailed_at" IS NOT NULL
-         AND (
-           "emailed_at" >= transaction_timestamp()
-           OR "emailed_at" >= $3::timestamptz
-         )
-       ) AS "raced"
-       FROM "invoices"
-       WHERE "id" = $1 AND "organization_id" = $2`,
-      [id, organizationId, this.tenantContextStore.requestStartedAt],
-    )) as Array<{ raced: boolean }>;
-    return Boolean(rows[0]?.raced);
+  wasEmailedSinceRequestStart(id: string): boolean {
+    return this.tenantContextStore.wasDocumentEmailedSinceRequestStart(`invoice:${id}`);
+  }
+
+  recordEmailed(id: string): void {
+    this.tenantContextStore.recordDocumentEmailed(`invoice:${id}`);
   }
 
   /**
-   * Stamps `emailed_at = clock_timestamp()` at the moment the email finishes
-   * sending so any concurrent transaction waiting on `FOR UPDATE` sees
-   * `emailed_at >= transaction_timestamp()`, while any subsequent sequential
-   * request starts with a strictly later `transaction_timestamp()`.
+   * Stamps `emailed_at = clock_timestamp()` using the database clock so
+   * sequential re-sends always advance `emailed_at` monotonically without
+   * relying on the application server's clock.
    */
   async stampEmailedAtNow(id: string): Promise<Date> {
     const organizationId = this.tenantContextStore.organizationId;

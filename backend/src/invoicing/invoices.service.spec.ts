@@ -38,7 +38,8 @@ describe('InvoicesService', () => {
     create: ReturnType<typeof vi.fn>;
     findByIdInCurrentOrganization: ReturnType<typeof vi.fn>;
     findByIdForUpdate: ReturnType<typeof vi.fn>;
-    wasEmailedInOrAfterCurrentTransaction: ReturnType<typeof vi.fn>;
+    wasEmailedSinceRequestStart: ReturnType<typeof vi.fn>;
+    recordEmailed: ReturnType<typeof vi.fn>;
     stampEmailedAtNow: ReturnType<typeof vi.fn>;
     findByQuotationId: ReturnType<typeof vi.fn>;
     listForCurrentOrganization: ReturnType<typeof vi.fn>;
@@ -83,7 +84,8 @@ describe('InvoicesService', () => {
       ),
       findByIdInCurrentOrganization: vi.fn(),
       findByIdForUpdate: vi.fn(),
-      wasEmailedInOrAfterCurrentTransaction: vi.fn().mockResolvedValue(false),
+      wasEmailedSinceRequestStart: vi.fn().mockReturnValue(false),
+      recordEmailed: vi.fn(),
       stampEmailedAtNow: vi.fn().mockResolvedValue(new Date('2026-12-30T12:00:00.000Z')),
       findByQuotationId: vi.fn().mockResolvedValue(null),
       listForCurrentOrganization: vi.fn(),
@@ -297,6 +299,7 @@ describe('InvoicesService', () => {
     });
 
     it('sends a draft: generates a PDF, uploads it, emails the customer, transitions to sent, and audit-logs it', async () => {
+      invoicesRepository.findByIdInCurrentOrganization.mockResolvedValue({ ...draft } as never);
       invoicesRepository.findByIdForUpdate.mockResolvedValue({ ...draft } as never);
 
       const result = await service.send('invoice-1', 'user-1');
@@ -321,12 +324,14 @@ describe('InvoicesService', () => {
     });
 
     it('re-emails an already-issued invoice using the stored PDF without generating a new one', async () => {
-      invoicesRepository.findByIdForUpdate.mockResolvedValue({
+      const issued = {
         ...draft,
         status: InvoiceStatus.SENT,
         pdfStorageKey: 'org/org-1/invoices/invoice-1/invoice-1.pdf',
         totalAmount: 22000,
-      } as never);
+      };
+      invoicesRepository.findByIdInCurrentOrganization.mockResolvedValue({ ...issued } as never);
+      invoicesRepository.findByIdForUpdate.mockResolvedValue({ ...issued } as never);
 
       await service.send('invoice-1', 'user-1');
 
@@ -347,7 +352,28 @@ describe('InvoicesService', () => {
       );
     });
 
+    it('rejects emailing when emailedAt changed while waiting for the row lock (409)', async () => {
+      invoicesRepository.findByIdInCurrentOrganization.mockResolvedValue({
+        ...draft,
+        emailedAt: null,
+      } as never);
+      invoicesRepository.findByIdForUpdate.mockResolvedValue({
+        ...draft,
+        status: InvoiceStatus.SENT,
+        emailedAt: new Date('2026-12-30T12:00:00.000Z'),
+      } as never);
+
+      await expect(service.send('invoice-1', 'user-1')).rejects.toThrow(
+        'This invoice was already emailed by a concurrent request',
+      );
+      expect(emailProvider.send).not.toHaveBeenCalled();
+    });
+
     it('rejects emailing a void invoice', async () => {
+      invoicesRepository.findByIdInCurrentOrganization.mockResolvedValue({
+        ...draft,
+        status: InvoiceStatus.VOID,
+      } as never);
       invoicesRepository.findByIdForUpdate.mockResolvedValue({
         ...draft,
         status: InvoiceStatus.VOID,

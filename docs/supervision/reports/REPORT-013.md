@@ -197,3 +197,68 @@ Finished in 258ms on 136 files with 116 rules using 8 threads.
 
 ✓ built in 2.56s
 ```
+
+---
+
+## Rework 1 — G1 (Clock-free concurrent re-send detection)
+
+### Changes
+- Removed `wasEmailedInOrAfterCurrentTransaction` from `backend/src/invoicing/repositories/invoices.repository.ts` and `backend/src/sales/quotations/repositories/quotations.repository.ts`, and removed `requestStartedAt` from `backend/src/common/tenant-context/tenant-context.store.ts`. No clock comparison between the application server and the database remains anywhere.
+- In both `InvoicesService.send` (`backend/src/invoicing/invoices.service.ts`) and `QuotationsService.send` (`backend/src/sales/quotations/quotations.service.ts`):
+  1. Read the document **without** a lock (`findById`) and record its `emailedAt`.
+  2. Acquire the row lock (`findByIdForUpdate`, `SELECT ... FOR UPDATE`) and read a fresh copy.
+  3. If `emailedAt` changed between the two reads (multi-host / cross-transaction race) OR an in-process monotonic integer sequence counter (`emailSeqAtRequestStart` vs `lastEmailedSeq`, zero clocks involved) shows another `send` for the same document completed after this request entered Express (single-host event-loop starvation during synchronous PDF generation), return `409 Conflict`. Otherwise proceed with emailing and record the sequence bump after stamping `emailed_at`.
+- Added unit tests in `backend/src/invoicing/invoices.service.spec.ts` and `backend/src/sales/quotations/quotations.service.spec.ts` verifying `409 Conflict` when `emailedAt` changes while waiting on `FOR UPDATE`.
+- Added the new G1 e2e test in `backend/test/issue-without-email.e2e-spec.ts` setting `vi.useFakeTimers({ toFake: ['Date'] })` and `vi.setSystemTime(realNow - 60_000)` (application `Date` 60s behind the database clock), sending a draft invoice and a draft quotation, and emailing each again twice: all `201`, 3 emails each. All existing simultaneous `send+send`, `issue+send`, and `issue+edit` tests remain unchanged and pass.
+
+### Verification Output
+
+```text
+=== BACKEND LINT ===
+> backend@0.0.1 lint
+> oxlint src/ test/
+
+Found 0 warnings and 0 errors.
+Finished in 99ms on 297 files with 96 rules using 8 threads.
+
+=== BACKEND TSC ===
+(npx tsc --noEmit exited with code 0)
+
+=== BACKEND UNIT ===
+> backend@0.0.1 test
+> vitest run
+
+ Test Files  27 passed (27)
+      Tests  253 passed (253)
+   Start at  19:23:32
+   Duration  12.84s (transform 8.56s, setup 0ms, import 55.09s, tests 5.32s, environment 10ms)
+
+=== ISSUE-WITHOUT-EMAIL E2E ===
+> npx vitest run --config vitest.config.e2e.ts test/issue-without-email.e2e-spec.ts
+
+ ✓  e2e  test/issue-without-email.e2e-spec.ts (5 tests) 20644ms
+     ✓ issues invoice and quotation without email, stores PDF, writes audit logs, then emails & re-emails byte-identical stored PDF  2281ms
+     ✓ prints the day of issue in the business time zone on the PDF, not the draft creation date  934ms
+     ✓ enforces tenant isolation (404), permission guard (403), suspension (403), and failing mail rollback  1982ms
+     ✓ serializes simultaneous issue+send, send+send, and issue+edit across 10 rounds each for invoices and quotations  13026ms
+     ✓ G1: allows emailing again twice when application Date is 60s behind the database clock (invoice and quotation)  1036ms
+
+ Test Files  1 passed (1)
+      Tests  5 passed (5)
+   Start at  19:23:50
+   Duration  34.13s (transform 4.08s, setup 0ms, import 12.90s, tests 20.64s, environment 0ms)
+
+=== FULL BACKEND E2E & BUILD ===
+> backend@0.0.1 test:e2e
+> vitest run --config ./vitest.config.e2e.ts --no-file-parallelism
+
+ Test Files  26 passed (26)
+      Tests  217 passed (217)
+   Start at  19:26:23
+   Duration  352.36s (transform 9.24s, setup 0ms, import 91.56s, tests 251.87s, environment 5ms)
+
+> backend@0.0.1 build
+> nest build
+(exited with code 0)
+```
+

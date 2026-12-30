@@ -783,4 +783,83 @@ describe('Issue a quotation or invoice without e-mail (INSTRUCTION-013)', () => 
       }
     }
   }, 60000);
+
+  it('G1: allows emailing again twice when application Date is 60s behind the database clock (invoice and quotation)', async () => {
+    const org = await createOrganizationWithOwner(app, {
+      organizationName: 'Clock Skew Co',
+    });
+    const item = await createCatalogItem(app, org, { priceAmount: 15000, currencyCode: 'USD' });
+    const customer = await createCustomerDirect(org.accessToken, {
+      name: 'Skew Client',
+      email: 'skew@client.test',
+    });
+
+    const draftInv = (
+      await request(app.getHttpServer())
+        .post('/api/v1/invoicing/invoices')
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .send({
+          customerId: customer.id,
+          currencyCode: 'USD',
+          dueDate: '2027-06-30',
+          items: [{ catalogItemId: item.id, quantity: 1 }],
+        })
+        .expect(201)
+    ).body as { id: string };
+
+    const draftQuote = (
+      await request(app.getHttpServer())
+        .post('/api/v1/sales/quotations')
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .send({
+          customerId: customer.id,
+          currencyCode: 'USD',
+          items: [{ catalogItemId: item.id, quantity: 1 }],
+        })
+        .expect(201)
+    ).body as { id: string };
+
+    emailProvider.sentMessages.length = 0;
+
+    // Set application clock 60s behind real / database time
+    const realNow = Date.now();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(realNow - 60_000);
+    try {
+      // Invoice: send draft + email again twice -> all 201, 3 emails
+      await request(app.getHttpServer())
+        .post(`/api/v1/invoicing/invoices/${draftInv.id}/send`)
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .expect(201);
+      await request(app.getHttpServer())
+        .post(`/api/v1/invoicing/invoices/${draftInv.id}/send`)
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .expect(201);
+      await request(app.getHttpServer())
+        .post(`/api/v1/invoicing/invoices/${draftInv.id}/send`)
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .expect(201);
+
+      expect(emailProvider.sentMessages).toHaveLength(3);
+
+      // Quotation: send draft + email again twice -> all 201, 3 emails
+      emailProvider.sentMessages.length = 0;
+      await request(app.getHttpServer())
+        .post(`/api/v1/sales/quotations/${draftQuote.id}/send`)
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .expect(201);
+      await request(app.getHttpServer())
+        .post(`/api/v1/sales/quotations/${draftQuote.id}/send`)
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .expect(201);
+      await request(app.getHttpServer())
+        .post(`/api/v1/sales/quotations/${draftQuote.id}/send`)
+        .set('Authorization', `Bearer ${org.accessToken}`)
+        .expect(201);
+
+      expect(emailProvider.sentMessages).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

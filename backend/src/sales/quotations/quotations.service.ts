@@ -191,6 +191,9 @@ export class QuotationsService {
    * updates `emailedAt`.
    */
   async send(id: string, actorUserId: string): Promise<QuotationDetail> {
+    const snapshot = await this.findById(id);
+    const initialEmailedAtMs = snapshot.emailedAt ? snapshot.emailedAt.getTime() : null;
+
     const quotation = await this.findByIdForUpdate(id);
     if (
       quotation.status !== QuotationStatus.DRAFT &&
@@ -198,7 +201,11 @@ export class QuotationsService {
     ) {
       assertValidQuotationTransition(quotation.status, QuotationStatus.SENT);
     }
-    if (await this.quotationsRepository.wasEmailedInOrAfterCurrentTransaction(id)) {
+    const lockedEmailedAtMs = quotation.emailedAt ? quotation.emailedAt.getTime() : null;
+    if (
+      lockedEmailedAtMs !== initialEmailedAtMs ||
+      this.quotationsRepository.wasEmailedSinceRequestStart(id)
+    ) {
       throw new ConflictException('This quotation was already emailed by a concurrent request');
     }
 
@@ -252,6 +259,7 @@ export class QuotationsService {
       });
       const emailedAt = await this.quotationsRepository.stampEmailedAtNow(id);
       updated.emailedAt = emailedAt;
+      this.quotationsRepository.recordEmailed(id);
 
       await this.auditService.record({
         actorUserId,
@@ -295,6 +303,7 @@ export class QuotationsService {
 
     const emailedAt = await this.quotationsRepository.stampEmailedAtNow(id);
     quotation.emailedAt = emailedAt;
+    this.quotationsRepository.recordEmailed(id);
 
     await this.auditService.record({
       actorUserId,

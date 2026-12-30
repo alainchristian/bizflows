@@ -37,7 +37,8 @@ describe('QuotationsService', () => {
     create: ReturnType<typeof vi.fn>;
     findByIdInCurrentOrganization: ReturnType<typeof vi.fn>;
     findByIdForUpdate: ReturnType<typeof vi.fn>;
-    wasEmailedInOrAfterCurrentTransaction: ReturnType<typeof vi.fn>;
+    wasEmailedSinceRequestStart: ReturnType<typeof vi.fn>;
+    recordEmailed: ReturnType<typeof vi.fn>;
     stampEmailedAtNow: ReturnType<typeof vi.fn>;
     listForCurrentOrganization: ReturnType<typeof vi.fn>;
     mergeAndSave: ReturnType<typeof vi.fn>;
@@ -72,7 +73,8 @@ describe('QuotationsService', () => {
       ),
       findByIdInCurrentOrganization: vi.fn(),
       findByIdForUpdate: vi.fn(),
-      wasEmailedInOrAfterCurrentTransaction: vi.fn().mockResolvedValue(false),
+      wasEmailedSinceRequestStart: vi.fn().mockReturnValue(false),
+      recordEmailed: vi.fn(),
       stampEmailedAtNow: vi.fn().mockResolvedValue(new Date('2026-12-30T12:00:00.000Z')),
       listForCurrentOrganization: vi.fn(),
       // Matches real TypeORM's `Repository.merge`, which mutates `entity`
@@ -236,6 +238,7 @@ describe('QuotationsService', () => {
     });
 
     it('sends a draft: generates a PDF, uploads it, emails the customer, transitions to sent, and writes audit logs', async () => {
+      quotationsRepository.findByIdInCurrentOrganization.mockResolvedValue({ ...draft } as never);
       quotationsRepository.findByIdForUpdate.mockResolvedValue({ ...draft } as never);
 
       const result = await service.send('quotation-1', 'user-1');
@@ -258,6 +261,7 @@ describe('QuotationsService', () => {
     });
 
     it('re-emails a sent quotation using the stored PDF without generating a new one', async () => {
+      quotationsRepository.findByIdInCurrentOrganization.mockResolvedValue({ ...sent } as never);
       quotationsRepository.findByIdForUpdate.mockResolvedValue({ ...sent } as never);
 
       await service.send('quotation-1', 'user-1');
@@ -277,7 +281,27 @@ describe('QuotationsService', () => {
       );
     });
 
+    it('rejects emailing when emailedAt changed while waiting for the row lock (409)', async () => {
+      quotationsRepository.findByIdInCurrentOrganization.mockResolvedValue({
+        ...draft,
+        emailedAt: null,
+      } as never);
+      quotationsRepository.findByIdForUpdate.mockResolvedValue({
+        ...sent,
+        emailedAt: new Date('2026-12-30T12:00:00.000Z'),
+      } as never);
+
+      await expect(service.send('quotation-1', 'user-1')).rejects.toThrow(
+        'This quotation was already emailed by a concurrent request',
+      );
+      expect(emailProvider.send).not.toHaveBeenCalled();
+    });
+
     it('rejects sending a quotation that is already accepted', async () => {
+      quotationsRepository.findByIdInCurrentOrganization.mockResolvedValue({
+        ...sent,
+        status: QuotationStatus.ACCEPTED,
+      } as never);
       quotationsRepository.findByIdForUpdate.mockResolvedValue({
         ...sent,
         status: QuotationStatus.ACCEPTED,
