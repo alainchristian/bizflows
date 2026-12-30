@@ -33,6 +33,7 @@ export interface Quotation {
   notes: string | null
   pdfStorageKey: string | null
   sentAt: string | null
+  emailedAt?: string | null
   respondedAt: string | null
   createdAt: string
 }
@@ -77,6 +78,14 @@ export function updateQuotation(id: string, input: Partial<QuotationInput>) {
   return apiRequest<QuotationDetail>(`/sales/quotations/${id}`, {
     method: 'PATCH',
     body: input,
+    auth: true,
+    org: true,
+  })
+}
+
+export function issueQuotation(id: string) {
+  return apiRequest<QuotationDetail>(`/sales/quotations/${id}/issue`, {
+    method: 'POST',
     auth: true,
     org: true,
   })

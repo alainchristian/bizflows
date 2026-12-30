@@ -659,7 +659,7 @@ function MemberDashboard({ currentOrganizationId }: { currentOrganizationId: str
       barColor: 'bg-[var(--bf-success)]',
     },
     {
-      label: 'Sent / Open',
+      label: 'Issued / Open',
       count: baseInvoices.filter((i) => i.status === 'sent' || i.status === 'partially_paid').length,
       amount: baseInvoices
         .filter((i) => i.status === 'sent' || i.status === 'partially_paid')
@@ -818,7 +818,7 @@ function MemberDashboard({ currentOrganizationId }: { currentOrganizationId: str
               <li className="flex items-center justify-between py-2.5">
                 <div>
                   <p className="font-medium">Draft invoices</p>
-                  <p className="text-xs text-[var(--bf-text-muted)]">Unsent to customers</p>
+                  <p className="text-xs text-[var(--bf-text-muted)]">Not issued yet</p>
                 </div>
                 <Link to="/invoices">
                   <StatusBadge tone="neutral">{draftInvoices.length}</StatusBadge>

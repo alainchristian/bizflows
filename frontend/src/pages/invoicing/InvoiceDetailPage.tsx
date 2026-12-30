@@ -14,6 +14,7 @@ import {
   createCreditNote,
   getInvoice,
   getInvoicePdfUrl,
+  issueInvoice,
   listCreditNotes,
   sendInvoice,
   voidInvoice,
@@ -32,7 +33,7 @@ import {
 import { fromRateBasisPoints } from '../../features/tax/schemas.ts'
 import { ApiError } from '../../lib/api.ts'
 import { formatAmountInput, formatMoney, parseAmountToMinor } from '../../lib/intl.ts'
-import { formatUtcDate } from '../../lib/report-money.ts'
+import { formatReportLabel, formatUtcDate } from '../../lib/report-money.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 const STATUS_TONE: Record<InvoiceStatus, StatusTone> = {
@@ -56,6 +57,7 @@ export function InvoiceDetailPage() {
   const queryClient = useQueryClient()
   const currentOrganizationId = useOrganizationStore((state) => state.currentOrganizationId)
   const { canWrite, writeDisabledReason } = useOrganizationWriteAccess()
+  const [confirmIssueOpen, setConfirmIssueOpen] = useState(false)
   const [confirmVoidOpen, setConfirmVoidOpen] = useState(false)
   const [paymentDrawerOpen, setPaymentDrawerOpen] = useState(false)
   const [paymentAmount, setPaymentAmount] = useState('')
@@ -101,6 +103,13 @@ export function InvoiceDetailPage() {
     queryClient.invalidateQueries({ queryKey: ['payments'] })
   }
 
+  const issueMutation = useMutation({
+    mutationFn: () => issueInvoice(id!),
+    onSuccess: () => {
+      setConfirmIssueOpen(false)
+      invalidate()
+    },
+  })
   const sendMutation = useMutation({ mutationFn: () => sendInvoice(id!), onSuccess: invalidate })
   const voidMutation = useMutation({
     mutationFn: () => voidInvoice(id!),
@@ -167,9 +176,13 @@ export function InvoiceDetailPage() {
     },
   })
 
-  const activeMutation = [sendMutation, voidMutation, creditNoteMutation, linkMutation].find(
-    (m) => m.isError,
-  )
+  const activeMutation = [
+    issueMutation,
+    sendMutation,
+    voidMutation,
+    creditNoteMutation,
+    linkMutation,
+  ].find((m) => m.isError)
 
   if (isLoading || !invoice) {
     return <p className="text-sm text-[var(--bf-text-muted)]">Loading...</p>
@@ -189,6 +202,15 @@ export function InvoiceDetailPage() {
     setPaymentAmount(formatAmountInput(balanceDue, invoice.currencyCode))
     setPaymentDrawerOpen(true)
   }
+
+  const canEmailInvoice = invoice.status !== 'void'
+  const customerMissingEmail = Boolean(customer && !customer.email)
+  const emailDisabledReason = !canWrite
+    ? writeDisabledReason
+    : customerMissingEmail
+      ? 'This customer has no email address on file.'
+      : undefined
+  const businessTimezone = organization?.timezone ?? 'UTC'
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
@@ -264,7 +286,9 @@ export function InvoiceDetailPage() {
               <h1 className="font-numeric text-2xl font-semibold text-[var(--bf-text)]">
                 Invoice {invoiceNumber}
               </h1>
-              <StatusBadge tone={STATUS_TONE[invoice.status]}>{invoice.status}</StatusBadge>
+              <StatusBadge tone={STATUS_TONE[invoice.status]}>
+                {formatReportLabel(invoice.status)}
+              </StatusBadge>
             </div>
             <p className="mt-1.5 text-sm text-[var(--bf-text-secondary)]">
               Customer:{' '}
@@ -278,6 +302,14 @@ export function InvoiceDetailPage() {
               ) : (
                 '…'
               )}
+              {invoice.status !== 'draft' && (
+                <>
+                  {' · '}
+                  {invoice.emailedAt
+                    ? `Emailed on ${formatUtcDate(invoice.emailedAt, businessTimezone)}`
+                    : 'Not emailed yet'}
+                </>
+              )}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -289,6 +321,21 @@ export function InvoiceDetailPage() {
                 disabled={pdfMutation.isPending}
               >
                 {pdfMutation.isPending ? 'Preparing PDF...' : 'Download PDF'}
+              </Button>
+            )}
+            {invoice.status !== 'draft' && canEmailInvoice && (
+              <Button
+                variant="outline"
+                color="gray"
+                onClick={() => sendMutation.mutate()}
+                disabled={sendMutation.isPending || !canWrite || customerMissingEmail}
+                title={emailDisabledReason}
+              >
+                {sendMutation.isPending
+                  ? 'Emailing...'
+                  : invoice.emailedAt
+                    ? 'Email again'
+                    : 'Email to customer'}
               </Button>
             )}
             {canAcceptPayment && (
@@ -323,11 +370,19 @@ export function InvoiceDetailPage() {
                   Edit draft
                 </Button>
                 <Button
-                  onClick={() => sendMutation.mutate()}
-                  disabled={sendMutation.isPending || !canWrite}
+                  variant="soft"
+                  onClick={() => setConfirmIssueOpen(true)}
+                  disabled={issueMutation.isPending || !canWrite}
                   title={writeDisabledReason}
                 >
-                  {sendMutation.isPending ? 'Sending...' : 'Send to customer'}
+                  {issueMutation.isPending ? 'Issuing...' : 'Issue'}
+                </Button>
+                <Button
+                  onClick={() => sendMutation.mutate()}
+                  disabled={sendMutation.isPending || !canWrite || customerMissingEmail}
+                  title={emailDisabledReason}
+                >
+                  {sendMutation.isPending ? 'Emailing...' : 'Issue and email'}
                 </Button>
               </>
             )}
@@ -344,6 +399,19 @@ export function InvoiceDetailPage() {
             )}
           </div>
         </div>
+
+        {canEmailInvoice && customerMissingEmail && customer && (
+          <div className="border-b border-[var(--bf-border)] bg-amber-50/70 px-6 py-3 text-sm text-amber-950 dark:bg-amber-950/30 dark:text-amber-100">
+            Emailing is unavailable because {customer.name} has no email address on file.{' '}
+            <Link
+              to={`/crm/customers/${customer.id}`}
+              className="font-medium underline"
+            >
+              Add an email address for {customer.name}
+            </Link>
+            .
+          </div>
+        )}
 
         <div className="p-6">
           {invoice.notes && (
@@ -637,6 +705,16 @@ export function InvoiceDetailPage() {
           </div>
         </form>
       </SlideOver>
+
+      <ConfirmDialog
+        open={confirmIssueOpen}
+        title={`Issue Invoice ${invoiceNumber}?`}
+        description="Issuing this invoice generates its PDF and locks it so it can no longer be edited. No email will be sent."
+        confirmLabel="Issue invoice"
+        loading={issueMutation.isPending}
+        onConfirm={() => issueMutation.mutate()}
+        onCancel={() => setConfirmIssueOpen(false)}
+      />
 
       <ConfirmDialog
         open={confirmVoidOpen}

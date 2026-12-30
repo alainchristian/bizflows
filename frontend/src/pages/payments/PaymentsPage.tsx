@@ -220,7 +220,7 @@ export function PaymentsPage() {
             columns={columns}
             data={filtered}
             searchPlaceholder="Search payments..."
-            emptyMessage="No payments recorded yet. Open a sent invoice to record a payment."
+            emptyMessage="No payments recorded yet. Open an issued invoice to record a payment."
             toolbarExtra={
               <div className="flex flex-wrap items-center gap-1">
                 {FILTERS.map((opt) => (

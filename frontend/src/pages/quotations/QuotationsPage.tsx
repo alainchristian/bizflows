@@ -16,6 +16,7 @@ import {
   type QuotationStatus,
 } from '../../features/quotations/api.ts'
 import { formatMoney, formatTotalsByCurrency } from '../../lib/intl.ts'
+import { formatReportLabel } from '../../lib/report-money.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 const STATUS_TONE: Record<QuotationStatus, StatusTone> = {
@@ -29,7 +30,7 @@ const STATUS_TONE: Record<QuotationStatus, StatusTone> = {
 const FILTERS: { value: 'all' | QuotationStatus; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'draft', label: 'Draft' },
-  { value: 'sent', label: 'Sent' },
+  { value: 'sent', label: 'Issued' },
   { value: 'accepted', label: 'Accepted' },
   { value: 'rejected', label: 'Rejected' },
   { value: 'expired', label: 'Expired' },
@@ -72,7 +73,7 @@ export function QuotationsPage() {
       accessorKey: 'status',
       cell: (c) => {
         const s = c.getValue() as QuotationStatus
-        return <StatusBadge tone={STATUS_TONE[s]}>{s}</StatusBadge>
+        return <StatusBadge tone={STATUS_TONE[s]}>{formatReportLabel(s)}</StatusBadge>
       },
     },
     {
@@ -138,7 +139,7 @@ export function QuotationsPage() {
               value: acceptedValueDisplay,
               accent: 'success',
             },
-            { label: 'Awaiting Reply', value: String(sentCount), detail: 'Sent to client' },
+            { label: 'Awaiting Reply', value: String(sentCount), detail: 'Issued to client' },
             { label: 'Drafts', value: String(draftCount) },
           ]}
         />

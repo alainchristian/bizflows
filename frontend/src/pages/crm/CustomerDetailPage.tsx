@@ -26,6 +26,7 @@ import { useOrganizationWriteAccess } from '../../features/organizations/use-org
 import { listQuotations } from '../../features/quotations/api.ts'
 import { ApiError } from '../../lib/api.ts'
 import { formatDateTimeInBusinessTimezone, formatMoney } from '../../lib/intl.ts'
+import { formatReportLabel } from '../../lib/report-money.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 const addNoteSchema = z.object({
@@ -261,7 +262,7 @@ export function CustomerDetailPage() {
                     </span>
                     <div className="flex items-center gap-2.5">
                       <StatusBadge tone={inv.status === 'overdue' ? 'danger' : inv.status === 'paid' ? 'success' : 'brand'}>
-                        {inv.status}
+                        {formatReportLabel(inv.status)}
                       </StatusBadge>
                       <span className="font-numeric text-xs">
                         {formatMoney(inv.totalAmount, inv.currencyCode)}
@@ -309,7 +310,7 @@ export function CustomerDetailPage() {
                     </span>
                     <div className="flex items-center gap-2.5">
                       <StatusBadge tone={q.status === 'accepted' ? 'success' : 'neutral'}>
-                        {q.status}
+                        {formatReportLabel(q.status)}
                       </StatusBadge>
                       <span className="font-numeric text-xs">
                         {formatMoney(q.totalAmount, q.currencyCode)}

@@ -5,8 +5,8 @@ import { Quotation } from '../entities/quotation.entity.js';
 
 @Injectable()
 export class QuotationsRepository extends TenantScopedRepository<Quotation> {
-  constructor(tenantContext: TenantContextStore) {
-    super(Quotation, tenantContext);
+  constructor(private readonly tenantContextStore: TenantContextStore) {
+    super(Quotation, tenantContextStore);
   }
 
   listForCurrentOrganization(): Promise<Quotation[]> {
@@ -15,5 +15,54 @@ export class QuotationsRepository extends TenantScopedRepository<Quotation> {
 
   findByIdInCurrentOrganization(id: string): Promise<Quotation | null> {
     return this.findOne({ where: { id } });
+  }
+
+  /**
+   * Acquires a row-level `FOR UPDATE` lock on a quotation for the lifetime of
+   * the current request's transaction, serializing concurrent issue/send/edit/
+   * transition requests.
+   */
+  findByIdForUpdate(id: string): Promise<Quotation | null> {
+    const organizationId = this.tenantContextStore.organizationId;
+    if (!organizationId) {
+      throw new Error(
+        'No organization context is set for this request. Is OrganizationContextGuard applied to this route?',
+      );
+    }
+    return this.tenantContextStore
+      .getRepository(Quotation)
+      .createQueryBuilder('quotation')
+      .setLock('pessimistic_write')
+      .where('quotation.id = :id', { id })
+      .andWhere('quotation.organizationId = :organizationId', { organizationId })
+      .getOne();
+  }
+
+  wasEmailedSinceRequestStart(id: string): boolean {
+    return this.tenantContextStore.wasDocumentEmailedSinceRequestStart(`quotation:${id}`);
+  }
+
+  recordEmailed(id: string): void {
+    this.tenantContextStore.recordDocumentEmailed(`quotation:${id}`);
+  }
+
+  async stampEmailedAtNow(id: string): Promise<Date> {
+    const organizationId = this.tenantContextStore.organizationId;
+    if (!organizationId) {
+      throw new Error(
+        'No organization context is set for this request. Is OrganizationContextGuard applied to this route?',
+      );
+    }
+    const raw = (await this.tenantContextStore.getRepository(Quotation).query(
+      `UPDATE "quotations"
+          SET "emailed_at" = clock_timestamp(), "updated_at" = now()
+        WHERE "id" = $1 AND "organization_id" = $2
+      RETURNING "emailed_at"`,
+      [id, organizationId],
+    )) as unknown;
+    const rows = (Array.isArray(raw) && Array.isArray(raw[0]) ? raw[0] : raw) as Array<{
+      emailed_at: Date | string;
+    }>;
+    return new Date(rows[0].emailed_at);
   }
 }

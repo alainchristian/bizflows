@@ -135,7 +135,7 @@ export class ReportsExportService {
             formatCsvRow([
               csvText(r.invoiceNumber),
               csvText(r.customerName),
-              csvText(r.status),
+              csvText(formatCsvInvoiceStatus(r.status)),
               csvText(formatCsvDate(r.issuedAt, timezone)),
               csvText(formatCsvDate(r.dueDate, timezone)),
               csvNumber(formatCsvAmount(r.subtotalAmount, currencyCode)),
@@ -220,7 +220,7 @@ export class ReportsExportService {
             formatCsvRow([
               csvText(r.invoiceNumber),
               csvText(r.customerName),
-              csvText(r.status),
+              csvText(formatCsvInvoiceStatus(r.status)),
               csvText(formatCsvDate(r.issuedAt, timezone)),
               csvText(formatCsvDate(r.dueDate, timezone)),
               csvNumber(Math.max(0, r.daysOverdue)),
@@ -329,7 +329,7 @@ export class ReportsExportService {
             formatCsvRow([
               csvText(r.invoiceNumber),
               csvText(r.customerName),
-              csvText(r.status),
+              csvText(formatCsvInvoiceStatus(r.status)),
               csvText(formatCsvDate(r.issuedAt, timezone)),
               csvNumber(formatCsvAmount(r.taxableAmount, currencyCode)),
               csvNumber(formatCsvAmount(r.taxAmount, currencyCode)),
@@ -341,6 +341,10 @@ export class ReportsExportService {
       }
     }
   }
+}
+
+function formatCsvInvoiceStatus(status: string): string {
+  return status === 'sent' ? 'Issued' : status;
 }
 
 function addOneUtcDay(yyyyMmDd: string): string {

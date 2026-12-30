@@ -12,6 +12,7 @@ import { listCustomers } from '../../features/crm/api.ts'
 import { listInvoices, type Invoice, type InvoiceStatus } from '../../features/invoicing/api.ts'
 import { useOrganizationWriteAccess } from '../../features/organizations/use-organization-write-access.ts'
 import { formatMoney, formatTotalsByCurrency } from '../../lib/intl.ts'
+import { formatReportLabel } from '../../lib/report-money.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 const STATUS_TONE: Record<InvoiceStatus, StatusTone> = {
@@ -26,7 +27,7 @@ const STATUS_TONE: Record<InvoiceStatus, StatusTone> = {
 const FILTER_OPTIONS: { value: 'all' | InvoiceStatus; label: string }[] = [
   { value: 'all', label: 'All' },
   { value: 'draft', label: 'Draft' },
-  { value: 'sent', label: 'Sent' },
+  { value: 'sent', label: 'Issued' },
   { value: 'overdue', label: 'Overdue' },
   { value: 'paid', label: 'Paid' },
   { value: 'void', label: 'Void' },
@@ -69,7 +70,7 @@ export function InvoicesPage() {
       accessorKey: 'status',
       cell: (c) => {
         const s = c.getValue() as InvoiceStatus
-        return <StatusBadge tone={STATUS_TONE[s]}>{s}</StatusBadge>
+        return <StatusBadge tone={STATUS_TONE[s]}>{formatReportLabel(s)}</StatusBadge>
       },
     },
     {

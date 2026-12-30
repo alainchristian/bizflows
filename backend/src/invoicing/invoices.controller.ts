@@ -60,6 +60,12 @@ export class InvoicesController {
     return this.invoicesService.update(id, dto, user.sub);
   }
 
+  @RequirePermission(Permission.INVOICING_INVOICES_SEND)
+  @Post(':id/issue')
+  issue(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: JwtPayload) {
+    return this.invoicesService.issue(id, user.sub);
+  }
+
   @UseGuards(EmailVerifiedGuard)
   @RequirePermission(Permission.INVOICING_INVOICES_SEND)
   @Post(':id/send')

@@ -36,6 +36,10 @@ describe('QuotationsService', () => {
   let quotationsRepository: {
     create: ReturnType<typeof vi.fn>;
     findByIdInCurrentOrganization: ReturnType<typeof vi.fn>;
+    findByIdForUpdate: ReturnType<typeof vi.fn>;
+    wasEmailedSinceRequestStart: ReturnType<typeof vi.fn>;
+    recordEmailed: ReturnType<typeof vi.fn>;
+    stampEmailedAtNow: ReturnType<typeof vi.fn>;
     listForCurrentOrganization: ReturnType<typeof vi.fn>;
     mergeAndSave: ReturnType<typeof vi.fn>;
     nextNumber: ReturnType<typeof vi.fn>;
@@ -52,8 +56,13 @@ describe('QuotationsService', () => {
     getCurrentOrganization: ReturnType<typeof vi.fn>;
     reserveNextQuotationNumber: ReturnType<typeof vi.fn>;
   };
+  let auditService: { record: ReturnType<typeof vi.fn> };
   let pdfService: { generate: ReturnType<typeof vi.fn> };
-  let storageProvider: { upload: ReturnType<typeof vi.fn>; getSignedDownloadUrl: ReturnType<typeof vi.fn> };
+  let storageProvider: {
+    upload: ReturnType<typeof vi.fn>;
+    download: ReturnType<typeof vi.fn>;
+    getSignedDownloadUrl: ReturnType<typeof vi.fn>;
+  };
   let emailProvider: { send: ReturnType<typeof vi.fn> };
   let service: QuotationsService;
 
@@ -63,6 +72,10 @@ describe('QuotationsService', () => {
         Promise.resolve({ id: 'quotation-1', organizationId: 'org-1', ...input }),
       ),
       findByIdInCurrentOrganization: vi.fn(),
+      findByIdForUpdate: vi.fn(),
+      wasEmailedSinceRequestStart: vi.fn().mockReturnValue(false),
+      recordEmailed: vi.fn(),
+      stampEmailedAtNow: vi.fn().mockResolvedValue(new Date('2026-12-30T12:00:00.000Z')),
       listForCurrentOrganization: vi.fn(),
       // Matches real TypeORM's `Repository.merge`, which mutates `entity`
       // in place and returns that same reference -- see the identical note
@@ -82,9 +95,11 @@ describe('QuotationsService', () => {
       getCurrentOrganization: vi.fn().mockResolvedValue({ name: 'Test Org' }),
       reserveNextQuotationNumber: vi.fn().mockResolvedValue(1),
     };
+    auditService = { record: vi.fn().mockResolvedValue(undefined) };
     pdfService = { generate: vi.fn().mockResolvedValue(Buffer.from('pdf-bytes')) };
     storageProvider = {
       upload: vi.fn().mockResolvedValue(undefined),
+      download: vi.fn().mockResolvedValue(Buffer.from('stored-quote-pdf')),
       getSignedDownloadUrl: vi.fn().mockResolvedValue('https://signed.example/quotation.pdf'),
     };
     emailProvider = { send: vi.fn().mockResolvedValue(undefined) };
@@ -97,6 +112,7 @@ describe('QuotationsService', () => {
       new TaxCalculationService(),
       customersService as never,
       organizationsService as never,
+      auditService as never,
       pdfService as never,
       storageProvider as never,
       emailProvider as never,
@@ -177,7 +193,7 @@ describe('QuotationsService', () => {
 
   describe('update', () => {
     it('rejects editing a non-draft quotation', async () => {
-      quotationsRepository.findByIdInCurrentOrganization.mockResolvedValue({
+      quotationsRepository.findByIdForUpdate.mockResolvedValue({
         id: 'quotation-1',
         status: QuotationStatus.SENT,
       });
@@ -189,17 +205,43 @@ describe('QuotationsService', () => {
   });
 
   describe('status transitions', () => {
-    const draft = { id: 'quotation-1', status: QuotationStatus.DRAFT, customerId: 'customer-1' };
-    const sent = { ...draft, status: QuotationStatus.SENT, organizationId: 'org-1', number: 1 };
+    const draft = {
+      id: 'quotation-1',
+      status: QuotationStatus.DRAFT,
+      customerId: 'customer-1',
+      organizationId: 'org-1',
+      number: 1,
+      emailedAt: null,
+    };
+    const sent = {
+      ...draft,
+      status: QuotationStatus.SENT,
+      pdfStorageKey: 'org/org-1/quotations/quotation-1/quotation-1.pdf',
+    };
 
-    it('sends a draft: generates a PDF, uploads it, emails the customer, and transitions to sent', async () => {
-      quotationsRepository.findByIdInCurrentOrganization.mockResolvedValue(sent as never);
-      quotationsRepository.findByIdInCurrentOrganization.mockResolvedValueOnce({
-        ...sent,
-        status: QuotationStatus.DRAFT,
-      } as never);
+    it('issues a draft without emailing: generates PDF, uploads it, transitions to sent, and writes audit log', async () => {
+      customersService.findById.mockResolvedValueOnce({ ...CUSTOMER, email: null });
+      quotationsRepository.findByIdForUpdate.mockResolvedValue({ ...draft } as never);
 
-      const result = await service.send('quotation-1');
+      const result = await service.issue('quotation-1', 'user-1');
+
+      expect(pdfService.generate).toHaveBeenCalled();
+      expect(storageProvider.upload).toHaveBeenCalledWith(
+        expect.objectContaining({ contentType: 'application/pdf' }),
+      );
+      expect(emailProvider.send).not.toHaveBeenCalled();
+      expect(result.status).toBe(QuotationStatus.SENT);
+      expect(result.emailedAt).toBeNull();
+      expect(auditService.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'quotation.issued' }),
+      );
+    });
+
+    it('sends a draft: generates a PDF, uploads it, emails the customer, transitions to sent, and writes audit logs', async () => {
+      quotationsRepository.findByIdInCurrentOrganization.mockResolvedValue({ ...draft } as never);
+      quotationsRepository.findByIdForUpdate.mockResolvedValue({ ...draft } as never);
+
+      const result = await service.send('quotation-1', 'user-1');
 
       expect(pdfService.generate).toHaveBeenCalled();
       expect(storageProvider.upload).toHaveBeenCalledWith(
@@ -209,19 +251,70 @@ describe('QuotationsService', () => {
         expect.objectContaining({ to: CUSTOMER.email }),
       );
       expect(result.status).toBe(QuotationStatus.SENT);
+      expect(result.emailedAt).toBeInstanceOf(Date);
+      expect(auditService.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'quotation.issued' }),
+      );
+      expect(auditService.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'quotation.emailed' }),
+      );
     });
 
-    it('rejects sending a quotation that is not a draft', async () => {
-      quotationsRepository.findByIdInCurrentOrganization.mockResolvedValue(sent as never);
+    it('re-emails a sent quotation using the stored PDF without generating a new one', async () => {
+      quotationsRepository.findByIdInCurrentOrganization.mockResolvedValue({ ...sent } as never);
+      quotationsRepository.findByIdForUpdate.mockResolvedValue({ ...sent } as never);
 
-      await expect(service.send('quotation-1')).rejects.toThrow(
-        'Cannot transition a quotation from "sent" to "sent"',
+      await service.send('quotation-1', 'user-1');
+
+      expect(pdfService.generate).not.toHaveBeenCalled();
+      expect(storageProvider.download).toHaveBeenCalledWith(sent.pdfStorageKey);
+      expect(emailProvider.send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: CUSTOMER.email,
+          attachments: [
+            expect.objectContaining({ content: Buffer.from('stored-quote-pdf') }),
+          ],
+        }),
+      );
+      expect(auditService.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'quotation.emailed' }),
+      );
+    });
+
+    it('rejects emailing when emailedAt changed while waiting for the row lock (409)', async () => {
+      quotationsRepository.findByIdInCurrentOrganization.mockResolvedValue({
+        ...draft,
+        emailedAt: null,
+      } as never);
+      quotationsRepository.findByIdForUpdate.mockResolvedValue({
+        ...sent,
+        emailedAt: new Date('2026-12-30T12:00:00.000Z'),
+      } as never);
+
+      await expect(service.send('quotation-1', 'user-1')).rejects.toThrow(
+        'This quotation was already emailed by a concurrent request',
+      );
+      expect(emailProvider.send).not.toHaveBeenCalled();
+    });
+
+    it('rejects sending a quotation that is already accepted', async () => {
+      quotationsRepository.findByIdInCurrentOrganization.mockResolvedValue({
+        ...sent,
+        status: QuotationStatus.ACCEPTED,
+      } as never);
+      quotationsRepository.findByIdForUpdate.mockResolvedValue({
+        ...sent,
+        status: QuotationStatus.ACCEPTED,
+      } as never);
+
+      await expect(service.send('quotation-1', 'user-1')).rejects.toThrow(
+        'Cannot transition a quotation from "accepted" to "sent"',
       );
       expect(emailProvider.send).not.toHaveBeenCalled();
     });
 
     it('rejects accepting a quotation that was never sent', async () => {
-      quotationsRepository.findByIdInCurrentOrganization.mockResolvedValue(draft as never);
+      quotationsRepository.findByIdForUpdate.mockResolvedValue({ ...draft } as never);
 
       await expect(service.accept('quotation-1')).rejects.toThrow(
         'Cannot transition a quotation from "draft" to "accepted"',
@@ -229,7 +322,7 @@ describe('QuotationsService', () => {
     });
 
     it('rejects accepting an already-rejected quotation', async () => {
-      quotationsRepository.findByIdInCurrentOrganization.mockResolvedValue({
+      quotationsRepository.findByIdForUpdate.mockResolvedValue({
         ...sent,
         status: QuotationStatus.REJECTED,
       } as never);
@@ -240,7 +333,7 @@ describe('QuotationsService', () => {
     });
 
     it('accepts a sent quotation', async () => {
-      quotationsRepository.findByIdInCurrentOrganization.mockResolvedValue(sent as never);
+      quotationsRepository.findByIdForUpdate.mockResolvedValue({ ...sent } as never);
 
       const result = await service.accept('quotation-1');
 
