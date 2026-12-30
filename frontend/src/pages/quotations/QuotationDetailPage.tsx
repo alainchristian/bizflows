@@ -28,7 +28,7 @@ import {
 import { fromRateBasisPoints } from '../../features/tax/schemas.ts'
 import { ApiError } from '../../lib/api.ts'
 import { formatMoney } from '../../lib/intl.ts'
-import { formatReportLabel, formatUtcDate } from '../../lib/report-money.ts'
+import { formatReportLabel, formatUtcDate, formatUtcDateTime } from '../../lib/report-money.ts'
 import { useOrganizationStore } from '../../stores/organization-store.ts'
 
 const STATUS_TONE: Record<QuotationStatus, StatusTone> = {
@@ -295,6 +295,46 @@ export function QuotationDetailPage() {
               Add an email address for {customer.name}
             </Link>
             .
+          </div>
+        )}
+
+        {(quotation.status === 'accepted' || quotation.status === 'rejected') && (
+          <div
+            className="border-b border-[var(--bf-border)] bg-[var(--bf-bg)]/50 px-6 py-3 text-sm text-[var(--bf-text-secondary)]"
+            data-testid="quotation-response-summary"
+          >
+            {(() => {
+              const verb = quotation.status === 'accepted' ? 'Accepted' : 'Declined'
+              const when = quotation.respondedAt
+                ? formatUtcDateTime(quotation.respondedAt, businessTimezone)
+                : null
+              if (quotation.responseSource === 'share_link') {
+                return (
+                  <>
+                    <p>
+                      {verb} by{' '}
+                      <span className="font-medium text-[var(--bf-text)]">
+                        {quotation.responderName ?? 'customer'}
+                      </span>{' '}
+                      via share link{when ? ` on ${when}` : ''}.
+                    </p>
+                    {quotation.status === 'rejected' && quotation.responseReason && (
+                      <p className="mt-1 text-xs text-[var(--bf-text-muted)]">
+                        Reason: {quotation.responseReason}
+                      </p>
+                    )}
+                  </>
+                )
+              }
+              if (quotation.responseSource === 'staff') {
+                return (
+                  <p>
+                    {verb} (recorded by staff){when ? ` on ${when}` : ''}.
+                  </p>
+                )
+              }
+              return <p>{when ? `${verb} on ${when}.` : `${verb}.`}</p>
+            })()}
           </div>
         )}
 

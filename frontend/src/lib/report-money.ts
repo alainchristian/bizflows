@@ -63,3 +63,35 @@ export function formatUtcDate(
   const day = parts.find((p) => p.type === 'day')?.value ?? '01'
   return `${year}-${month}-${day}`
 }
+
+/**
+ * Formats an ISO timestamp as YYYY-MM-DD HH:mm in the business's IANA time zone
+ * (falling back to UTC if invalid or omitted).
+ */
+export function formatUtcDateTime(
+  value: string | null | undefined,
+  timezone?: string | null,
+): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) {
+    return value
+  }
+  const tz = timezone && isValidIanaTimezone(timezone) ? timezone : 'UTC'
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(date)
+  const year = parts.find((p) => p.type === 'year')?.value ?? '0000'
+  const month = parts.find((p) => p.type === 'month')?.value ?? '01'
+  const day = parts.find((p) => p.type === 'day')?.value ?? '01'
+  const rawHour = parts.find((p) => p.type === 'hour')?.value ?? '00'
+  const hour = rawHour === '24' ? '00' : rawHour
+  const minute = parts.find((p) => p.type === 'minute')?.value ?? '00'
+  return `${year}-${month}-${day} ${hour}:${minute}`
+}

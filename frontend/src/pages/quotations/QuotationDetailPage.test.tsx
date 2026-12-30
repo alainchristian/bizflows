@@ -252,4 +252,70 @@ describe('QuotationDetailPage (INSTRUCTION-013 Part B)', () => {
     // G2: "Share link" button reappears once the link is turned off
     expect(await screen.findByRole('button', { name: 'Share link' })).toBeInTheDocument()
   })
+
+  it('shows customer share-link acceptance, decline with reason, and staff attribution in business timezone (INSTRUCTION-015 Part B)', async () => {
+    vi.mocked(getCustomer).mockResolvedValue({
+      id: 'cust-1',
+      name: 'Acme Co',
+      email: 'quotes@acme.test',
+      phone: null,
+      convertedFromLeadId: null,
+      createdAt: '',
+      contacts: [],
+      notes: [],
+    })
+
+    // 1. Accepted via share link
+    vi.mocked(getQuotation).mockResolvedValue({
+      ...baseQuotation,
+      status: 'accepted',
+      pdfStorageKey: 'org/org-1/quotations/q-1/quotation-1.pdf',
+      sentAt: '2026-12-30T10:00:00.000Z',
+      respondedAt: '2026-12-30T14:35:00.000Z',
+      responseSource: 'share_link',
+      responderName: 'Alice Buyer',
+      responseReason: null,
+    })
+    const r1 = renderDetail()
+    expect(await screen.findByTestId('quotation-response-summary')).toHaveTextContent(
+      'Accepted by Alice Buyer via share link on 2026-12-30 14:35.',
+    )
+    r1.unmount()
+
+    // 2. Declined via share link with reason
+    vi.mocked(getQuotation).mockResolvedValue({
+      ...baseQuotation,
+      status: 'rejected',
+      pdfStorageKey: 'org/org-1/quotations/q-1/quotation-1.pdf',
+      sentAt: '2026-12-30T10:00:00.000Z',
+      respondedAt: '2026-12-30T15:10:00.000Z',
+      responseSource: 'share_link',
+      responderName: 'Bob Decliner',
+      responseReason: 'Budget frozen',
+    })
+    const r2 = renderDetail()
+    const summary2 = await screen.findByTestId('quotation-response-summary')
+    expect(summary2).toHaveTextContent(
+      'Declined by Bob Decliner via share link on 2026-12-30 15:10.',
+    )
+    expect(summary2).toHaveTextContent('Reason: Budget frozen')
+    r2.unmount()
+
+    // 3. Staff answer
+    vi.mocked(getQuotation).mockResolvedValue({
+      ...baseQuotation,
+      status: 'accepted',
+      pdfStorageKey: 'org/org-1/quotations/q-1/quotation-1.pdf',
+      sentAt: '2026-12-30T10:00:00.000Z',
+      respondedAt: '2026-12-30T16:00:00.000Z',
+      responseSource: 'staff',
+      responderName: null,
+      responseReason: null,
+    })
+    const r3 = renderDetail()
+    expect(await screen.findByTestId('quotation-response-summary')).toHaveTextContent(
+      'Accepted (recorded by staff) on 2026-12-30 16:00.',
+    )
+    r3.unmount()
+  })
 })

@@ -133,6 +133,9 @@ describe('PublicDocumentPage (INSTRUCTION-014 Part B)', () => {
           status: 'sent',
           totalAmount: 45000,
           currency: 'USD',
+          canRespond: true,
+          respondedAt: null,
+          responseOutcome: null,
         }),
     })
 
@@ -142,7 +145,287 @@ describe('PublicDocumentPage (INSTRUCTION-014 Part B)', () => {
     expect(screen.getByText('Issued')).toBeInTheDocument()
     expect(screen.getByText('Valid until')).toBeInTheDocument()
     expect(screen.getByText('2027-01-15')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Decline' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Download PDF' })).toBeEnabled()
+  })
+
+  it('accepts a quotation via confirmation dialog, shows result and date, and sends no auth/org headers (INSTRUCTION-015 Part B)', async () => {
+    useAuthStore.getState().setAuth({
+      accessToken: 'secret-jwt',
+      refreshToken: 'secret-refresh',
+      user: {
+        id: 'u-1',
+        email: 'owner@acme.test',
+        fullName: 'Owner',
+        emailVerified: true,
+        emailVerifiedAt: '2026-01-01T00:00:00.000Z',
+      },
+    })
+    useOrganizationStore.getState().setCurrentOrganizationId('org-999')
+
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        text: async () =>
+          JSON.stringify({
+            documentType: 'quotation',
+            businessName: 'Acme Studio',
+            customerName: 'Green Leaf Co',
+            documentNumber: 'Q-0020',
+            issueDate: '2026-12-28',
+            validUntil: '2027-01-15',
+            status: 'sent',
+            totalAmount: 45000,
+            currency: 'USD',
+            canRespond: true,
+            respondedAt: null,
+            responseOutcome: null,
+          }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        text: async () =>
+          JSON.stringify({
+            documentType: 'quotation',
+            businessName: 'Acme Studio',
+            customerName: 'Green Leaf Co',
+            documentNumber: 'Q-0020',
+            issueDate: '2026-12-28',
+            validUntil: '2027-01-15',
+            status: 'accepted',
+            totalAmount: 45000,
+            currency: 'USD',
+            canRespond: false,
+            respondedAt: '2026-12-30',
+            responseOutcome: 'accepted',
+          }),
+      })
+
+    renderPublicRoute('quote-accept-token')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Accept' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toBeInTheDocument()
+    expect(dialog).toHaveTextContent(/cannot be changed/i)
+    expect(dialog).toHaveTextContent('Q-0020')
+    expect(dialog).toHaveTextContent('450.00 USD')
+
+    await userEvent.type(screen.getByLabelText(/Your name/i), 'Alice Buyer')
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm accept' }))
+
+    expect(await screen.findByText(/Quotation accepted on 2026-12-30/i)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Decline' })).not.toBeInTheDocument()
+
+    for (const [, init] of fetchMock.mock.calls) {
+      const headers = (init as RequestInit | undefined)?.headers as Record<string, string> | undefined
+      expect(headers?.Authorization).toBeUndefined()
+      expect(headers?.['X-Organization-Id']).toBeUndefined()
+    }
+  })
+
+  it('declines a quotation with optional reason and handles 409 by reloading the document (INSTRUCTION-015 Part B)', async () => {
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        text: async () =>
+          JSON.stringify({
+            documentType: 'quotation',
+            businessName: 'Acme Studio',
+            customerName: 'Green Leaf Co',
+            documentNumber: 'Q-0021',
+            issueDate: '2026-12-28',
+            validUntil: '2027-01-15',
+            status: 'sent',
+            totalAmount: 45000,
+            currency: 'USD',
+            canRespond: true,
+            respondedAt: null,
+            responseOutcome: null,
+          }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        statusText: 'Conflict',
+        text: async () =>
+          JSON.stringify({
+            statusCode: 409,
+            message: 'This quotation has already been accepted',
+          }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        text: async () =>
+          JSON.stringify({
+            documentType: 'quotation',
+            businessName: 'Acme Studio',
+            customerName: 'Green Leaf Co',
+            documentNumber: 'Q-0021',
+            issueDate: '2026-12-28',
+            validUntil: '2027-01-15',
+            status: 'accepted',
+            totalAmount: 45000,
+            currency: 'USD',
+            canRespond: false,
+            respondedAt: '2026-12-30',
+            responseOutcome: 'accepted',
+          }),
+      })
+
+    renderPublicRoute('quote-conflict-token')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Decline' }))
+    await userEvent.type(screen.getByLabelText(/Your name/i), 'Bob Decliner')
+    await userEvent.type(screen.getByLabelText(/Reason/i), 'Too expensive')
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm decline' }))
+
+    expect(
+      await screen.findByText(/This quotation has already been accepted/i),
+    ).toBeInTheDocument()
+    expect(await screen.findByText(/Quotation accepted on 2026-12-30/i)).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('shows closed notice with contact message and keeps Download PDF when validUntil has passed (INSTRUCTION-015 Part B)', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () =>
+        JSON.stringify({
+          documentType: 'quotation',
+          businessName: 'Acme Studio',
+          customerName: 'Late Client',
+          documentNumber: 'Q-0022',
+          issueDate: '2026-01-01',
+          validUntil: '2026-01-15',
+          status: 'sent',
+          totalAmount: 45000,
+          currency: 'USD',
+          canRespond: false,
+          respondedAt: null,
+          responseOutcome: null,
+        }),
+    })
+
+    renderPublicRoute('quote-expired-window-token')
+
+    expect(
+      await screen.findByText(/no longer open for a response.*contact Acme Studio/i),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Decline' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Download PDF' })).toBeEnabled()
+  })
+
+  it('closes dialog and shows Document not found when POST returns 404 (REVIEW-015 G3)', async () => {
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        text: async () =>
+          JSON.stringify({
+            documentType: 'quotation',
+            businessName: 'Acme Studio',
+            customerName: 'Revoked Mid-View',
+            documentNumber: 'Q-0030',
+            issueDate: '2026-12-28',
+            validUntil: '2027-01-15',
+            status: 'sent',
+            totalAmount: 45000,
+            currency: 'USD',
+            canRespond: true,
+            respondedAt: null,
+            responseOutcome: null,
+          }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        statusText: 'Not Found',
+        text: async () => JSON.stringify({ statusCode: 404, message: 'Document not found' }),
+      })
+
+    renderPublicRoute('revoked-while-open-token')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Accept' }))
+    await userEvent.type(screen.getByLabelText(/Your name/i), 'Alice Buyer')
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm accept' }))
+
+    expect(await screen.findByText('Document not found')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Decline' })).not.toBeInTheDocument()
+  })
+
+  it('shows Declined badge (not Rejected) for a declined quotation and rejects invisible names on screen (REVIEW-015 G1 & G4)', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () =>
+        JSON.stringify({
+          documentType: 'quotation',
+          businessName: 'Acme Studio',
+          customerName: 'Declined Client',
+          documentNumber: 'Q-0031',
+          issueDate: '2026-12-28',
+          validUntil: '2027-01-15',
+          status: 'rejected',
+          totalAmount: 45000,
+          currency: 'USD',
+          canRespond: false,
+          respondedAt: '2026-12-30',
+          responseOutcome: 'declined',
+        }),
+    })
+
+    const r1 = renderPublicRoute('declined-badge-token')
+    expect(await screen.findByText('Declined')).toBeInTheDocument()
+    expect(screen.queryByText('Rejected')).not.toBeInTheDocument()
+    expect(screen.getByText(/Quotation declined on 2026-12-30/i)).toBeInTheDocument()
+    r1.unmount()
+
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () =>
+        JSON.stringify({
+          documentType: 'quotation',
+          businessName: 'Acme Studio',
+          customerName: 'Space Client',
+          documentNumber: 'Q-0032',
+          issueDate: '2026-12-28',
+          validUntil: '2027-01-15',
+          status: 'sent',
+          totalAmount: 45000,
+          currency: 'USD',
+          canRespond: true,
+          respondedAt: null,
+          responseOutcome: null,
+        }),
+    })
+
+    const r2 = renderPublicRoute('invisible-name-token')
+    await userEvent.click(await screen.findByRole('button', { name: 'Accept' }))
+    await userEvent.type(screen.getByLabelText(/Your name/i), '\u00A0\u200B\u3000')
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm accept' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/at least 2 letters or numbers/i)
+    // No POST sent
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    r2.unmount()
   })
 
   it('shows Cancelled notice and hides balance and Download PDF for a voided invoice', async () => {

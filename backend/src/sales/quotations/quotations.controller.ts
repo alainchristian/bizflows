@@ -61,14 +61,14 @@ export class QuotationsController {
 
   @RequirePermission(Permission.SALES_QUOTATIONS_MANAGE)
   @Post(':id/accept')
-  accept(@Param('id', ParseUUIDPipe) id: string) {
-    return this.quotationsService.accept(id);
+  accept(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: JwtPayload) {
+    return this.quotationsService.accept(id, user.sub);
   }
 
   @RequirePermission(Permission.SALES_QUOTATIONS_MANAGE)
   @Post(':id/reject')
-  reject(@Param('id', ParseUUIDPipe) id: string) {
-    return this.quotationsService.reject(id);
+  reject(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: JwtPayload) {
+    return this.quotationsService.reject(id, user.sub);
   }
 
   @RequirePermission(Permission.SALES_QUOTATIONS_MANAGE)
