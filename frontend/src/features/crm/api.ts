@@ -68,6 +68,35 @@ export function listCustomers() {
   return apiRequest<Customer[]>('/crm/customers', { auth: true, org: true })
 }
 
+export function createCustomer(input: {
+  name: string
+  email?: string | null
+  phone?: string | null
+}) {
+  return apiRequest<Customer>('/crm/customers', {
+    method: 'POST',
+    body: input,
+    auth: true,
+    org: true,
+  })
+}
+
+export function updateCustomer(
+  id: string,
+  input: {
+    name?: string
+    email?: string | null
+    phone?: string | null
+  },
+) {
+  return apiRequest<Customer>(`/crm/customers/${id}`, {
+    method: 'PATCH',
+    body: input,
+    auth: true,
+    org: true,
+  })
+}
+
 export function getCustomer(id: string) {
   return apiRequest<CustomerDetail>(`/crm/customers/${id}`, { auth: true, org: true })
 }

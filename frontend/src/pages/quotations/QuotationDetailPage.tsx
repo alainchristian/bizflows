@@ -16,6 +16,7 @@ import {
   type QuotationStatus,
 } from '../../features/quotations/api.ts'
 import { fromRateBasisPoints } from '../../features/tax/schemas.ts'
+import { ApiError } from '../../lib/api.ts'
 import { formatMoney } from '../../lib/intl.ts'
 
 const STATUS_TONE: Record<QuotationStatus, StatusTone> = {
@@ -79,9 +80,23 @@ export function QuotationDetailPage() {
       </div>
 
       {activeMutation?.isError && (
-        <Callout.Root color="red">
+        <Callout.Root color="red" role="alert">
           <Callout.Text>
             <ApiErrorMessage error={activeMutation.error} />
+            {activeMutation === sendMutation &&
+              activeMutation.error instanceof ApiError &&
+              /no email/i.test(activeMutation.error.message) && (
+                <>
+                  {' '}
+                  <Link
+                    to={`/crm/customers/${quotation.customerId}`}
+                    className="font-medium underline"
+                  >
+                    Add an email address for {customer?.name ?? 'this customer'}
+                  </Link>
+                  .
+                </>
+              )}
           </Callout.Text>
         </Callout.Root>
       )}

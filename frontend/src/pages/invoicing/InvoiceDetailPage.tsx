@@ -199,11 +199,25 @@ export function InvoiceDetailPage() {
       </div>
 
       {activeMutation?.isError && (
-        <Callout.Root color="red">
+        <Callout.Root color="red" role="alert">
           <Callout.Text>
             {activeMutation.error instanceof ApiError
               ? activeMutation.error.message
               : 'Something went wrong. Please try again.'}
+            {activeMutation === sendMutation &&
+              activeMutation.error instanceof ApiError &&
+              /no email/i.test(activeMutation.error.message) && (
+                <>
+                  {' '}
+                  <Link
+                    to={`/crm/customers/${invoice.customerId}`}
+                    className="font-medium underline"
+                  >
+                    Add an email address for {customer?.name ?? 'this customer'}
+                  </Link>
+                  .
+                </>
+              )}
           </Callout.Text>
         </Callout.Root>
       )}
@@ -496,47 +510,47 @@ export function InvoiceDetailPage() {
           invoice.status !== 'draft' &&
           invoice.status !== 'void' &&
           balanceDue > 0 && (
-          <form
-            className="bf-card flex flex-col gap-4 p-6 md:col-span-5"
-            onSubmit={handleSubmit((values) => creditNoteMutation.mutate(values))}
-          >
-            <h3 className="text-sm font-semibold text-[var(--bf-text)]">Issue a credit note</h3>
-            <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
-              Amount
-              <TextField.Root
-                inputMode="decimal"
-                placeholder="0.00"
-                disabled={!canWrite}
-                {...register('amount')}
-              />
-              {errors.amount && (
-                <span className="text-xs font-normal text-[var(--bf-danger)]">
-                  {errors.amount.message}
-                </span>
-              )}
-            </label>
-            <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
-              Reason
-              <TextArea disabled={!canWrite} {...register('reason')} />
-              {errors.reason && (
-                <span className="text-xs font-normal text-[var(--bf-danger)]">
-                  {errors.reason.message}
-                </span>
-              )}
-            </label>
-            <Button
-              type="submit"
-              disabled={creditNoteMutation.isPending || !canWrite}
-              title={writeDisabledReason}
-              className="w-fit"
+            <form
+              className="bf-card flex flex-col gap-4 p-6 md:col-span-5"
+              onSubmit={handleSubmit((values) => creditNoteMutation.mutate(values))}
             >
-              {creditNoteMutation.isPending ? 'Issuing...' : 'Issue credit note'}
-            </Button>
-            {writeDisabledReason && (
-              <p className="text-xs text-[var(--bf-text-muted)]">{writeDisabledReason}</p>
-            )}
-          </form>
-        )}
+              <h3 className="text-sm font-semibold text-[var(--bf-text)]">Issue a credit note</h3>
+              <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
+                Amount
+                <TextField.Root
+                  inputMode="decimal"
+                  placeholder="0.00"
+                  disabled={!canWrite}
+                  {...register('amount')}
+                />
+                {errors.amount && (
+                  <span className="text-xs font-normal text-[var(--bf-danger)]">
+                    {errors.amount.message}
+                  </span>
+                )}
+              </label>
+              <label className="flex flex-col gap-1.5 text-xs font-medium text-[var(--bf-text)]">
+                Reason
+                <TextArea disabled={!canWrite} {...register('reason')} />
+                {errors.reason && (
+                  <span className="text-xs font-normal text-[var(--bf-danger)]">
+                    {errors.reason.message}
+                  </span>
+                )}
+              </label>
+              <Button
+                type="submit"
+                disabled={creditNoteMutation.isPending || !canWrite}
+                title={writeDisabledReason}
+                className="w-fit"
+              >
+                {creditNoteMutation.isPending ? 'Issuing...' : 'Issue credit note'}
+              </Button>
+              {writeDisabledReason && (
+                <p className="text-xs text-[var(--bf-text-muted)]">{writeDisabledReason}</p>
+              )}
+            </form>
+          )}
       </div>
 
       {/* Record Payment Slide-Over */}

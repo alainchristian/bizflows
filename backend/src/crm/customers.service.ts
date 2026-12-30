@@ -1,5 +1,8 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service.js';
 import { CreateContactDto } from './dto/create-contact.dto.js';
+import { CreateCustomerDto } from './dto/create-customer.dto.js';
+import { UpdateCustomerDto } from './dto/update-customer.dto.js';
 import { Contact } from './entities/contact.entity.js';
 import { Customer } from './entities/customer.entity.js';
 import { CustomerNote } from './entities/customer-note.entity.js';
@@ -12,13 +15,64 @@ export interface CustomerDetail extends Customer {
   notes: CustomerNote[];
 }
 
+function auditableCustomerFields(customer: Pick<Customer, 'name' | 'email' | 'phone'>) {
+  return {
+    name: customer.name,
+    email: customer.email,
+    phone: customer.phone,
+  };
+}
+
 @Injectable()
 export class CustomersService {
   constructor(
     private readonly customersRepository: CustomersRepository,
     private readonly contactsRepository: ContactsRepository,
     private readonly customerNotesRepository: CustomerNotesRepository,
+    private readonly auditService: AuditService,
   ) {}
+
+  async create(dto: CreateCustomerDto, actorUserId: string): Promise<Customer> {
+    const customer = await this.customersRepository.create({
+      name: dto.name,
+      email: dto.email ?? null,
+      phone: dto.phone ?? null,
+      convertedFromLeadId: null,
+    });
+
+    await this.auditService.record({
+      actorUserId,
+      action: 'customer.created',
+      entityType: 'customer',
+      entityId: customer.id,
+      oldValue: null,
+      newValue: auditableCustomerFields(customer),
+    });
+
+    return customer;
+  }
+
+  async update(id: string, dto: UpdateCustomerDto, actorUserId: string): Promise<Customer> {
+    const customer = await this.findById(id);
+    const oldValue = auditableCustomerFields(customer);
+
+    const updated = await this.customersRepository.mergeAndSave(customer, {
+      ...(dto.name !== undefined ? { name: dto.name } : {}),
+      ...(dto.email !== undefined ? { email: dto.email } : {}),
+      ...(dto.phone !== undefined ? { phone: dto.phone } : {}),
+    });
+
+    await this.auditService.record({
+      actorUserId,
+      action: 'customer.updated',
+      entityType: 'customer',
+      entityId: updated.id,
+      oldValue,
+      newValue: auditableCustomerFields(updated),
+    });
+
+    return updated;
+  }
 
   list(): Promise<Customer[]> {
     return this.customersRepository.listForCurrentOrganization();
