@@ -26,6 +26,7 @@ describe('Connection Pool & Transaction Safety (F1, F2, F4 e2e)', () => {
       new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
     );
     await app.init();
+    await app.listen(0);
   });
 
   afterAll(async () => {

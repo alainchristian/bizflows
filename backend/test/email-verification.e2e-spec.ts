@@ -33,6 +33,35 @@ function extractVerifyToken(emailProvider: MemoryEmailProvider, email: string): 
   return match[1];
 }
 
+async function waitForNewVerifyToken(
+  emailProvider: MemoryEmailProvider,
+  email: string,
+  previousCount: number,
+): Promise<string> {
+  const normalized = email.trim().toLowerCase();
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    const matches = emailProvider.sentMessages.filter(
+      (m) => m.to.toLowerCase() === normalized && m.text.includes('/verify-email#'),
+    );
+    if (matches.length > previousCount) {
+      const match = /\/verify-email#([A-Za-z0-9_-]+)/.exec(matches[matches.length - 1].text);
+      if (match) {
+        return match[1];
+      }
+    }
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error(`Timed out waiting for verification email for ${normalized}`);
+}
+
+function countVerifyEmails(emailProvider: MemoryEmailProvider, email: string): number {
+  const normalized = email.trim().toLowerCase();
+  return emailProvider.sentMessages.filter(
+    (m) => m.to.toLowerCase() === normalized && m.text.includes('/verify-email#'),
+  ).length;
+}
+
 describe('Email Verification (e2e)', () => {
   let app: INestApplication<App>;
   let emailProvider: MemoryEmailProvider;
@@ -160,11 +189,12 @@ describe('Email Verification (e2e)', () => {
     expect(quoteCheck.body.pdfStorageKey).toBeNull();
 
     // 4. Resend verification supersedes firstToken; expired token fails; parallel verify -> one 200, one 400
+    const beforeOwnerResend = countVerifyEmails(emailProvider, ownerEmail);
     await request(app.getHttpServer())
       .post('/api/v1/auth/resend-verification')
       .set('Authorization', `Bearer ${ownerToken}`)
       .expect(200);
-    const secondToken = extractVerifyToken(emailProvider, ownerEmail);
+    const secondToken = await waitForNewVerifyToken(emailProvider, ownerEmail, beforeOwnerResend);
     expect(secondToken).not.toBe(firstToken);
 
     const superseded = await request(app.getHttpServer())
@@ -233,11 +263,12 @@ describe('Email Verification (e2e)', () => {
     expect(expiredVerify.body.message).toBe(INVALID_VERIFICATION_TOKEN_MESSAGE);
 
     // Resend fresh token, verify, and accept invitation -> 201
+    const beforeInviteeResend = countVerifyEmails(emailProvider, inviteeEmail);
     await request(app.getHttpServer())
       .post('/api/v1/auth/resend-verification')
       .set('Authorization', `Bearer ${inviteeToken}`)
       .expect(200);
-    const freshToken = extractVerifyToken(emailProvider, inviteeEmail);
+    const freshToken = await waitForNewVerifyToken(emailProvider, inviteeEmail, beforeInviteeResend);
     await request(app.getHttpServer())
       .post('/api/v1/auth/verify-email')
       .send({ token: freshToken })
@@ -270,6 +301,48 @@ describe('Email Verification (e2e)', () => {
         .send({ email, password: 'SafePassword1!' })
         .expect(200);
     } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('POST /auth/resend-verification returns immediately and sends mail after the response', async () => {
+    const email = uniqueEmail('async-resend');
+    const reg = await request(app.getHttpServer())
+      .post('/api/v1/auth/register')
+      .send({ email, password: 'AsyncPassword1!', fullName: 'Async Resend User' })
+      .expect(201);
+    const accessToken = reg.body.accessToken as string;
+
+    let mailStarted = false;
+    let releaseMail!: () => void;
+    const mailGate = new Promise<void>((resolve) => {
+      releaseMail = resolve;
+    });
+
+    const spy = vi.spyOn(emailProvider, 'send').mockImplementationOnce(async () => {
+      mailStarted = true;
+      await mailGate;
+    });
+
+    try {
+      const start = Date.now();
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/resend-verification')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(200);
+      const elapsed = Date.now() - start;
+
+      // Response returned without waiting for mailGate to resolve
+      expect(elapsed).toBeLessThan(1500);
+
+      // Give setImmediate a tick to invoke the email provider
+      const deadline = Date.now() + 1000;
+      while (!mailStarted && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      expect(mailStarted).toBe(true);
+    } finally {
+      releaseMail();
       spy.mockRestore();
     }
   });

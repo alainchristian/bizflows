@@ -24,6 +24,7 @@
     "migration:generate": "npm run typeorm -- migration:generate",
     "migration:run": "npm run typeorm -- migration:run",
     "migration:revert": "npm run typeorm -- migration:revert",
+    "db:set-role-passwords": "tsx src/database/scripts/set-role-passwords.ts",
     "platform:create-owner": "tsx src/platform/scripts/create-platform-owner.ts"
   },
   "dependencies": {

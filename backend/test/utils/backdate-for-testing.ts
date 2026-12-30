@@ -25,7 +25,7 @@ export async function backdateColumn(
     id: string;
     organizationId: string;
     userId: string;
-    value: Date;
+    value: Date | string;
   },
 ): Promise<void> {
   const dataSource = app.get(DataSource);
