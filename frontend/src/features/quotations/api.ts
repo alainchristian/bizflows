@@ -126,6 +126,51 @@ export function expireQuotation(id: string) {
   })
 }
 
+export interface UnseenCustomerAnswerItem {
+  quotationId: string
+  quotationNumber: string
+  customerName: string
+  outcome: 'accepted' | 'declined'
+  responderName: string | null
+  reason: string | null
+  respondedAt: string
+  totalAmount: number
+  currencyCode: string
+}
+
+export interface UnseenCustomerAnswersResponse {
+  totalCount: number
+  canMarkSeen: boolean
+  items: UnseenCustomerAnswerItem[]
+}
+
 export function getQuotationPdfUrl(id: string) {
   return apiRequest<{ url: string }>(`/sales/quotations/${id}/pdf`, { auth: true, org: true })
+}
+
+export function listUnseenQuotationAnswers() {
+  return apiRequest<UnseenCustomerAnswersResponse>('/sales/quotations/unseen-answers', {
+    auth: true,
+    org: true,
+  })
+}
+
+export function markQuotationResponseSeen(quotationId: string) {
+  return apiRequest<{ quotationId: string; seenAt: string; seenByUserId: string | null }>(
+    `/sales/quotations/${quotationId}/mark-response-seen`,
+    {
+      method: 'POST',
+      auth: true,
+      org: true,
+    },
+  )
+}
+
+export function markAllQuotationResponsesSeen(upToQuotationId: string) {
+  return apiRequest<{ markedCount: number }>('/sales/quotations/unseen-answers/mark-all-seen', {
+    method: 'POST',
+    body: { upToQuotationId },
+    auth: true,
+    org: true,
+  })
 }

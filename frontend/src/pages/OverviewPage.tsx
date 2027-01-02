@@ -2,6 +2,7 @@ import { Button } from '@radix-ui/themes'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { CustomerAnswersCard } from '../components/CustomerAnswersCard.tsx'
 import { MetricStrip } from '../components/MetricStrip.tsx'
 import { PageHeader } from '../components/PageHeader.tsx'
 import { QueryErrorBanner } from '../components/QueryErrorBanner.tsx'
@@ -266,6 +267,13 @@ function OwnerAdminDashboard({
               detail: `${acceptedQuotes.length} accepted · ${activeLeads.length} active leads`,
             },
           ]}
+        />
+
+        <CustomerAnswersCard
+          organizationId={currentOrganizationId}
+          timezone={businessTz}
+          canWrite={canWrite}
+          writeDisabledReason={writeDisabledReason}
         />
 
         {/* Revenue vs Collections Chart + Table companion */}
@@ -736,6 +744,13 @@ function MemberDashboard({ currentOrganizationId }: { currentOrganizationId: str
             detail: `${acceptedQuotes.length} accepted · ${activeLeads.length} leads · ${baseCurrency} only`,
           },
         ]}
+      />
+
+      <CustomerAnswersCard
+        organizationId={currentOrganizationId}
+        timezone={organization?.timezone ?? 'UTC'}
+        canWrite={canWrite}
+        writeDisabledReason={writeDisabledReason}
       />
 
       {/* Billing Distribution + Pending Actions */}
