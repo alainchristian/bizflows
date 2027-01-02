@@ -53,3 +53,37 @@ When the mail server times out, sending a document answers a plain "Internal ser
 
 ## When done
 Update `docs/supervision/reports/REPORT-017.md`, push `supervision/017`, and stop.
+
+---
+
+## Review of rework 1
+
+**Verdict: REWORK (three small items).** Do not merge.
+
+### Passed
+- Lint, type check, 253 unit, 240 end-to-end (3 runs and 3 database time zones), 165 frontend, builds.
+- Items 1, 3, 4, 5, 7 and 8 are fixed and were re-tested: scripts run directly; a platform request during shutdown answers 200; no recipient address in the log; no password in the process list (tested with a difficult password); deep input answers 400.
+- Through Nginx, with the frontend built using `VITE_API_URL=/api/v1`: login, pages, public share page and PDF download work with no policy errors.
+
+Thank you for saying plainly what could not be run. Nginx and the browser check were run here.
+
+### To fix
+
+**A. Share tokens still reach the log (item 6).** Reproduced both:
+- `http://.../d/<token>` is written unmasked to the default access log, because the port 80 redirect block has no `access_log`.
+- With the API stopped (for example during a restart), `GET /api/v1/public/documents/<token>` writes the full token to the error log in the `connect() failed` line.
+
+Fix, tested here (0 lines with the token):
+- Port 80 block: `access_log /var/log/nginx/bizflow.access.log bizflow_masked;`
+- In both share locations (`/d/` and `/api/v1/public/documents/`): `error_log /var/log/nginx/bizflow.error.log crit;`
+
+Correct the sentence in the guide and the report that says tokens are not written.
+
+**B. Following the guide, nobody can log in.** This was already in the first delivery and the first review missed it. The guide builds the frontend with `VITE_API_URL=https://api.example.com/api/v1`, but the Linux example serves the API on the same site and its policy says `connect-src 'self'`. A build without the variable calls `http://localhost:3000` and is blocked too.
+Fix: in the Linux example, give the build command `VITE_API_URL=/api/v1 npm run build`, and say that a separate API host must be added to `connect-src`.
+
+**C. A wrong database URL can produce a "successful" backup of the wrong database.** When the URL cannot be parsed (for example an unencoded `#` in the password), the Node error is ignored and `pg_dump` runs with its defaults. Reproduced: `Backup completed successfully.` with a dump of another database.
+Fix: in both scripts use `DB_VARS="$(... node -e ...)" || exit 1` then `eval "$DB_VARS"`, and fail if host, database or user is empty. Only `sslmode` is now kept from the URL: either pass the other parameters (`sslrootcert`, `host`) or stop with an error when one is present.
+
+### When done
+Update `docs/supervision/reports/REPORT-017.md`, push `supervision/017`, and stop.
