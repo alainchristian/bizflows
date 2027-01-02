@@ -89,4 +89,15 @@ describe('roleHasPermission', () => {
     expect(roleHasPermission(MembershipRole.MEMBER, Permission.REPORTS_VIEW)).toBe(false);
     expect(roleHasPermission(MembershipRole.MEMBER, Permission.REPORTS_EXPORT)).toBe(false);
   });
+
+  it('grants members expense add/view and category view, while restricting edit/void and category management to owner/admin', () => {
+    expect(roleHasPermission(MembershipRole.MEMBER, Permission.EXPENSES_EXPENSES_VIEW)).toBe(true);
+    expect(roleHasPermission(MembershipRole.MEMBER, Permission.EXPENSES_EXPENSES_CREATE)).toBe(true);
+    expect(roleHasPermission(MembershipRole.MEMBER, Permission.EXPENSES_CATEGORIES_VIEW)).toBe(true);
+    expect(roleHasPermission(MembershipRole.MEMBER, Permission.EXPENSES_EXPENSES_MANAGE)).toBe(false);
+    expect(roleHasPermission(MembershipRole.MEMBER, Permission.EXPENSES_CATEGORIES_MANAGE)).toBe(false);
+
+    expect(roleHasPermission(MembershipRole.ADMIN, Permission.EXPENSES_EXPENSES_MANAGE)).toBe(true);
+    expect(roleHasPermission(MembershipRole.ADMIN, Permission.EXPENSES_CATEGORIES_MANAGE)).toBe(true);
+  });
 });

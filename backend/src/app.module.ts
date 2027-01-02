@@ -27,6 +27,9 @@ import { DocumentSharingModule } from './document-sharing/document-sharing.modul
 import { DocumentShareLink } from './document-sharing/entities/document-share-link.entity.js';
 import { PublicDocumentHeadersMiddleware } from './document-sharing/public-document-headers.middleware.js';
 import { PublicDocumentsController } from './document-sharing/public-documents.controller.js';
+import { ExpenseCategory } from './expenses/entities/expense-category.entity.js';
+import { Expense } from './expenses/entities/expense.entity.js';
+import { ExpensesModule } from './expenses/expenses.module.js';
 import { CreditNote } from './invoicing/entities/credit-note.entity.js';
 import { InvoiceItem } from './invoicing/entities/invoice-item.entity.js';
 import { Invoice } from './invoicing/entities/invoice.entity.js';
@@ -106,6 +109,8 @@ import { UsersModule } from './users/users.module.js';
           AuditLog,
           AuthActionToken,
           DocumentShareLink,
+          ExpenseCategory,
+          Expense,
         ],
         synchronize: false,
       }),
@@ -122,6 +127,7 @@ import { UsersModule } from './users/users.module.js';
     ReportsModule,
     PlatformModule,
     DocumentSharingModule,
+    ExpensesModule,
   ],
   controllers: [AppController],
   providers: [AppService],

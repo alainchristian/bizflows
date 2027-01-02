@@ -67,4 +67,11 @@ export enum Permission {
   /** Management reporting and financial exports are commercially sensitive (owner/admin only). */
   REPORTS_VIEW = 'reports.reports.view',
   REPORTS_EXPORT = 'reports.reports.export',
+
+  /** Expenses: members can add and view their own; owners/admins can view all, edit, void, and manage categories. */
+  EXPENSES_EXPENSES_VIEW = 'expenses.expenses.view',
+  EXPENSES_EXPENSES_CREATE = 'expenses.expenses.create',
+  EXPENSES_EXPENSES_MANAGE = 'expenses.expenses.manage',
+  EXPENSES_CATEGORIES_VIEW = 'expenses.categories.view',
+  EXPENSES_CATEGORIES_MANAGE = 'expenses.categories.manage',
 }

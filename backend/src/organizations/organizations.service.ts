@@ -2,8 +2,11 @@ import { randomUUID } from 'node:crypto';
 import {
   ConflictException,
   ForbiddenException,
+  forwardRef,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { In } from 'typeorm';
 import { MembershipRole } from '../common/memberships/membership-role.enum.js';
@@ -17,6 +20,7 @@ import {
   type SubscriptionState,
 } from '../common/subscription-state.js';
 import { TenantContextStore } from '../common/tenant-context/tenant-context.store.js';
+import { ExpenseCategoriesService } from '../expenses/expense-categories.service.js';
 import { CreateOrganizationDto } from './dto/create-organization.dto.js';
 import { UpdateOrganizationSettingsDto } from './dto/update-organization-settings.dto.js';
 import { Organization } from './entities/organization.entity.js';
@@ -36,6 +40,9 @@ export class OrganizationsService {
     private readonly tenantContext: TenantContextStore,
     private readonly membershipsService: MembershipsService,
     private readonly organizationSettings: OrganizationSettingsRepository,
+    @Optional()
+    @Inject(forwardRef(() => ExpenseCategoriesService))
+    private readonly expenseCategoriesService?: ExpenseCategoriesService,
   ) {}
 
   private get organizationsRepository() {
@@ -102,6 +109,10 @@ export class OrganizationsService {
       organizationId,
       MembershipRole.OWNER,
     );
+
+    if (this.expenseCategoriesService) {
+      await this.expenseCategoriesService.seedDefaultsForCurrentOrganization();
+    }
 
     return {
       id: organization.id,
