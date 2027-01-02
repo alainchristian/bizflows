@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 
@@ -18,9 +18,13 @@ import { DataSource } from 'typeorm';
  * "don't", enforced by code review, the same way CLAUDE.md's tenant-
  * scoping rules already rely on convention plus RLS as the backstop
  * rather than a compiler guarantee.
+ *
+ * Closes in `onApplicationShutdown` (after the HTTP server and workers finish
+ * in-flight work) rather than `onModuleDestroy` so a running job is not cut
+ * short during SIGTERM shutdown.
  */
 @Injectable()
-export class SystemDataSourceService implements OnModuleInit, OnModuleDestroy {
+export class SystemDataSourceService implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger(SystemDataSourceService.name);
   private dataSource!: DataSource;
 
@@ -35,8 +39,10 @@ export class SystemDataSourceService implements OnModuleInit, OnModuleDestroy {
     this.logger.log('System (RLS-bypassing) database connection established');
   }
 
-  async onModuleDestroy(): Promise<void> {
-    await this.dataSource.destroy();
+  async onApplicationShutdown(): Promise<void> {
+    if (this.dataSource?.isInitialized) {
+      await this.dataSource.destroy();
+    }
   }
 
   /** Runs `work` inside one transaction on the system connection. */

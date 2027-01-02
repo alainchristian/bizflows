@@ -4,9 +4,11 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import { CustomersService } from '../crm/customers.service.js';
+import { DocumentEmailLimiterService } from '../common/email/document-email-limiter.service.js';
 import { EMAIL_PROVIDER } from '../common/email/email-provider.interface.js';
 import type { EmailProvider } from '../common/email/email-provider.interface.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
@@ -77,6 +79,7 @@ export class InvoicesService {
     private readonly pdfService: PdfService,
     @Inject(STORAGE_PROVIDER) private readonly storageProvider: StorageProvider,
     @Inject(EMAIL_PROVIDER) private readonly emailProvider: EmailProvider,
+    @Optional() private readonly emailLimiter?: DocumentEmailLimiterService,
   ) {}
 
   async list(): Promise<InvoiceWithBalance[]> {
@@ -353,6 +356,13 @@ export class InvoicesService {
   }
 
   async send(id: string, actorUserId: string): Promise<InvoiceDetail> {
+    if (this.emailLimiter) {
+      return this.emailLimiter.runWithSlot(() => this.sendWithinSlot(id, actorUserId));
+    }
+    return this.sendWithinSlot(id, actorUserId);
+  }
+
+  private async sendWithinSlot(id: string, actorUserId: string): Promise<InvoiceDetail> {
     const snapshot = await this.findById(id);
     const initialEmailedAtMs = snapshot.emailedAt ? snapshot.emailedAt.getTime() : null;
 

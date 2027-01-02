@@ -11,9 +11,17 @@ export async function verifyUserEmailThroughApi(
 ): Promise<void> {
   const emailProvider = app.get<MemoryEmailProvider>(EMAIL_PROVIDER);
   const normalized = email.trim().toLowerCase();
-  const message = [...emailProvider.sentMessages]
-    .reverse()
-    .find((m) => m.to.toLowerCase() === normalized && m.text.includes('/verify-email#'));
+  const findMessage = () =>
+    [...emailProvider.sentMessages]
+      .reverse()
+      .find((m) => m.to.toLowerCase() === normalized && m.text.includes('/verify-email#'));
+
+  let message = findMessage();
+  const deadline = Date.now() + 1_000;
+  while (!message && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    message = findMessage();
+  }
   if (!message) {
     throw new Error(`No verification email found in MemoryEmailProvider for ${normalized}`);
   }

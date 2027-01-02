@@ -33,6 +33,16 @@ export class TenantTransactionInterceptor implements NestInterceptor {
         if (queryRunner && !queryRunner.isReleased) {
           await queryRunner.release();
         }
+        const callbacks = this.tenantContext.drainAfterCommitCallbacks();
+        for (const cb of callbacks) {
+          setImmediate(() => {
+            try {
+              cb();
+            } catch {
+              // Post-commit hooks (e.g. async email dispatch) handle their own logging.
+            }
+          });
+        }
         return data;
       }),
     );

@@ -130,6 +130,8 @@ describe('Connection Pool & Transaction Safety (F1, F2, F4 e2e)', () => {
     expect(meResults.every((r) => r.status === 200)).toBe(true);
 
     // 20 simultaneous POST /invoicing/invoices/:id/send
+    // With the email concurrency cap strictly below DB_POOL_MAX (INSTRUCTION-017 Part B),
+    // excess simultaneous sends fail fast with 503 rather than exhausting the DB pool.
     const invSendResults = await Promise.all(
       Array.from({ length: 20 }, () =>
         request(app.getHttpServer())
@@ -137,7 +139,7 @@ describe('Connection Pool & Transaction Safety (F1, F2, F4 e2e)', () => {
           .set('Authorization', `Bearer ${owner.accessToken}`),
       ),
     );
-    expect(invSendResults.every((r) => r.status >= 200 && r.status < 500)).toBe(true);
+    expect(invSendResults.every((r) => (r.status >= 200 && r.status < 500) || r.status === 503)).toBe(true);
     expect(invSendResults.some((r) => r.status === 201)).toBe(true);
 
     // 20 simultaneous POST /sales/quotations/:id/send
@@ -148,7 +150,7 @@ describe('Connection Pool & Transaction Safety (F1, F2, F4 e2e)', () => {
           .set('Authorization', `Bearer ${owner.accessToken}`),
       ),
     );
-    expect(quoteSendResults.every((r) => r.status >= 200 && r.status < 500)).toBe(true);
+    expect(quoteSendResults.every((r) => (r.status >= 200 && r.status < 500) || r.status === 503)).toBe(true);
     expect(quoteSendResults.some((r) => r.status === 201)).toBe(true);
 
     expect(await countIdleInTransaction()).toBe(0);

@@ -78,6 +78,7 @@ export const envValidationSchema = Joi.object({
   SMTP_PASSWORD: Joi.string().optional(),
   SMTP_FROM_ADDRESS: Joi.string().default('no-reply@bizflow.example'),
   SMTP_TIMEOUT_MS: Joi.number().integer().positive().default(10_000),
+  EMAIL_SEND_MAX_CONCURRENT: Joi.number().integer().positive().optional(),
   CORS_ORIGINS: Joi.string().allow('').optional(),
 });
 

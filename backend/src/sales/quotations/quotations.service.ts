@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { AuditService } from '../../audit/audit.service.js';
 import { CustomersService } from '../../crm/customers.service.js';
+import { DocumentEmailLimiterService } from '../../common/email/document-email-limiter.service.js';
 import { EMAIL_PROVIDER } from '../../common/email/email-provider.interface.js';
 import type { EmailProvider } from '../../common/email/email-provider.interface.js';
 import { MembershipsService } from '../../common/memberships/memberships.service.js';
@@ -81,6 +82,7 @@ export class QuotationsService {
     @Inject(EMAIL_PROVIDER) private readonly emailProvider: EmailProvider,
     @Optional() private readonly membershipsService?: MembershipsService,
     @Optional() private readonly tenantContext?: TenantContextStore,
+    @Optional() private readonly emailLimiter?: DocumentEmailLimiterService,
   ) {}
 
   list(): Promise<Quotation[]> {
@@ -322,6 +324,13 @@ export class QuotationsService {
    * updates `emailedAt`.
    */
   async send(id: string, actorUserId: string): Promise<QuotationDetail> {
+    if (this.emailLimiter) {
+      return this.emailLimiter.runWithSlot(() => this.sendWithinSlot(id, actorUserId));
+    }
+    return this.sendWithinSlot(id, actorUserId);
+  }
+
+  private async sendWithinSlot(id: string, actorUserId: string): Promise<QuotationDetail> {
     const snapshot = await this.findById(id);
     const initialEmailedAtMs = snapshot.emailedAt ? snapshot.emailedAt.getTime() : null;
 

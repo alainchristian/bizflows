@@ -8,6 +8,7 @@ export interface TenantContext {
   userId: string | null;
   organizationId: string | null;
   emailSeqAtRequestStart: number;
+  afterCommitCallbacks: Array<() => void>;
 }
 
 /**
@@ -41,6 +42,7 @@ export class TenantContextStore {
       userId: null,
       organizationId: null,
       emailSeqAtRequestStart: this.emailSeq,
+      afterCommitCallbacks: [],
     };
     return this.als.run(context, callback);
   }
@@ -155,5 +157,28 @@ export class TenantContextStore {
       return undefined;
     }
     return qr.manager;
+  }
+
+  /**
+   * Registers a side-effect (such as dispatching a non-blocking email) to run
+   * ONLY after the current request's database transaction commits. If no
+   * transaction is active (e.g. routes excluded from `TenantContextMiddleware`),
+   * schedules it via `setImmediate` right away.
+   */
+  runAfterCommit(callback: () => void): void {
+    const ctx = this.als.getStore();
+    if (ctx?.queryRunner?.isTransactionActive) {
+      ctx.afterCommitCallbacks.push(callback);
+      return;
+    }
+    setImmediate(callback);
+  }
+
+  drainAfterCommitCallbacks(): Array<() => void> {
+    const ctx = this.als.getStore();
+    if (!ctx || ctx.afterCommitCallbacks.length === 0) {
+      return [];
+    }
+    return ctx.afterCommitCallbacks.splice(0, ctx.afterCommitCallbacks.length);
   }
 }
