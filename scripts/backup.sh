@@ -30,25 +30,61 @@ if [[ "${STORAGE_DRIVER:-}" == "local" || -n "${STORAGE_LOCAL_DIR:-}" ]]; then
 fi
 
 # Parse PostgreSQL connection URL into libpq environment variables (PGHOST,
-# PGPORT, PGDATABASE, PGUSER, PGPASSWORD, PGSSLMODE) using Node's URL parser
-# via environment variable (never argv) so the password never appears in `ps`
-# and URL-encoded characters in the password are decoded accurately.
-eval "$(_BIZFLOW_DB_URL="$MIGRATION_DATABASE_URL" node -e '
-  const u = new URL(process.env._BIZFLOW_DB_URL);
+# PGPORT, PGDATABASE, PGUSER, PGPASSWORD, and supported PGSSL* options) using
+# Node's URL parser via environment variable (never argv) so the password never
+# appears in `ps` and URL-encoded characters in the password are decoded
+# accurately. Fails loudly on unparseable URLs, unencoded `#` fragments,
+# missing host/database/user, or unsupported query parameters.
+DB_VARS="$(_BIZFLOW_DB_URL="$MIGRATION_DATABASE_URL" node -e '
+  let u;
+  try {
+    u = new URL(process.env._BIZFLOW_DB_URL);
+  } catch {
+    console.error("ERROR: Database URL could not be parsed. Percent-encode special characters in the password.");
+    process.exit(1);
+  }
+  if (u.protocol !== "postgres:" && u.protocol !== "postgresql:") {
+    console.error("ERROR: Database URL must use postgres:// or postgresql:// scheme.");
+    process.exit(1);
+  }
+  if (u.hash) {
+    console.error("ERROR: Database URL contains an unexpected # fragment (percent-encode # as %23 in passwords).");
+    process.exit(1);
+  }
+  const paramMap = {
+    sslmode: "PGSSLMODE",
+    sslrootcert: "PGSSLROOTCERT",
+    sslcert: "PGSSLCERT",
+    sslkey: "PGSSLKEY",
+    host: "PGHOST",
+    port: "PGPORT",
+    connect_timeout: "PGCONNECT_TIMEOUT",
+  };
+  const vars = {
+    PGHOST: u.hostname ? decodeURIComponent(u.hostname) : "",
+    PGPORT: u.port || "5432",
+    PGDATABASE: decodeURIComponent((u.pathname || "").replace(/^\//, "")),
+    PGUSER: decodeURIComponent(u.username || ""),
+    PGPASSWORD: decodeURIComponent(u.password || ""),
+  };
+  for (const [k, v] of u.searchParams.entries()) {
+    const envName = paramMap[k];
+    if (!envName) {
+      console.error(`ERROR: Unsupported PostgreSQL URL query parameter: ${k}`);
+      process.exit(1);
+    }
+    vars[envName] = v;
+  }
+  if (!vars.PGHOST || !vars.PGDATABASE || !vars.PGUSER) {
+    console.error("ERROR: Database URL must include non-empty host, database name, and user.");
+    process.exit(1);
+  }
   const q = (v) => "\x27" + String(v).replace(/\x27/g, "\x27\\\x27\x27") + "\x27";
-  const vars = [
-    ["PGHOST", u.hostname || "localhost"],
-    ["PGPORT", u.port || "5432"],
-    ["PGDATABASE", decodeURIComponent((u.pathname || "").replace(/^\//, ""))],
-    ["PGUSER", decodeURIComponent(u.username || "")],
-    ["PGPASSWORD", decodeURIComponent(u.password || "")],
-  ];
-  const sslmode = u.searchParams.get("sslmode");
-  if (sslmode) vars.push(["PGSSLMODE", sslmode]);
-  for (const [k, v] of vars) {
+  for (const [k, v] of Object.entries(vars)) {
     if (v !== "") process.stdout.write(`export ${k}=${q(v)}\n`);
   }
-')"
+')" || exit 1
+eval "$DB_VARS"
 
 BACKUP_DIR="${BACKUP_DIR:-./backups}"
 TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"

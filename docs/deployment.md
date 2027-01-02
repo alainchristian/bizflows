@@ -329,9 +329,17 @@ When stopped or restarted (`systemctl stop bizflow-api`), systemd sends `SIGTERM
 
 ### 2. HTTPS reverse proxy with SPA fallback, security headers, and share-token log masking (`/etc/nginx/sites-available/bizflow.conf`)
 
+For this single-server setup (where Nginx serves both the frontend and `/api/v1/` on the same origin and sets `connect-src 'self'`), build the frontend with a same-origin API path:
+
+```bash
+cd frontend && npm ci && VITE_API_URL=/api/v1 npm run build
+```
+
+> **Note**: Building without `VITE_API_URL` falls back to `http://localhost:3000/api/v1`, and building with a separate API host (e.g. `https://api.example.com/api/v1`) will be blocked by `connect-src 'self'`. If you host the API on a separate origin, add that origin to `connect-src` in `Content-Security-Policy` below.
+
 Set `TRUST_PROXY_HOPS=1` in `/etc/bizflow/api.env` so Express reads the client IP from the single Nginx hop and per-IP rate limiting works accurately.
 
-Public document share tokens (`/d/<token>` and `/api/v1/public/documents/<token>`) grant direct access to the document (and allow accepting/declining quotations). The Nginx configuration below masks these tokens in the access log via `map` + `log_format bizflow_masked`, and keeps `error_log` at `error` level (`log_not_found off` on the share locations) so share tokens are not written to either access or error logs.
+Public document share tokens (`/d/<token>` and `/api/v1/public/documents/<token>`) grant direct access to the document (and allow accepting/declining quotations). The Nginx configuration below masks these tokens in the access log via `map` + `log_format bizflow_masked` on **both** port 80 and port 443, and sets `error_log /var/log/nginx/bizflow.error.log crit;` plus `log_not_found off;` on both share locations so upstream connection errors during API restarts do not write share tokens to the error log.
 
 ```nginx
 # Mask public document share tokens in both request URI and Referer before writing to the access log.
@@ -355,6 +363,7 @@ server {
     listen 80;
     listen [::]:80;
     server_name app.example.com;
+    access_log /var/log/nginx/bizflow.access.log bizflow_masked;
     return 301 https://$host$request_uri;
 }
 
@@ -382,6 +391,7 @@ server {
     # Reverse proxy to the single BizFlow API instance
     location /api/v1/public/documents/ {
         log_not_found off;
+        error_log /var/log/nginx/bizflow.error.log crit;
         proxy_pass http://127.0.0.1:3000;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -407,6 +417,7 @@ server {
 
     location /d/ {
         log_not_found off;
+        error_log /var/log/nginx/bizflow.error.log crit;
         try_files $uri /index.html;
     }
 

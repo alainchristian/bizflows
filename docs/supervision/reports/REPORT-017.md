@@ -250,8 +250,8 @@ All 8 items under **To fix** in `docs/supervision/reviews/REVIEW-017.md` were fi
      Restore and permission verification succeeded.
      ```
 
-6. **Share-link tokens masked in Nginx logs (#6)**:
-   - Added `map` directives (`$bizflow_masked_uri` and `$bizflow_masked_referer`) and `log_format bizflow_masked` in `docs/deployment.md` to mask `/d/<token>` and `/api/v1/public/documents/<token>` in both the request URI and `Referer` header, plus `error_log ... error;` and `log_not_found off;` on the share locations.
+6. **Share-link tokens masked in Nginx logs (#6 — completed in Rework 2 Item A)**:
+   - Added `map` directives (`$bizflow_masked_uri` and `$bizflow_masked_referer`) and `log_format bizflow_masked` in `docs/deployment.md` (extended in Rework 2 to also cover the port 80 redirect block and set `error_log ... crit;` on both share locations so upstream connection failures during API restarts do not write share tokens to the error log).
    - Example resulting access log lines documented in `docs/deployment.md`:
      ```text
      203.0.113.10 - - [02/Jan/2027:12:00:00 +0000] "GET /d/[REDACTED] HTTP/2.0" 200 1680 "-" "Mozilla/5.0 ..."
@@ -299,4 +299,41 @@ All 8 items under **To fix** in `docs/supervision/reviews/REVIEW-017.md` were fi
     Duration  356.05s
   ```
 - Frontend `VITE_API_URL=/api/v1 npm run build`: `✓ built in 13.52s` (exit code `0`)
+
+---
+
+## Rework 2 (REVIEW-017 — Review of rework 1, items A, B, C)
+
+All three items from **Review of rework 1** in `docs/supervision/reviews/REVIEW-017.md` were fixed:
+
+- **Item A (Share tokens in Nginx access & error logs)**:
+  - Added `access_log /var/log/nginx/bizflow.access.log bizflow_masked;` to the port 80 redirect block in `docs/deployment.md` so `http://.../d/<token>` is masked before redirecting.
+  - Added `error_log /var/log/nginx/bizflow.error.log crit;` to both `/d/` and `/api/v1/public/documents/` location blocks in `docs/deployment.md` so `connect() failed` errors during API restarts do not write share tokens to the error log.
+  - Corrected the explanatory sentences in `docs/deployment.md` and in the Rework 1 section above.
+
+- **Item B (`VITE_API_URL=/api/v1` in the Linux single-server guide)**:
+  - Added the explicit same-origin frontend build command (`cd frontend && npm ci && VITE_API_URL=/api/v1 npm run build`) to the Linux single-server example in `docs/deployment.md`, along with a note that omitting `VITE_API_URL` falls back to `http://localhost:3000/api/v1` and that hosting the API on a separate origin requires adding that origin to `connect-src` in `Content-Security-Policy`.
+
+- **Item C (Fail loudly on invalid/incomplete/unsupported DB URLs in `scripts/backup.sh` and `scripts/restore.sh`)**:
+  - Replaced `eval "$(... node -e ...)"` with `DB_VARS="$(... node -e ...)" || exit 1` followed by `eval "$DB_VARS"` in both scripts so parse errors are never ignored.
+  - Validated `postgres://` / `postgresql://` scheme, rejected unencoded `#` fragments, required non-empty host, database name, and user, mapped supported libpq query parameters (`sslmode`, `sslrootcert`, `sslcert`, `sslkey`, `host`, `port`, `connect_timeout`), and rejected any unsupported query parameter with exit code `1`.
+  - Verified directly via Git Bash against PostgreSQL 16:
+    ```text
+    === Negative URL checks (must fail with exit 1 and 0 files) ===
+    [unparseable URL] exit=1 files=0 stderr=ERROR: Database URL could not be parsed. Percent-encode special characters in the password.
+    [unencoded # in password] exit=1 files=0 stderr=ERROR: Database URL could not be parsed. Percent-encode special characters in the password.
+    [missing database name] exit=1 files=0 stderr=ERROR: Database URL must include non-empty host, database name, and user.
+    [missing user] exit=1 files=0 stderr=ERROR: Database URL must include non-empty host, database name, and user.
+    [unsupported query param] exit=1 files=0 stderr=ERROR: Unsupported PostgreSQL URL query parameter: application_name
+
+    === Positive check: percent-encoded # (%23) + sslmode=disable ===
+    Database backup created: .../bizflow-20270102T130103Z.dump
+    Backup completed successfully.
+    Database restore completed.
+    Verifying restored role permissions (expecting 13 rows)...
+    (13 rows)
+    Restore and permission verification succeeded.
+    ```
+  - Verified `git ls-files -s scripts` still shows `100755` for both `scripts/backup.sh` and `scripts/restore.sh`.
+
 
