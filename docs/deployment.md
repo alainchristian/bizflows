@@ -72,6 +72,7 @@ All three JWT secrets must be at least **32 characters**, **distinct from one an
 | `SMTP_PASSWORD` | Optional | — | SMTP authentication password. |
 | `SMTP_FROM_ADDRESS` | Yes | `no-reply@bizflow.example` | Sender address. Must not use the `bizflow.example` domain in production. |
 | `SMTP_TIMEOUT_MS` | No | `10000` | Timeout (ms) applied to SMTP `connectionTimeout`, `greetingTimeout`, and `socketTimeout`. |
+| `EMAIL_SEND_MAX_CONCURRENT` | No | `min(floor(DB_POOL_MAX/2), DB_POOL_MAX-2)` | Cap on simultaneous synchronous document email sends (clamped strictly below `DB_POOL_MAX`; excess sends fail fast with `503` so the DB pool stays free for login and ordinary requests). |
 
 ### Document storage
 
@@ -151,7 +152,7 @@ If a database password contains URL-reserved characters (`'`, `"`, `$`, `#`, `%`
    ```bash
    cd backend && NODE_ENV=production npm run start:prod
    ```
-   Verify liveness at `GET /api/v1/health`. Serve `frontend/dist` from your HTTPS web server with SPA fallback to `index.html`, and reverse-proxy `/api/v1` to the API with `X-Forwarded-For` configured to match `TRUST_PROXY_HOPS`.
+   Ensure no development `.env` / `.env.local` file with repository passwords is left in `backend/` (supply production variables via your process manager, e.g. systemd `EnvironmentFile`). Verify liveness at `GET /api/v1/health` (checks PostgreSQL, Redis, and heap without exposing connection details on failure). Serve `frontend/dist` from your HTTPS web server with SPA fallback to `index.html`, and reverse-proxy `/api/v1` to the API with `X-Forwarded-For` configured to match `TRUST_PROXY_HOPS`.
 
 ---
 
@@ -168,6 +169,22 @@ If a database password contains URL-reserved characters (`'`, `"`, `$`, `#`, `%`
      ```
 
 Redis only stores BullMQ repeatable-job metadata and short-lived report caches; it does not hold source-of-truth records.
+
+### Backup and restore scripts
+
+The repository provides ready-to-use Bash scripts under `scripts/`:
+
+- **`scripts/backup.sh`** — dumps PostgreSQL (`pg_dump --format=custom --no-owner`) and, when `STORAGE_DRIVER=local` or `STORAGE_LOCAL_DIR` is set, archives local documents to `.tar.gz`. Sets `umask 077`, removes partial files on error, exits non-zero on failure, and never prints passwords or database URLs:
+  ```bash
+  BACKUP_DIR=/var/backups/bizflow scripts/backup.sh
+  ```
+- **`scripts/restore.sh`** — refuses to run against any non-empty target database (any table in `public`) or non-empty `STORAGE_LOCAL_DIR`, runs `pg_restore --no-owner --single-transaction`, restores the documents archive if provided, and verifies the exact 13 expected permission rows:
+  ```bash
+  TARGET_DATABASE_URL="postgres://<migration_user>:<migration_password>@<host>:5432/bizflow_restored" \
+    STORAGE_LOCAL_DIR=/var/lib/bizflow/storage \
+    scripts/restore.sh /var/backups/bizflow/bizflow-YYYYMMDDTHHMMSSZ.dump \
+                       /var/backups/bizflow/bizflow-documents-YYYYMMDDTHHMMSSZ.tar.gz
+  ```
 
 ### PostgreSQL backup (`pg_dump`)
 
@@ -256,3 +273,139 @@ pg_dump \
    ```
 7. **Restore the documents** (`S3_BUCKET` or `STORAGE_LOCAL_DIR`) to match the backup point in time.
 8. **Point the API at the restored database** (update `DATABASE_URL`, `SYSTEM_DATABASE_URL`, `PLATFORM_DATABASE_URL`, and `MIGRATION_DATABASE_URL` to target `bizflow_restored`, or rename the databases while the API is stopped) and **start the API**.
+
+---
+
+## Linux single-server deployment example
+
+The example below deploys the frontend and single API instance on one Linux server (e.g. Ubuntu/Debian) behind Nginx with TLS, systemd supervision, graceful `SIGTERM` shutdown, and scheduled off-server backups.
+
+### 1. systemd service unit (`/etc/systemd/system/bizflow-api.service`)
+
+Store secrets in `/etc/bizflow/api.env` owned by `root:bizflow` with mode `0640` (including `NODE_ENV=production` and `TRUST_PROXY_HOPS=1`).
+
+```ini
+[Unit]
+Description=BizFlow API
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bizflow
+Group=bizflow
+WorkingDirectory=/opt/bizflow/backend
+EnvironmentFile=/etc/bizflow/api.env
+ExecStart=/usr/bin/node /opt/bizflow/backend/dist/main.js
+KillSignal=SIGTERM
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/bizflow/storage
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Enable and start the service:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now bizflow-api.service
+```
+
+When stopped or restarted (`systemctl stop bizflow-api`), systemd sends `SIGTERM`. The NestJS process (`app.enableShutdownHooks()`) stops accepting new connections, finishes in-flight requests, closes PostgreSQL, Redis, and BullMQ connections, and exits cleanly.
+
+### 2. HTTPS reverse proxy with SPA fallback and security headers (`/etc/nginx/sites-available/bizflow.conf`)
+
+Set `TRUST_PROXY_HOPS=1` in `/etc/bizflow/api.env` so Express reads the client IP from the single Nginx hop and per-IP rate limiting works accurately.
+
+```nginx
+server {
+    listen 80;
+    listen [::]:80;
+    server_name app.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name app.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/app.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/app.example.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers on;
+
+    # Security headers
+    add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+    add_header Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none';" always;
+
+    # Reverse proxy to the single BizFlow API instance
+    location /api/v1/ {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
+    }
+
+    # Serve static Vite bundle with SPA fallback
+    root /opt/bizflow/frontend/dist;
+    index index.html;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
+```
+
+Reload Nginx after validating the config (`sudo nginx -t && sudo systemctl reload nginx`).
+
+### 3. Scheduled backup with off-server copy
+
+Create `/etc/bizflow/backup.env` (`0600`, owned by `root`) containing `MIGRATION_DATABASE_URL`, `STORAGE_DRIVER=local`, `STORAGE_LOCAL_DIR=/var/lib/bizflow/storage`, and `BACKUP_DIR=/var/backups/bizflow`, then schedule a daily systemd timer (or cron job) that runs `scripts/backup.sh` and copies the backup off-server:
+
+`/etc/systemd/system/bizflow-backup.service`:
+
+```ini
+[Unit]
+Description=BizFlow daily backup and off-server sync
+After=postgresql.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/bizflow/backup.env
+ExecStart=/bin/bash -c '/opt/bizflow/scripts/backup.sh && rsync -a --chmod=F600 /var/backups/bizflow/ backup@offsite.example.net:/backups/bizflow/ && find /var/backups/bizflow -type f -mtime +14 -delete'
+```
+
+`/etc/systemd/system/bizflow-backup.timer`:
+
+```ini
+[Unit]
+Description=Run BizFlow backup daily at 02:30 UTC
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+Enable the timer:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now bizflow-backup.timer
+```

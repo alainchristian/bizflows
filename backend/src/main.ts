@@ -7,6 +7,7 @@ import { configureTrustProxy } from './common/config/trust-proxy.config.js';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  app.enableShutdownHooks();
   configureTrustProxy(app);
   app.setGlobalPrefix('api/v1');
   app.enableCors(buildCorsOptions());

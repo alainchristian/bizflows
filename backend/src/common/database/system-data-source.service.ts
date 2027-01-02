@@ -36,7 +36,9 @@ export class SystemDataSourceService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    await this.dataSource.destroy();
+    if (this.dataSource?.isInitialized) {
+      await this.dataSource.destroy();
+    }
   }
 
   /** Runs `work` inside one transaction on the system connection. */
