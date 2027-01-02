@@ -12,6 +12,7 @@ import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
 import { validateEnv } from './config/env.validation.js';
 import { Membership } from './common/memberships/entities/membership.entity.js';
+import { RejectUnsafeTextMiddleware } from './common/middleware/reject-unsafe-text.middleware.js';
 import { TenantContextMiddleware } from './common/tenant-context/tenant-context.middleware.js';
 import { TenantContextModule } from './common/tenant-context/tenant-context.module.js';
 import { CrmModule } from './crm/crm.module.js';
@@ -130,6 +131,12 @@ export class AppModule implements NestModule {
     consumer
       .apply(PublicDocumentHeadersMiddleware)
       .forRoutes(PublicDocumentsController);
+
+    // Reject NUL characters and unpaired surrogates centrally across all
+    // tenant, platform, and public routes before any DB transaction opens.
+    consumer
+      .apply(RejectUnsafeTextMiddleware)
+      .forRoutes('{*path}');
 
     // These are the only routes that need no per-request transaction/tenant
     // context: they run before a user is authenticated (or, for health,
