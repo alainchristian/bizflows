@@ -11,7 +11,12 @@ vi.mock('../features/organizations/api.ts', () => ({
   listMyOrganizations: vi.fn(),
 }))
 vi.mock('../features/invoicing/api.ts', () => ({ listInvoices: vi.fn() }))
-vi.mock('../features/quotations/api.ts', () => ({ listQuotations: vi.fn() }))
+vi.mock('../features/quotations/api.ts', () => ({
+  listQuotations: vi.fn(),
+  listUnseenQuotationAnswers: vi.fn(),
+  markQuotationResponseSeen: vi.fn(),
+  markAllQuotationResponsesSeen: vi.fn(),
+}))
 vi.mock('../features/crm/api.ts', () => ({ listLeads: vi.fn(), listCustomers: vi.fn() }))
 vi.mock('../features/payments/api.ts', () => ({ listPayments: vi.fn() }))
 vi.mock('../features/reports/api.ts', () => ({ getOverviewReport: vi.fn() }))
@@ -23,7 +28,7 @@ import { listCustomers, listLeads } from '../features/crm/api.ts'
 import { listInvoices } from '../features/invoicing/api.ts'
 import { getCurrentOrganization, listMyOrganizations } from '../features/organizations/api.ts'
 import { listPayments } from '../features/payments/api.ts'
-import { listQuotations } from '../features/quotations/api.ts'
+import { listQuotations, listUnseenQuotationAnswers } from '../features/quotations/api.ts'
 import { getOverviewReport } from '../features/reports/api.ts'
 
 const ORG_ID = 'org-1'
@@ -70,6 +75,11 @@ describe('OverviewPage', () => {
     ])
     vi.mocked(listLeads).mockResolvedValue([])
     vi.mocked(listQuotations).mockResolvedValue([])
+    vi.mocked(listUnseenQuotationAnswers).mockResolvedValue({
+      totalCount: 0,
+      canMarkSeen: true,
+      items: [],
+    })
     vi.mocked(listInvoices).mockResolvedValue([
       {
         id: 'inv-1',
