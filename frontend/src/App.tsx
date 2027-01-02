@@ -132,6 +132,9 @@ const InvoiceDetailPage = lazy(() =>
 const PaymentsPage = lazy(() =>
   import('./pages/payments/PaymentsPage.tsx').then((m) => ({ default: m.PaymentsPage })),
 )
+const ExpensesPage = lazy(() =>
+  import('./pages/expenses/ExpensesPage.tsx').then((m) => ({ default: m.ExpensesPage })),
+)
 const BillingPage = lazy(() =>
   import('./pages/billing/BillingPage.tsx').then((m) => ({ default: m.BillingPage })),
 )
@@ -236,6 +239,7 @@ export function App() {
             <Route path="invoices/:id" element={<InvoiceDetailPage />} />
             <Route path="invoices/:id/edit" element={<InvoiceBuilderPage />} />
             <Route path="payments" element={<PaymentsPage />} />
+            <Route path="expenses" element={<ExpensesPage />} />
             <Route path="billing" element={<BillingPage />} />
           </Route>
         </Route>

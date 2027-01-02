@@ -63,6 +63,7 @@ const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
       { to: '/quotations', label: 'Quotations', icon: IconQuotations },
       { to: '/invoices', label: 'Invoices', icon: IconInvoices },
       { to: '/payments', label: 'Payments', icon: IconPayments },
+      { to: '/expenses', label: 'Expenses', icon: IconPayments },
       { to: '/catalog', label: 'Catalog', icon: IconCatalog },
     ],
   },
@@ -87,6 +88,7 @@ function buildBreadcrumb(pathname: string): { section: string; page: string } {
   if (pathname.startsWith('/invoices/new')) return { section: 'Billing', page: 'New Invoice' }
   if (pathname.startsWith('/invoices')) return { section: 'Billing', page: 'Invoices' }
   if (pathname.startsWith('/payments')) return { section: 'Billing', page: 'Payments' }
+  if (pathname.startsWith('/expenses')) return { section: 'Finance', page: 'Expenses' }
   if (pathname.startsWith('/catalog')) return { section: 'Sales', page: 'Catalog' }
   if (pathname.startsWith('/tax-rules')) return { section: 'Settings', page: 'Tax Rules' }
   if (pathname.startsWith('/team')) return { section: 'Settings', page: 'Team' }

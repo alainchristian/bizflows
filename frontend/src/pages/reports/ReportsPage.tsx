@@ -10,6 +10,7 @@ import {
   exportReportCsv,
   getCollectionsReport,
   getCustomerPerformanceReport,
+  getExpensesReport,
   getReceivablesAgingReport,
   getReceivablesReport,
   getRevenueReport,
@@ -34,7 +35,7 @@ const AgingBucketsChart = lazy(() =>
   })),
 )
 
-type ReportTab = 'revenue' | 'collections' | 'receivables' | 'customers' | 'taxes'
+type ReportTab = 'revenue' | 'collections' | 'receivables' | 'customers' | 'taxes' | 'expenses'
 
 const TABS: { id: ReportTab; label: string }[] = [
   { id: 'revenue', label: 'Revenue' },
@@ -42,6 +43,7 @@ const TABS: { id: ReportTab; label: string }[] = [
   { id: 'receivables', label: 'Receivables' },
   { id: 'customers', label: 'Customers' },
   { id: 'taxes', label: 'Taxes' },
+  { id: 'expenses', label: 'Expenses' },
 ]
 
 const DATE_PRESETS: { value: ReportDatePreset; label: string }[] = [
@@ -73,7 +75,8 @@ function isValidTab(value: string | null): value is ReportTab {
     value === 'collections' ||
     value === 'receivables' ||
     value === 'customers' ||
-    value === 'taxes'
+    value === 'taxes' ||
+    value === 'expenses'
   )
 }
 
@@ -273,6 +276,18 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
     retry: false,
   })
 
+  const expensesReportQuery = useQuery({
+    queryKey: ['reports', 'expenses', currentOrganizationId, dateParams, currencyCode],
+    queryFn: () =>
+      getExpensesReport({
+        ...dateParams,
+        currencyCode: currencyCode || undefined,
+      }),
+    enabled: !isCustomRangeIncomplete && activeTab === 'expenses',
+    placeholderData: keepPreviousData,
+    retry: false,
+  })
+
   const activeMeta =
     activeTab === 'revenue'
       ? revenueQuery.data?.meta
@@ -282,7 +297,9 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
           ? receivablesQuery.data?.meta
           : activeTab === 'customers'
             ? customersQuery.data?.meta
-            : taxesQuery.data?.meta
+            : activeTab === 'taxes'
+              ? taxesQuery.data?.meta
+              : expensesReportQuery.data?.meta
 
   const baseCurrencies =
     activeMeta?.availableCurrencies && activeMeta.availableCurrencies.length > 0
@@ -1417,6 +1434,100 @@ function ReportsPageContent({ currentOrganizationId }: { currentOrganizationId: 
                     onPageChange={setPage}
                   />
                 </div>
+              </div>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* EXPENSES TAB */}
+      {activeTab === 'expenses' ? (
+        <div role="tabpanel" className="space-y-6">
+          {expensesReportQuery.isError ? (
+            <QueryErrorBanner
+              title="Could not load expenses report"
+              error={expensesReportQuery.error}
+              onRetry={() => void expensesReportQuery.refetch()}
+            />
+          ) : expensesReportQuery.isLoading ? (
+            <div className="bf-card p-6 text-sm text-[var(--bf-text-muted)]">
+              Loading expenses report...
+            </div>
+          ) : expensesReportQuery.data ? (
+            <>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <SummaryCard
+                  label="Money collected (net)"
+                  value={formatReportMoney(
+                    expensesReportQuery.data.summary.moneyCollected.current,
+                    expensesReportQuery.data.meta.currencyCode,
+                  )}
+                  detail="Net of refunds in period"
+                />
+                <SummaryCard
+                  label="Expenses"
+                  value={formatReportMoney(
+                    expensesReportQuery.data.summary.totalExpenses.current,
+                    expensesReportQuery.data.meta.currencyCode,
+                  )}
+                  detail={`${expensesReportQuery.data.summary.expenseCount} recorded expenses`}
+                />
+                <SummaryCard
+                  label={expensesReportQuery.data.summary.moneyInMinusMoneyOut.label}
+                  value={formatReportMoney(
+                    expensesReportQuery.data.summary.moneyInMinusMoneyOut.amount,
+                    expensesReportQuery.data.meta.currencyCode,
+                  )}
+                  detail="Money collected minus recorded expenses"
+                />
+              </div>
+
+              <div className="bf-card overflow-hidden">
+                <div className="border-b border-[var(--bf-border)] px-4 py-3">
+                  <h2 className="text-sm font-semibold text-[var(--bf-text)]">
+                    Expenses by category
+                  </h2>
+                </div>
+                {expensesReportQuery.data.byCategory.length === 0 ? (
+                  <div className="p-6 text-sm text-[var(--bf-text-muted)]">
+                    No recorded expenses for {expensesReportQuery.data.meta.currencyCode} in this
+                    period.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse text-left text-sm">
+                      <thead>
+                        <tr className="border-b border-[var(--bf-border)] bg-[var(--bf-bg)]/60 text-xs font-medium uppercase tracking-wider text-[var(--bf-text-muted)]">
+                          <th className="px-4 py-2.5">Category</th>
+                          <th className="px-4 py-2.5 text-right">Count</th>
+                          <th className="px-4 py-2.5 text-right">Share</th>
+                          <th className="px-4 py-2.5 text-right">Total</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--bf-border)]">
+                        {expensesReportQuery.data.byCategory.map((row) => (
+                          <tr key={row.categoryId}>
+                            <td className="px-4 py-2.5 font-medium text-[var(--bf-text)]">
+                              {row.categoryName}
+                            </td>
+                            <td className="font-numeric px-4 py-2.5 text-right text-[var(--bf-text-secondary)]">
+                              {row.count}
+                            </td>
+                            <td className="font-numeric px-4 py-2.5 text-right text-[var(--bf-text-secondary)]">
+                              {row.sharePercent.toFixed(1)}%
+                            </td>
+                            <td className="font-numeric px-4 py-2.5 text-right font-medium text-[var(--bf-text)]">
+                              {formatReportMoney(
+                                row.totalAmount,
+                                expensesReportQuery.data.meta.currencyCode,
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             </>
           ) : null}

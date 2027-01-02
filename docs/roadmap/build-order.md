@@ -126,6 +126,7 @@ Sequenced for fastest path to a demonstrable, sellable core loop (signup → cus
 **Deliverables:** dashboard + the caching pattern reused by future reports.
 
 ### Step 12 — Expenses & Tasks (lightweight)
+**Status:** Expenses **done** (`INSTRUCTION-018`: `expenses` and `expense_categories` tables with forced RLS, RBAC, audit logs, reports "Money in minus money out" + category breakdown + CSV export, and Expenses screen). Tasks **not yet implemented** (planned in a separate instruction).
 **Objective:** basic expense entry/categories and simple tasks tied to customers/invoices.
 **Why now:** rounds out the MVP's "should have" scope without blocking the core loop above.
 **Dependencies:** Step 5 (tasks reference customers), Step 3.
