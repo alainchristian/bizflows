@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { DocumentEmailLimiterService } from './document-email-limiter.service.js';
 import { EMAIL_PROVIDER } from './email-provider.interface.js';
 import { FileEmailProvider } from './file-email.provider.js';
 import { MemoryEmailProvider } from './memory-email.provider.js';
@@ -22,7 +23,8 @@ import { SmtpEmailProvider } from './smtp-email.provider.js';
         }
       },
     },
+    DocumentEmailLimiterService,
   ],
-  exports: [EMAIL_PROVIDER],
+  exports: [EMAIL_PROVIDER, DocumentEmailLimiterService],
 })
 export class EmailModule {}

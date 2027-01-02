@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   Logger,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -11,6 +12,7 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { DataSource } from 'typeorm';
 import { EMAIL_PROVIDER, type EmailProvider } from '../common/email/email-provider.interface.js';
+import { TenantContextStore } from '../common/tenant-context/tenant-context.store.js';
 import { JwtPayload } from '../common/types/jwt-payload.type.js';
 import { User } from '../users/entities/user.entity.js';
 import { UsersService } from '../users/users.service.js';
@@ -50,6 +52,7 @@ export class AuthService {
     private readonly authActionTokensService: AuthActionTokensService,
     @Inject(EMAIL_PROVIDER) private readonly emailProvider: EmailProvider,
     private readonly dataSource: DataSource,
+    @Optional() private readonly tenantContext?: TenantContextStore,
   ) {}
 
   async register(dto: RegisterDto): Promise<AuthResult> {
@@ -66,8 +69,9 @@ export class AuthService {
       fullName: dto.fullName,
     });
 
-    // Send verification email; a mail failure must never fail or undo registration.
-    await this.sendVerificationEmailSafely(user);
+    // Issue verification token (already committed), then dispatch mail
+    // asynchronously so registration never waits for the mail server.
+    await this.scheduleVerificationEmailAfterCommit(user);
 
     return this.buildAuthResult(user);
   }
@@ -180,9 +184,14 @@ export class AuthService {
       AuthActionTokenPurpose.EMAIL_VERIFICATION,
     );
     const recipient = { email: user.email, fullName: user.fullName };
-    setImmediate(() => {
+    const dispatch = () => {
       void this.deliverVerificationMail(recipient, rawToken);
-    });
+    };
+    if (this.tenantContext) {
+      this.tenantContext.runAfterCommit(dispatch);
+    } else {
+      setImmediate(dispatch);
+    }
     return { message: 'Verification email sent.' };
   }
 
@@ -193,23 +202,31 @@ export class AuthService {
     try {
       await this.sendVerificationMail(recipient, rawToken);
     } catch (err) {
-      // Never log the verification link or token.
+      // Never log the verification link, token, or email address.
       const reason = err instanceof Error ? err.message : 'unknown error';
       this.logger.error(`Failed to send verification email: ${reason}`);
     }
   }
 
-  private async sendVerificationEmailSafely(user: User): Promise<void> {
+  private async scheduleVerificationEmailAfterCommit(user: User): Promise<void> {
     try {
       const { rawToken } = await this.authActionTokensService.issueToken(
         user.id,
         AuthActionTokenPurpose.EMAIL_VERIFICATION,
       );
-      await this.sendVerificationMail(user, rawToken);
+      const recipient = { email: user.email, fullName: user.fullName };
+      const dispatch = () => {
+        void this.deliverVerificationMail(recipient, rawToken);
+      };
+      if (this.tenantContext) {
+        this.tenantContext.runAfterCommit(dispatch);
+      } else {
+        setImmediate(dispatch);
+      }
     } catch (err) {
-      // Never log the verification link or token, and never fail registration.
+      // Never log the verification link, token, or email address, and never fail registration.
       const reason = err instanceof Error ? err.message : 'unknown error';
-      this.logger.error(`Failed to send verification email: ${reason}`);
+      this.logger.error(`Failed to issue verification email token: ${reason}`);
     }
   }
 
