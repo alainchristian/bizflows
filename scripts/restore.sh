@@ -7,7 +7,7 @@
 # Required environment variables:
 #   TARGET_DATABASE_URL (or MIGRATION_DATABASE_URL)
 #     PostgreSQL connection URL for the BRAND-NEW, EMPTY target database
-#     (never printed).
+#     (never printed and never passed on the command line).
 #
 # Optional environment variables:
 #   STORAGE_LOCAL_DIR
@@ -57,8 +57,28 @@ if [[ -n "$DOCS_ARCHIVE" ]]; then
   fi
 fi
 
+# Parse PostgreSQL connection URL into libpq environment variables via env var
+# (never argv) so the password never appears in `ps` and URL-encoded characters
+# in the password are decoded accurately.
+eval "$(_BIZFLOW_DB_URL="$DB_URL" node -e '
+  const u = new URL(process.env._BIZFLOW_DB_URL);
+  const q = (v) => "\x27" + String(v).replace(/\x27/g, "\x27\\\x27\x27") + "\x27";
+  const vars = [
+    ["PGHOST", u.hostname || "localhost"],
+    ["PGPORT", u.port || "5432"],
+    ["PGDATABASE", decodeURIComponent((u.pathname || "").replace(/^\//, ""))],
+    ["PGUSER", decodeURIComponent(u.username || "")],
+    ["PGPASSWORD", decodeURIComponent(u.password || "")],
+  ];
+  const sslmode = u.searchParams.get("sslmode");
+  if (sslmode) vars.push(["PGSSLMODE", sslmode]);
+  for (const [k, v] of vars) {
+    if (v !== "") process.stdout.write(`export ${k}=${q(v)}\n`);
+  }
+')"
+
 # Refuse to restore into a non-empty database.
-EXISTING_TABLES="$(psql -X -A -t --dbname="$DB_URL" -v ON_ERROR_STOP=1 -c \
+EXISTING_TABLES="$(psql -X -A -t -v ON_ERROR_STOP=1 -c \
   "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")"
 EXISTING_TABLES="${EXISTING_TABLES//[[:space:]]/}"
 
@@ -69,7 +89,7 @@ if [[ -z "$EXISTING_TABLES" || "$EXISTING_TABLES" != "0" ]]; then
 fi
 
 pg_restore \
-  --dbname="$DB_URL" \
+  --dbname="$PGDATABASE" \
   --no-owner \
   --single-transaction \
   "$DUMP_FILE"
@@ -83,7 +103,7 @@ if [[ -n "$DOCS_ARCHIVE" ]]; then
 fi
 
 echo "Verifying restored role permissions (expecting 13 rows)..."
-GRANT_COUNT="$(psql -X -A -t --dbname="$DB_URL" -v ON_ERROR_STOP=1 -c "
+GRANT_COUNT="$(psql -X -A -t -v ON_ERROR_STOP=1 -c "
   SELECT count(*) FROM (
     SELECT table_name, grantee
     FROM information_schema.role_table_grants
@@ -99,7 +119,7 @@ GRANT_COUNT="$(psql -X -A -t --dbname="$DB_URL" -v ON_ERROR_STOP=1 -c "
 ")"
 GRANT_COUNT="${GRANT_COUNT//[[:space:]]/}"
 
-psql -X --dbname="$DB_URL" -v ON_ERROR_STOP=1 -c "
+psql -X -v ON_ERROR_STOP=1 -c "
   SELECT table_name, grantee,
          string_agg(privilege_type, ', ' ORDER BY privilege_type) AS privileges
   FROM information_schema.role_table_grants

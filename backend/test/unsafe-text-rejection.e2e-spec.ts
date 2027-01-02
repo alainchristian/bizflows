@@ -111,4 +111,28 @@ describe('Central NUL & lone-surrogate rejection (INSTRUCTION-017 Part A)', () =
       .expect(201);
     expect(validRes.body.name).toBe('Rocket 🚀 𠀀 Ltd');
   });
+
+  it('rejects bodies nested deeper than 32 levels (including 5,000 nested arrays) with 400 and never 500', async () => {
+    const owner = await createOrganizationWithOwner(app);
+
+    // 35 nested objects (exceeds 32-level limit; even with a NUL at the bottom)
+    let deepObj: Record<string, unknown> = { leaf: 'ok\u0000' };
+    for (let i = 0; i < 35; i += 1) {
+      deepObj = { nested: deepObj };
+    }
+    await request(app.getHttpServer())
+      .post('/api/v1/crm/customers')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .send(deepObj)
+      .expect(400);
+
+    // 5,000 nested arrays sent as raw JSON — must return 400, never 500 stack overflow
+    const deepArraysJson = `${'['.repeat(5000)}${']'.repeat(5000)}`;
+    const deepArrRes = await request(app.getHttpServer())
+      .post('/api/v1/crm/customers')
+      .set('Authorization', `Bearer ${owner.accessToken}`)
+      .set('Content-Type', 'application/json')
+      .send(deepArraysJson);
+    expect(deepArrRes.status).toBe(400);
+  });
 });

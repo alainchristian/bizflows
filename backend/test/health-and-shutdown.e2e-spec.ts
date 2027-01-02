@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { createServer, type Server, type Socket } from 'node:net';
-import { INestApplication } from '@nestjs/common';
+import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmHealthIndicator } from '@nestjs/terminus';
 import { Test } from '@nestjs/testing';
+import bcrypt from 'bcryptjs';
 import { config as loadEnv } from 'dotenv';
 import request from 'supertest';
 import { App } from 'supertest/types';
@@ -11,9 +13,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { SystemDataSourceService } from '../src/common/database/system-data-source.service.js';
 import { validateEnv } from '../src/config/env.validation.js';
+import { CustomersService } from '../src/crm/customers.service.js';
 import { HealthModule } from '../src/health/health.module.js';
 import { RedisHealthIndicator } from '../src/health/redis.health.js';
 import { PlatformDataSourceService } from '../src/platform/platform-data-source.service.js';
+import { createOrganizationWithOwner } from './utils/tenant-fixtures.js';
 
 loadEnv({ path: '.env.local' });
 loadEnv({ path: '.env' });
@@ -38,7 +42,11 @@ describe('Health check & graceful shutdown (INSTRUCTION-017 Part C)', () => {
       app = moduleFixture.createNestApplication();
       app.enableShutdownHooks();
       app.setGlobalPrefix('api/v1');
+      app.useGlobalPipes(
+        new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
+      );
       await app.init();
+      await app.listen(0);
     });
 
     afterAll(async () => {
@@ -57,19 +65,88 @@ describe('Health check & graceful shutdown (INSTRUCTION-017 Part C)', () => {
       expect(res.body.info.memory_heap).toEqual({ status: 'up' });
     });
 
-    it('closes DB pools cleanly on app.close() (graceful shutdown)', async () => {
+    it('finishes in-flight tenant and platform DB requests with 200 during shutdown before closing pools', async () => {
       const mainDs = app.get(DataSource);
       const systemDsService = app.get(SystemDataSourceService);
       const platformDsService = app.get(PlatformDataSourceService);
+      const customersService = app.get(CustomersService);
 
-      expect(mainDs.isInitialized).toBe(true);
-      await app.close();
-      expect(mainDs.isInitialized).toBe(false);
-      // Verify system & platform services destroyed without throwing if called again
-      await expect(systemDsService.onModuleDestroy()).resolves.toBeUndefined();
-      await expect(platformDsService.onModuleDestroy()).resolves.toBeUndefined();
-      // Mark closed so afterAll does not double-close
-      app = undefined as unknown as INestApplication<App>;
+      // Prepare a tenant user + org and a platform user
+      const owner = await createOrganizationWithOwner(app);
+      const adminDb = new DataSource({
+        type: 'postgres',
+        url:
+          process.env.CI && process.env.MIGRATION_DATABASE_URL
+            ? process.env.MIGRATION_DATABASE_URL
+            : 'postgres://bizflow:bizflow@localhost:5432/bizflow_test',
+        logging: false,
+      });
+      await adminDb.initialize();
+      const platEmail = `shutdown-plat-${randomUUID()}@platform.test`;
+      const platPass = 'PlatformShutdown123!';
+      const hash = await bcrypt.hash(platPass, 10);
+      const inserted: Array<{ id: string }> = await adminDb.query(
+        `INSERT INTO platform_users (email, password_hash, full_name, role, is_active, token_version)
+         VALUES ($1, $2, 'Shutdown Owner', 'owner', true, 1)
+         RETURNING id`,
+        [platEmail, hash],
+      );
+      expect(inserted[0].id).toBeDefined();
+
+      try {
+        const platLogin = await request(app.getHttpServer())
+          .post('/api/v1/platform/auth/login')
+          .send({ email: platEmail, password: platPass })
+          .expect(200);
+        const platToken = platLogin.body.accessToken as string;
+
+        // Pause both handlers briefly before they execute their DB queries so
+        // shutdown (app.close()) begins while both requests are mid-flight.
+        const origPlatQuery = platformDsService.query.bind(platformDsService);
+        let delayedPlatOnce = false;
+        vi.spyOn(platformDsService, 'query').mockImplementation(async (sql, params) => {
+          if (!delayedPlatOnce) {
+            delayedPlatOnce = true;
+            await new Promise((r) => setTimeout(r, 250));
+          }
+          return origPlatQuery(sql, params);
+        });
+
+        const origList = customersService.list.bind(customersService);
+        vi.spyOn(customersService, 'list').mockImplementation(async () => {
+          await new Promise((r) => setTimeout(r, 250));
+          return origList();
+        });
+
+        const tenantReq = request(app.getHttpServer())
+          .get('/api/v1/crm/customers')
+          .set('Authorization', `Bearer ${owner.accessToken}`);
+        const platformReq = request(app.getHttpServer())
+          .get('/api/v1/platform/overview')
+          .set('Authorization', `Bearer ${platToken}`);
+
+        // Trigger both requests simultaneously, wait 60ms so both are actively
+        // in-flight, then initiate graceful shutdown.
+        const bothResponsesPromise = Promise.all([tenantReq, platformReq]);
+        await new Promise((r) => setTimeout(r, 60));
+
+        expect(mainDs.isInitialized).toBe(true);
+        const closePromise = app.close();
+
+        const [tenantRes, platformRes] = await bothResponsesPromise;
+        await closePromise;
+
+        expect(tenantRes.status).toBe(200);
+        expect(platformRes.status).toBe(200);
+        expect(mainDs.isInitialized).toBe(false);
+        await expect(systemDsService.onApplicationShutdown()).resolves.toBeUndefined();
+        await expect(platformDsService.onApplicationShutdown()).resolves.toBeUndefined();
+
+        // Mark closed so afterAll does not double-close
+        app = undefined as unknown as INestApplication<App>;
+      } finally {
+        await adminDb.destroy();
+      }
     });
   });
 

@@ -203,3 +203,100 @@ Temporary rehearsal databases (`bizflow_rehearsal_017`, `bizflow_rehearsal_017_r
     Duration  67.91s
   ```
 - `npm run build` (`tsc -b && vite build`): `✓ built in 2.51s` (exit code `0`)
+
+---
+
+## Rework 1 (REVIEW-017)
+
+All 8 items under **To fix** in `docs/supervision/reviews/REVIEW-017.md` were fixed and verified:
+
+1. **Executable script permissions & LF line endings (#1)**:
+   - Added `.gitattributes` with `*.sh text eol=lf`.
+   - Set executable mode via `git update-index --chmod=+x scripts/backup.sh scripts/restore.sh`.
+   - Verified with `git ls-files -s scripts`:
+     ```text
+     100755 9a337e99a5d91262ccaf1c2093f245d6c2315416 0	scripts/backup.sh
+     100755 03dde8bcb51856bdeea203111c5a5e21b204189e 0	scripts/restore.sh
+     ```
+
+2. **Nginx CSP allows Google Fonts (#2)**:
+   - Updated the Nginx `Content-Security-Policy` header in `docs/deployment.md` to allow `https://fonts.googleapis.com` in `style-src` and `https://fonts.gstatic.com` in `font-src`:
+     ```text
+     default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'none';
+     ```
+   - Audited `frontend/dist/index.html` and `frontend/dist/assets/*.css` to confirm `https://fonts.googleapis.com` and `https://fonts.gstatic.com` are the only external asset origins loaded by the built app.
+
+3. **Platform & system DB pools close in `onApplicationShutdown` (#3)**:
+   - Changed both `PlatformDataSourceService` (`backend/src/platform/platform-data-source.service.ts`) and `SystemDataSourceService` (`backend/src/common/database/system-data-source.service.ts`) from `OnModuleDestroy` to `OnApplicationShutdown`, so in-flight platform HTTP requests and background jobs finish before their DB pools close during `SIGTERM` shutdown.
+   - Added e2e test in `backend/test/health-and-shutdown.e2e-spec.ts` (`finishes in-flight tenant and platform DB requests with 200 during shutdown before closing pools`).
+
+4. **Never log mail error messages or recipient addresses (#4)**:
+   - Wrapped `SmtpEmailProvider.send()` (`backend/src/common/email/smtp-email.provider.ts`) to catch raw Nodemailer/SMTP errors and rethrow a sanitized `EmailDeliveryError` carrying only the safe error code/responseCode (e.g. `EENVELOPE:550`, `ETIMEDOUT`) — never the raw SMTP response text or recipient address.
+   - Updated `AuthService` (`backend/src/auth/auth.service.ts`) to log only `extractSafeMailErrorCode(err).code` across verification, token issuance, and password reset paths.
+   - Added e2e test in `backend/test/mail-non-blocking.e2e-spec.ts` with a local SMTP server returning `550 5.1.1 <recipient> user unknown`, confirming neither auth emails nor synchronous document sends (`ExceptionsHandler`) log any recipient address or raw SMTP message.
+
+5. **No DB password in process arguments (#5)**:
+   - Updated `scripts/backup.sh` and `scripts/restore.sh` to parse the PostgreSQL URL via an environment variable (`_BIZFLOW_DB_URL`) using Node's `URL` + `decodeURIComponent` into `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, and optional `PGSSLMODE`, then invoke `pg_dump`, `pg_restore`, and `psql` without any password or connection URL in command-line arguments.
+   - Tested with a PostgreSQL role password containing URL-encoded special characters (`p'a$s@s%w/1:2?3`):
+     ```text
+     === Test #5: backup & restore with URL-encoded password ===
+     Database backup created: .../bizflow-20270102T122230Z.dump
+     Documents backup created: .../bizflow-documents-20270102T122230Z.tar.gz
+     Backup completed successfully.
+     Database restore completed.
+     Documents restored into: .../docs_restored
+     Verifying restored role permissions (expecting 13 rows)...
+     (13 rows)
+     Restore and permission verification succeeded.
+     ```
+
+6. **Share-link tokens masked in Nginx logs (#6)**:
+   - Added `map` directives (`$bizflow_masked_uri` and `$bizflow_masked_referer`) and `log_format bizflow_masked` in `docs/deployment.md` to mask `/d/<token>` and `/api/v1/public/documents/<token>` in both the request URI and `Referer` header, plus `error_log ... error;` and `log_not_found off;` on the share locations.
+   - Example resulting access log lines documented in `docs/deployment.md`:
+     ```text
+     203.0.113.10 - - [02/Jan/2027:12:00:00 +0000] "GET /d/[REDACTED] HTTP/2.0" 200 1680 "-" "Mozilla/5.0 ..."
+     203.0.113.10 - - [02/Jan/2027:12:00:00 +0000] "GET /api/v1/public/documents/[REDACTED] HTTP/2.0" 200 842 "-" "Mozilla/5.0 ..."
+     203.0.113.10 - - [02/Jan/2027:12:00:01 +0000] "GET /api/v1/public/documents/[REDACTED]/pdf HTTP/2.0" 200 19440 "-" "Mozilla/5.0 ..."
+     ```
+
+7. **Deeply nested input rejected with 400 (#7)**:
+   - Replaced recursive traversal in `backend/src/common/middleware/reject-unsafe-text.middleware.ts` with an iterative stack-based check (`inspectValueForUnsafeTextOrDepth`, max depth `32`) that rejects any payload nested deeper than 32 levels with `400 Bad Request` (`Request input exceeds maximum nesting depth`) instead of skipping deeper branches or overflowing the call stack.
+   - Added e2e test in `backend/test/unsafe-text-rejection.e2e-spec.ts` verifying both 35 nested objects and 5,000 nested arrays return `400` (never `500`).
+
+8. **Guide & backup script smaller points (#8)**:
+   - Added prerequisite commands to create the `bizflow` system user (`useradd --system ...`), `/var/lib/bizflow/storage`, and `/etc/bizflow` in `docs/deployment.md`.
+   - Moved `STORAGE_LOCAL_DIR` validation in `scripts/backup.sh` before `pg_dump`. Verified:
+     ```text
+     === Test #8: invalid STORAGE_LOCAL_DIR leaves zero dump files ===
+     Exit code: 1 stderr: ERROR: STORAGE_LOCAL_DIR does not exist or is not a directory.
+     Leftover files in BACKUP_DIR: []
+     ```
+
+### What parts of the guide were actually run vs. not runnable on this machine
+
+- **Actually run on this Windows machine**:
+  - Creating empty PostgreSQL databases, running all 29 migrations, `npm run db:set-role-passwords`, and `npm run platform:create-owner`.
+  - Building `backend` (`nest build`) and `frontend` (`tsc -b && vite build`, including with `VITE_API_URL=/api/v1`).
+  - Starting the compiled `backend/dist/main.js` with `NODE_ENV=production`, non-repo secrets/passwords, a local test SMTP server, and `STORAGE_DRIVER=local`.
+  - Exercising `/api/v1/health`, registration, email verification from the local SMTP server, org/customer/catalog/quotation creation, quotation send/issuance, share link creation, and public document JSON + PDF download.
+  - Stopping the API with `SIGTERM`.
+  - Running `scripts/backup.sh` and `scripts/restore.sh` via Git Bash against PostgreSQL 16 (including non-empty DB refusal, invalid `STORAGE_LOCAL_DIR`, URL-encoded password characters, and verifying the 13 permission rows).
+- **Not runnable on this Windows machine (stated plainly)**:
+  - **`systemd`** (`bizflow-api.service`, `bizflow-backup.service`, `bizflow-backup.timer`) — Windows host with no Linux VM or running Docker daemon.
+  - **`nginx`** (`nginx -t`, live TLS/Nginx access-log generation) — no `nginx` binary or Linux VM on this machine.
+  - **Live Chrome DevTools CSP console check** — started a local Node reverse proxy applying the exact CSP header from `docs/deployment.md` in front of `frontend/dist` and compiled backend, and seeded a test user + share link, but Chrome remote debugging (`DevToolsActivePort`) was not active on this machine so automated Chrome inspection could not connect. Static audit of `frontend/dist` confirmed `https://fonts.googleapis.com` and `https://fonts.gstatic.com` are the only external asset origins.
+
+### Rework 1 Verification Results
+
+- Backend `npm run lint`: `Found 0 warnings and 0 errors.`
+- Backend `tsc --noEmit`: exit code `0`
+- Backend `npm run test`: `Test Files 27 passed (27) | Tests 253 passed (253)`
+- Backend `npm run build`: exit code `0`
+- Backend `npm run test:e2e -- --no-file-parallelism`:
+  ```text
+  Test Files  32 passed (32)
+       Tests  240 passed (240)
+    Duration  356.05s
+  ```
+- Frontend `VITE_API_URL=/api/v1 npm run build`: `✓ built in 13.52s` (exit code `0`)
+

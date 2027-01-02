@@ -12,6 +12,7 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { DataSource } from 'typeorm';
 import { EMAIL_PROVIDER, type EmailProvider } from '../common/email/email-provider.interface.js';
+import { extractSafeMailErrorCode } from '../common/email/smtp-email.provider.js';
 import { TenantContextStore } from '../common/tenant-context/tenant-context.store.js';
 import { JwtPayload } from '../common/types/jwt-payload.type.js';
 import { User } from '../users/entities/user.entity.js';
@@ -202,9 +203,9 @@ export class AuthService {
     try {
       await this.sendVerificationMail(recipient, rawToken);
     } catch (err) {
-      // Never log the verification link, token, or email address.
-      const reason = err instanceof Error ? err.message : 'unknown error';
-      this.logger.error(`Failed to send verification email: ${reason}`);
+      // Never log the mail error message, link, token, or recipient address.
+      const { code } = extractSafeMailErrorCode(err);
+      this.logger.error(`Failed to send verification email (${code})`);
     }
   }
 
@@ -225,8 +226,8 @@ export class AuthService {
       }
     } catch (err) {
       // Never log the verification link, token, or email address, and never fail registration.
-      const reason = err instanceof Error ? err.message : 'unknown error';
-      this.logger.error(`Failed to issue verification email token: ${reason}`);
+      const { code } = extractSafeMailErrorCode(err);
+      this.logger.error(`Failed to issue verification email token (${code})`);
     }
   }
 
@@ -269,9 +270,9 @@ export class AuthService {
           `If you did not request this, you can safely ignore this email.`,
       });
     } catch (err) {
-      // Never log the reset link or token.
-      const reason = err instanceof Error ? err.message : 'unknown error';
-      this.logger.error(`Failed to send password reset email: ${reason}`);
+      // Never log the mail error message, reset link, token, or recipient address.
+      const { code } = extractSafeMailErrorCode(err);
+      this.logger.error(`Failed to send password reset email (${code})`);
     }
   }
 

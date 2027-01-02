@@ -280,9 +280,17 @@ pg_dump \
 
 The example below deploys the frontend and single API instance on one Linux server (e.g. Ubuntu/Debian) behind Nginx with TLS, systemd supervision, graceful `SIGTERM` shutdown, and scheduled off-server backups.
 
-### 1. systemd service unit (`/etc/systemd/system/bizflow-api.service`)
+### 1. Create the service user, storage directory, and systemd service unit
 
-Store secrets in `/etc/bizflow/api.env` owned by `root:bizflow` with mode `0640` (including `NODE_ENV=production` and `TRUST_PROXY_HOPS=1`).
+Create the unprivileged `bizflow` system user and the local document storage directory before starting the service (systemd refuses to start a unit whose `ReadWritePaths` directory does not exist):
+
+```bash
+sudo useradd --system --home-dir /opt/bizflow --shell /usr/sbin/nologin bizflow
+sudo install -d -o bizflow -g bizflow -m 0750 /var/lib/bizflow/storage
+sudo install -d -o root -g bizflow -m 0750 /etc/bizflow
+```
+
+Store secrets in `/etc/bizflow/api.env` owned by `root:bizflow` with mode `0640` (including `NODE_ENV=production` and `TRUST_PROXY_HOPS=1`), then create `/etc/systemd/system/bizflow-api.service`:
 
 ```ini
 [Unit]
@@ -317,13 +325,32 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now bizflow-api.service
 ```
 
-When stopped or restarted (`systemctl stop bizflow-api`), systemd sends `SIGTERM`. The NestJS process (`app.enableShutdownHooks()`) stops accepting new connections, finishes in-flight requests, closes PostgreSQL, Redis, and BullMQ connections, and exits cleanly.
+When stopped or restarted (`systemctl stop bizflow-api`), systemd sends `SIGTERM`. The NestJS process (`app.enableShutdownHooks()`) stops accepting new connections, finishes in-flight requests (including platform and background DB work, whose pools close in `onApplicationShutdown`), closes PostgreSQL, Redis, and BullMQ connections, and exits cleanly.
 
-### 2. HTTPS reverse proxy with SPA fallback and security headers (`/etc/nginx/sites-available/bizflow.conf`)
+### 2. HTTPS reverse proxy with SPA fallback, security headers, and share-token log masking (`/etc/nginx/sites-available/bizflow.conf`)
 
 Set `TRUST_PROXY_HOPS=1` in `/etc/bizflow/api.env` so Express reads the client IP from the single Nginx hop and per-IP rate limiting works accurately.
 
+Public document share tokens (`/d/<token>` and `/api/v1/public/documents/<token>`) grant direct access to the document (and allow accepting/declining quotations). The Nginx configuration below masks these tokens in the access log via `map` + `log_format bizflow_masked`, and keeps `error_log` at `error` level (`log_not_found off` on the share locations) so share tokens are not written to either access or error logs.
+
 ```nginx
+# Mask public document share tokens in both request URI and Referer before writing to the access log.
+map $request_uri $bizflow_masked_uri {
+    ~^(/d/)[^/?]+(.*)$                         $1[REDACTED]$2;
+    ~^(/api/v1/public/documents/)[^/?]+(.*)$   $1[REDACTED]$2;
+    default                                    $request_uri;
+}
+
+map $http_referer $bizflow_masked_referer {
+    ~^(https?://[^/]+/d/)[^/?#]+(.*)$                       $1[REDACTED]$2;
+    ~^(https?://[^/]+/api/v1/public/documents/)[^/?#]+(.*)$ $1[REDACTED]$2;
+    default                                                 $http_referer;
+}
+
+log_format bizflow_masked '$remote_addr - $remote_user [$time_local] '
+                          '"$request_method $bizflow_masked_uri $server_protocol" '
+                          '$status $body_bytes_sent "$bizflow_masked_referer" "$http_user_agent"';
+
 server {
     listen 80;
     listen [::]:80;
@@ -341,15 +368,29 @@ server {
     ssl_protocols       TLSv1.2 TLSv1.3;
     ssl_prefer_server_ciphers on;
 
-    # Security headers
+    access_log /var/log/nginx/bizflow.access.log bizflow_masked;
+    error_log  /var/log/nginx/bizflow.error.log error;
+
+    # Security headers (allow Google Fonts loaded by frontend/index.html)
     add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "DENY" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
     add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
-    add_header Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none';" always;
+    add_header Content-Security-Policy "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'none';" always;
 
     # Reverse proxy to the single BizFlow API instance
+    location /api/v1/public/documents/ {
+        log_not_found off;
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
+    }
+
     location /api/v1/ {
         proxy_pass http://127.0.0.1:3000;
         proxy_http_version 1.1;
@@ -364,10 +405,23 @@ server {
     root /opt/bizflow/frontend/dist;
     index index.html;
 
+    location /d/ {
+        log_not_found off;
+        try_files $uri /index.html;
+    }
+
     location / {
         try_files $uri $uri/ /index.html;
     }
 }
+```
+
+Example resulting access log lines when opening a public share link and fetching its document/PDF:
+
+```text
+203.0.113.10 - - [02/Jan/2027:12:00:00 +0000] "GET /d/[REDACTED] HTTP/2.0" 200 1680 "-" "Mozilla/5.0 ..."
+203.0.113.10 - - [02/Jan/2027:12:00:00 +0000] "GET /api/v1/public/documents/[REDACTED] HTTP/2.0" 200 842 "-" "Mozilla/5.0 ..."
+203.0.113.10 - - [02/Jan/2027:12:00:01 +0000] "GET /api/v1/public/documents/[REDACTED]/pdf HTTP/2.0" 200 19440 "-" "Mozilla/5.0 ..."
 ```
 
 Reload Nginx after validating the config (`sudo nginx -t && sudo systemctl reload nginx`).

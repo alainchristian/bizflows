@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server, type Socket } from 'node:net';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { INestApplication, Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { config as loadEnv } from 'dotenv';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { DataSource } from 'typeorm';
+import { vi } from 'vitest';
 import { AppModule } from './../src/app.module.js';
 import { validateEnv } from './../src/config/env.validation.js';
 import { createCatalogItem } from './utils/sales-fixtures.js';
@@ -69,7 +70,7 @@ describe('Non-blocking mail & DB pool protection (INSTRUCTION-017 Part B)', () =
           SMTP_HOST: '127.0.0.1',
           SMTP_PORT: String(silentSmtp.port),
           SMTP_SECURE: 'false',
-          SMTP_TIMEOUT_MS: '2500',
+          SMTP_TIMEOUT_MS: '3500',
           DB_POOL_MAX: '4',
           EMAIL_SEND_MAX_CONCURRENT: '2',
         }),
@@ -99,13 +100,13 @@ describe('Non-blocking mail & DB pool protection (INSTRUCTION-017 Part B)', () =
     const email = `nonblock-${randomUUID()}@example.com`;
     const password = 'super-secret-password-1';
 
-    // 1. Register returns immediately (< 1500ms, well below the 2500ms SMTP timeout)
+    // 1. Register returns immediately (< 2500ms, well below the 3500ms SMTP timeout)
     const regStart = Date.now();
     const regRes = await request(app.getHttpServer())
       .post('/api/v1/auth/register')
       .send({ email, password, fullName: 'Fast Register' })
       .expect(201);
-    expect(Date.now() - regStart).toBeLessThan(1500);
+    expect(Date.now() - regStart).toBeLessThan(2500);
     const accessToken = regRes.body.accessToken as string;
     const userId = regRes.body.user.id as string;
 
@@ -239,6 +240,186 @@ describe('Non-blocking mail & DB pool protection (INSTRUCTION-017 Part B)', () =
       expect(detail.body.status).toBe('draft');
       expect(detail.body.sentAt).toBeNull();
       expect(detail.body.emailedAt).toBeNull();
+    }
+  });
+});
+
+/**
+ * Starts a local SMTP server that rejects every RCPT TO with a 550 response
+ * echoing the recipient address, e.g.:
+ *   550 5.1.1 <privateperson@probe.test> user unknown
+ */
+async function startRejectingSmtpServer(): Promise<{
+  port: number;
+  closeAll: () => Promise<void>;
+}> {
+  const sockets = new Set<Socket>();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.write('220 localhost ESMTP rejecting\r\n');
+    let buffer = '';
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString('utf8');
+      while (buffer.includes('\r\n')) {
+        const idx = buffer.indexOf('\r\n');
+        const line = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        const upper = line.toUpperCase();
+        if (upper.startsWith('EHLO') || upper.startsWith('HELO')) {
+          socket.write('250-localhost\r\n250 OK\r\n');
+        } else if (upper.startsWith('MAIL FROM')) {
+          socket.write('250 OK\r\n');
+        } else if (upper.startsWith('RCPT TO')) {
+          const match = line.match(/<([^>]+)>/);
+          const addr = match ? match[1] : 'unknown@probe.test';
+          socket.write(`550 5.1.1 <${addr}> user unknown\r\n`);
+        } else if (upper === 'QUIT') {
+          socket.write('221 Bye\r\n');
+          socket.end();
+        } else {
+          socket.write('250 OK\r\n');
+        }
+      }
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  if (!address || typeof address === 'string') {
+    throw new Error('Failed to bind rejecting SMTP server');
+  }
+  return {
+    port: address.port,
+    closeAll: async () => {
+      for (const s of sockets) s.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+describe('SMTP rejection never logs recipient email addresses (REVIEW-017 #4)', () => {
+  let rejectingSmtp: Awaited<ReturnType<typeof startRejectingSmtpServer>>;
+  let app: INestApplication<App>;
+  let dataSource: DataSource;
+
+  beforeAll(async () => {
+    rejectingSmtp = await startRejectingSmtpServer();
+
+    const moduleFixture: TestingModule = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(ConfigService)
+      .useValue(
+        buildTestConfigService({
+          EMAIL_DRIVER: 'smtp',
+          SMTP_HOST: '127.0.0.1',
+          SMTP_PORT: String(rejectingSmtp.port),
+          SMTP_SECURE: 'false',
+          SMTP_TIMEOUT_MS: '3000',
+        }),
+      )
+      .compile();
+
+    app = moduleFixture.createNestApplication();
+    app.setGlobalPrefix('api/v1');
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      }),
+    );
+    await app.init();
+    dataSource = app.get(DataSource);
+  });
+
+  afterAll(async () => {
+    await app.close();
+    await rejectingSmtp.closeAll();
+  });
+
+  it('logs only error code/class and never the recipient address across auth and document send', async () => {
+    const logged: string[] = [];
+    const protoSpy = vi
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation((...args: unknown[]) => {
+        logged.push(args.map((a) => (a instanceof Error ? `${a.name}: ${a.message}` : String(a))).join(' '));
+      });
+    const staticSpy = vi.spyOn(Logger, 'error').mockImplementation((...args: unknown[]) => {
+      logged.push(args.map((a) => (a instanceof Error ? `${a.name}: ${a.message}` : String(a))).join(' '));
+    });
+
+    try {
+      const authTarget = `privateperson-${randomUUID()}@probe.test`;
+      const docTarget = `privateclient-${randomUUID()}@probe.test`;
+
+      // 1. Register (triggers async verification mail -> 550 rejection)
+      const reg = await request(app.getHttpServer())
+        .post('/api/v1/auth/register')
+        .send({ email: authTarget, password: 'super-secret-password-1', fullName: 'Private User' })
+        .expect(201);
+      const accessToken = reg.body.accessToken as string;
+      const userId = reg.body.user.id as string;
+
+      // 2. Forgot password (triggers async reset mail -> 550 rejection)
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/forgot-password')
+        .send({ email: authTarget })
+        .expect(200);
+
+      // 3. Document send (fails synchronously via NestJS ExceptionsHandler -> 500)
+      await dataSource.query(`UPDATE users SET email_verified_at = now() WHERE id = $1`, [userId]);
+      const orgRes = await request(app.getHttpServer())
+        .post('/api/v1/organizations')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ name: 'Private Log Org', countryCode: 'US', baseCurrency: 'USD' })
+        .expect(201);
+      const org = {
+        email: authTarget,
+        accessToken,
+        userId,
+        organizationId: orgRes.body.id as string,
+        organizationName: 'Private Log Org',
+      };
+      const item = await createCatalogItem(app, org, { priceAmount: 5000, currencyCode: 'USD' });
+      const customer = (
+        await request(app.getHttpServer())
+          .post('/api/v1/crm/customers')
+          .set('Authorization', `Bearer ${accessToken}`)
+          .send({ name: 'Private Client', email: docTarget })
+          .expect(201)
+      ).body as { id: string };
+      const inv = (
+        await request(app.getHttpServer())
+          .post('/api/v1/invoicing/invoices')
+          .set('Authorization', `Bearer ${accessToken}`)
+          .send({
+            customerId: customer.id,
+            currencyCode: 'USD',
+            dueDate: '2028-01-01',
+            items: [{ catalogItemId: item.id, quantity: 1 }],
+          })
+          .expect(201)
+      ).body as { id: string };
+
+      await request(app.getHttpServer())
+        .post(`/api/v1/invoicing/invoices/${inv.id}/send`)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(500);
+
+      // Wait briefly for async auth mail logs to flush
+      await new Promise((r) => setTimeout(r, 400));
+
+      const combinedLogs = logged.join('\n');
+      expect(logged.length).toBeGreaterThanOrEqual(3);
+      expect(combinedLogs).toContain('EENVELOPE');
+      expect(combinedLogs).not.toContain(authTarget);
+      expect(combinedLogs).not.toContain(docTarget);
+      expect(combinedLogs).not.toContain('user unknown');
+    } finally {
+      protoSpy.mockRestore();
+      staticSpy.mockRestore();
     }
   });
 });

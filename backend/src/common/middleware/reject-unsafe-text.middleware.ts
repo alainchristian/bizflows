@@ -3,6 +3,8 @@ import type { NextFunction, Request, Response } from 'express';
 
 const UNSAFE_TEXT_MESSAGE =
   'Request input must not contain NUL characters or unpaired surrogates';
+const TOO_DEEP_MESSAGE = 'Request input exceeds maximum nesting depth';
+export const MAX_INPUT_NESTING_DEPTH = 32;
 
 /**
  * Returns true if `value` contains a NUL character (U+0000) or an unpaired
@@ -28,36 +30,60 @@ export function stringHasNulOrLoneSurrogate(value: string): boolean {
   return false;
 }
 
+export type InputInspectionResult = 'ok' | 'unsafe_text' | 'too_deep';
+
 /**
- * Recursively inspects strings, arrays, and plain objects (both keys and values)
- * without mutating anything.
+ * Iteratively inspects strings, arrays, and plain objects (both keys and values)
+ * without mutating anything or overflowing the JS call stack.
+ * Rejects any nesting deeper than `maxDepth` (default 32) instead of silently
+ * skipping deeper branches.
  */
-export function valueHasNulOrLoneSurrogate(value: unknown, depth = 0): boolean {
-  if (depth > 32 || value === null || value === undefined) {
-    return false;
-  }
-  if (typeof value === 'string') {
-    return stringHasNulOrLoneSurrogate(value);
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      if (valueHasNulOrLoneSurrogate(item, depth + 1)) {
-        return true;
+export function inspectValueForUnsafeTextOrDepth(
+  root: unknown,
+  maxDepth = MAX_INPUT_NESTING_DEPTH,
+): InputInspectionResult {
+  const stack: Array<{ value: unknown; depth: number }> = [{ value: root, depth: 0 }];
+
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    const { value, depth } = frame;
+
+    if (value === null || value === undefined) {
+      continue;
+    }
+    if (typeof value === 'string') {
+      if (stringHasNulOrLoneSurrogate(value)) {
+        return 'unsafe_text';
+      }
+      continue;
+    }
+    if (typeof value !== 'object') {
+      continue;
+    }
+    if (depth >= maxDepth) {
+      return 'too_deep';
+    }
+    if (Array.isArray(value)) {
+      for (let i = value.length - 1; i >= 0; i -= 1) {
+        stack.push({ value: value[i], depth: depth + 1 });
+      }
+    } else {
+      const entries = Object.entries(value as Record<string, unknown>);
+      for (let i = entries.length - 1; i >= 0; i -= 1) {
+        const [key, entry] = entries[i];
+        if (stringHasNulOrLoneSurrogate(key)) {
+          return 'unsafe_text';
+        }
+        stack.push({ value: entry, depth: depth + 1 });
       }
     }
-    return false;
   }
-  if (typeof value === 'object') {
-    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      if (
-        stringHasNulOrLoneSurrogate(key) ||
-        valueHasNulOrLoneSurrogate(entry, depth + 1)
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
+
+  return 'ok';
+}
+
+export function valueHasNulOrLoneSurrogate(value: unknown): boolean {
+  return inspectValueForUnsafeTextOrDepth(value) !== 'ok';
 }
 
 function rawUrlSegmentHasNulOrLoneSurrogate(raw: string | undefined): boolean {
@@ -79,10 +105,10 @@ function rawUrlSegmentHasNulOrLoneSurrogate(raw: string | undefined): boolean {
 
 /**
  * Central middleware applied to every route (tenant, platform, and public)
- * before any database transaction is opened. Rejects NUL characters and
- * unpaired UTF-16 surrogates in request paths, query strings, and bodies
- * (including nested objects, arrays, and keys) with 400 Bad Request so they
- * never reach PostgreSQL text/jsonb columns and cause 500 errors.
+ * before any database transaction is opened. Rejects NUL characters, unpaired
+ * UTF-16 surrogates, and excessively nested payloads (> 32 levels) in request
+ * paths, query strings, and bodies (including nested objects, arrays, and keys)
+ * with 400 Bad Request so they never cause 500 errors or stack overflows.
  * Nothing is silently altered.
  */
 @Injectable()
@@ -91,13 +117,21 @@ export class RejectUnsafeTextMiddleware implements NestMiddleware {
     if (
       rawUrlSegmentHasNulOrLoneSurrogate(req.originalUrl) ||
       rawUrlSegmentHasNulOrLoneSurrogate(req.url) ||
-      rawUrlSegmentHasNulOrLoneSurrogate(req.path) ||
-      valueHasNulOrLoneSurrogate(req.params) ||
-      valueHasNulOrLoneSurrogate(req.query) ||
-      valueHasNulOrLoneSurrogate(req.body)
+      rawUrlSegmentHasNulOrLoneSurrogate(req.path)
     ) {
       throw new BadRequestException(UNSAFE_TEXT_MESSAGE);
     }
+
+    for (const part of [req.params, req.query, req.body]) {
+      const result = inspectValueForUnsafeTextOrDepth(part);
+      if (result === 'unsafe_text') {
+        throw new BadRequestException(UNSAFE_TEXT_MESSAGE);
+      }
+      if (result === 'too_deep') {
+        throw new BadRequestException(TOO_DEEP_MESSAGE);
+      }
+    }
+
     next();
   }
 }

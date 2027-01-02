@@ -1,4 +1,4 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource, EntityManager, EntityTarget, ObjectLiteral, Repository } from 'typeorm';
 import { PlatformAuditLog } from './entities/platform-audit-log.entity.js';
@@ -10,9 +10,13 @@ import { PlatformUser } from './entities/platform-user.entity.js';
  *
  * Never shared with the tenant (`DATABASE_URL` / `bizflow_app`) or background
  * job (`SYSTEM_DATABASE_URL` / `bizflow_system`) data sources.
+ *
+ * Closes in `onApplicationShutdown` (after the HTTP server finishes in-flight
+ * requests) rather than `onModuleDestroy` so in-flight platform requests
+ * complete cleanly during SIGTERM shutdown.
  */
 @Injectable()
-export class PlatformDataSourceService implements OnModuleInit, OnModuleDestroy {
+export class PlatformDataSourceService implements OnModuleInit, OnApplicationShutdown {
   private readonly dataSource: DataSource;
 
   constructor(configService: ConfigService) {
@@ -30,7 +34,7 @@ export class PlatformDataSourceService implements OnModuleInit, OnModuleDestroy 
     }
   }
 
-  async onModuleDestroy(): Promise<void> {
+  async onApplicationShutdown(): Promise<void> {
     if (this.dataSource.isInitialized) {
       await this.dataSource.destroy();
     }
