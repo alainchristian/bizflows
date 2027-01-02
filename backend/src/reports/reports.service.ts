@@ -1,9 +1,10 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import {
   formatDateInTimezone,
   localMidnightToUtcIso,
   normalizeTimezoneOrUtc,
 } from '../common/intl/reference-data.js';
+import { ExpensesService } from '../expenses/expenses.service.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
 import {
   CustomerSortBy,
@@ -20,6 +21,7 @@ import type {
   ComparisonWindow,
   CustomerPerformanceReportResponse,
   DateRangeWindow,
+  ExpensesReportResponse,
   OverviewReportResponse,
   PaginationMeta,
   PeriodDelta,
@@ -52,6 +54,7 @@ export class ReportsService {
   constructor(
     private readonly reportsRepository: ReportsRepository,
     private readonly organizationsService: OrganizationsService,
+    @Optional() private readonly expensesService?: ExpensesService,
   ) {}
 
   async getOverview(query: ReportQueryDto): Promise<OverviewReportResponse> {
@@ -383,6 +386,77 @@ export class ReportsService {
     };
   }
 
+  async getExpenses(query: ReportQueryDto): Promise<ExpensesReportResponse> {
+    const { currencyCode, availableCurrencies, timezone } = await this.resolveOrgContext(
+      query.currencyCode,
+    );
+    const resolved = this.resolveWindow(query, new Date(), timezone);
+
+    const currentCol = await this.reportsRepository.getCollectionsSummary(
+      currencyCode,
+      resolved.fromTs,
+      resolved.toExclusiveTs,
+      {},
+    );
+    const prevCol = await this.reportsRepository.getCollectionsSummary(
+      currencyCode,
+      resolved.prevFromTs,
+      resolved.prevToExclusiveTs,
+      {},
+    );
+
+    const emptySummary = { totalAmount: 0, count: 0, byCategory: [] };
+    const currentExp = this.expensesService
+      ? await this.expensesService.getPeriodSummaryForReport(
+          currencyCode,
+          resolved.period.from,
+          resolved.period.to,
+        )
+      : emptySummary;
+    const prevExp = this.expensesService
+      ? await this.expensesService.getPeriodSummaryForReport(
+          currencyCode,
+          resolved.comparisonPeriod.from,
+          resolved.comparisonPeriod.to,
+        )
+      : emptySummary;
+
+    const currentNet = currentCol.netCollected - currentExp.totalAmount;
+    const prevNet = prevCol.netCollected - prevExp.totalAmount;
+    const netDelta = buildDelta(currentNet, prevNet);
+
+    return {
+      meta: this.buildMeta(
+        currencyCode,
+        availableCurrencies,
+        resolved.period,
+        resolved.comparisonPeriod,
+      ),
+      summary: {
+        moneyCollected: buildDelta(currentCol.netCollected, prevCol.netCollected),
+        totalExpenses: buildDelta(currentExp.totalAmount, prevExp.totalAmount),
+        moneyInMinusMoneyOut: {
+          label: 'Money in minus money out',
+          amount: currentNet,
+          previousAmount: prevNet,
+          deltaAmount: netDelta.deltaAmount,
+          deltaPercent: netDelta.deltaPercent,
+        },
+        expenseCount: currentExp.count,
+      },
+      byCategory: currentExp.byCategory.map((c) => ({
+        categoryId: c.categoryId,
+        categoryName: c.categoryName,
+        totalAmount: c.totalAmount,
+        count: c.count,
+        sharePercent:
+          currentExp.totalAmount > 0
+            ? Math.round((c.totalAmount / currentExp.totalAmount) * 10000) / 100
+            : 0,
+      })),
+    };
+  }
+
   private async resolveOrgContext(requested?: string): Promise<{
     currencyCode: string;
     availableCurrencies: string[];
@@ -390,8 +464,13 @@ export class ReportsService {
   }> {
     const org = await this.organizationsService.getCurrentOrganization();
     const available = await this.reportsRepository.getAvailableCurrencies();
+    const expenseCurrencies = this.expensesService
+      ? await this.expensesService.getAvailableCurrenciesForReport()
+      : [];
     const currencyCode = requested ?? org.baseCurrency;
-    const merged = Array.from(new Set([org.baseCurrency, ...available, currencyCode])).sort();
+    const merged = Array.from(
+      new Set([org.baseCurrency, ...available, ...expenseCurrencies, currencyCode]),
+    ).sort();
     const timezone = normalizeTimezoneOrUtc(org.timezone);
     return { currencyCode, availableCurrencies: merged, timezone };
   }

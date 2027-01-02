@@ -332,3 +332,28 @@ export interface TaxReportResponse {
     pagination: PaginationMeta;
   };
 }
+
+export interface ExpensesByCategoryReportRow {
+  categoryId: string;
+  categoryName: string;
+  totalAmount: number;
+  count: number;
+  sharePercent: number;
+}
+
+export interface ExpensesReportResponse {
+  meta: ReportMeta;
+  summary: {
+    moneyCollected: PeriodDelta;
+    totalExpenses: PeriodDelta;
+    moneyInMinusMoneyOut: {
+      label: 'Money in minus money out';
+      amount: number;
+      previousAmount: number;
+      deltaAmount: number;
+      deltaPercent: number | null;
+    };
+    expenseCount: number;
+  };
+  byCategory: ExpensesByCategoryReportRow[];
+}

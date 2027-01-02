@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AuditModule } from '../audit/audit.module.js';
 import { CommonGuardsModule } from '../common/guards/common-guards.module.js';
+import { ExpensesModule } from '../expenses/expenses.module.js';
 import { OrganizationsModule } from '../organizations/organizations.module.js';
 import { ReportsController } from './reports.controller.js';
 import {
@@ -12,7 +13,7 @@ import { ReportsService } from './reports.service.js';
 import { ReportsRepository } from './repositories/reports.repository.js';
 
 @Module({
-  imports: [OrganizationsModule, CommonGuardsModule, AuditModule],
+  imports: [OrganizationsModule, CommonGuardsModule, AuditModule, ExpensesModule],
   controllers: [ReportsController],
   providers: [
     ReportsRepository,

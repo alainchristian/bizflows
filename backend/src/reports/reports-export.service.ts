@@ -4,6 +4,7 @@ import {
   localMidnightToUtcIso,
   normalizeTimezoneOrUtc,
 } from '../common/intl/reference-data.js';
+import { ExpensesService } from '../expenses/expenses.service.js';
 import { OrganizationsService } from '../organizations/organizations.service.js';
 import {
   csvNumber,
@@ -32,6 +33,8 @@ export class ReportsExportService {
     @Optional()
     @Inject(REPORTS_EXPORT_MAX_ROWS)
     private readonly maxRows: number = DEFAULT_REPORTS_EXPORT_MAX_ROWS,
+    @Optional()
+    private readonly expensesService?: ExpensesService,
   ) {}
 
   async buildCsvExport(
@@ -335,6 +338,46 @@ export class ReportsExportService {
               csvNumber(formatCsvAmount(r.taxAmount, currencyCode)),
               csvNumber(formatCsvAmount(r.grossAmount, currencyCode)),
               csvText(currencyCode),
+            ]),
+          ),
+        };
+      }
+
+      case ReportExportType.EXPENSES: {
+        const rows = this.expensesService
+          ? await this.expensesService.listForReportExport(
+              currencyCode,
+              resolvedWindow!.period.from,
+              resolvedWindow!.period.to,
+              { limit: queryLimit },
+            )
+          : [];
+        this.assertWithinRowLimit(rows.length);
+        return {
+          headers: [
+            'Date',
+            'Category',
+            'Description',
+            'Supplier',
+            'Payment Method',
+            'Reference',
+            'Status',
+            'Amount',
+            'Currency',
+            'Recorded By',
+          ],
+          lines: rows.map((r) =>
+            formatCsvRow([
+              csvText(r.expenseDate),
+              csvText(r.categoryName),
+              csvText(r.description),
+              csvText(r.supplierName ?? ''),
+              csvText(r.paymentMethod ?? ''),
+              csvText(r.reference ?? ''),
+              csvText(r.status),
+              csvNumber(formatCsvAmount(r.amount, currencyCode)),
+              csvText(currencyCode),
+              csvText(r.createdByName),
             ]),
           ),
         };

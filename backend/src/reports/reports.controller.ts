@@ -62,6 +62,12 @@ export class ReportsController {
     return this.reportsService.getTaxes(query);
   }
 
+  @Get('expenses')
+  @RequirePermission(Permission.REPORTS_VIEW)
+  getExpenses(@Query() query: ReportQueryDto) {
+    return this.reportsService.getExpenses(query);
+  }
+
   @Get('export')
   @RequirePermission(Permission.REPORTS_EXPORT)
   async exportCsv(
