@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { AuditModule } from '../audit/audit.module.js';
 import { EmailModule } from '../common/email/email.module.js';
 import { CommonGuardsModule } from '../common/guards/common-guards.module.js';
+import { MembershipsModule } from '../common/memberships/memberships.module.js';
 import { PdfModule } from '../common/pdf/pdf.module.js';
 import { StorageModule } from '../common/storage/storage.module.js';
 import { CrmModule } from '../crm/crm.module.js';
@@ -22,6 +23,7 @@ import { TaxRulesService } from './tax-rules.service.js';
   imports: [
     AuditModule,
     CommonGuardsModule,
+    MembershipsModule,
     CrmModule,
     OrganizationsModule,
     StorageModule,

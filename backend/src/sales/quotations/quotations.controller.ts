@@ -1,4 +1,15 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { RequirePermission } from '../../common/decorators/require-permission.decorator.js';
 import { EmailVerifiedGuard } from '../../common/guards/email-verified.guard.js';
@@ -8,6 +19,7 @@ import { PermissionGuard } from '../../common/guards/permission.guard.js';
 import { Permission } from '../../common/permissions/permission.enum.js';
 import type { JwtPayload } from '../../common/types/jwt-payload.type.js';
 import { CreateQuotationDto } from './dto/create-quotation.dto.js';
+import { MarkAllAnswersSeenDto } from './dto/mark-all-answers-seen.dto.js';
 import { UpdateQuotationDto } from './dto/update-quotation.dto.js';
 import { QuotationsService } from './quotations.service.js';
 
@@ -20,6 +32,22 @@ export class QuotationsController {
   @Get()
   list() {
     return this.quotationsService.list();
+  }
+
+  @RequirePermission(Permission.SALES_QUOTATIONS_VIEW)
+  @Get('unseen-answers')
+  listUnseenCustomerAnswers(@CurrentUser() user: JwtPayload) {
+    return this.quotationsService.listUnseenCustomerAnswers(user.sub);
+  }
+
+  @RequirePermission(Permission.SALES_QUOTATIONS_MANAGE)
+  @Post('unseen-answers/mark-all-seen')
+  @HttpCode(HttpStatus.OK)
+  markAllResponsesSeen(
+    @Body() dto: MarkAllAnswersSeenDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.quotationsService.markAllResponsesSeen(dto.upToQuotationId, user.sub);
   }
 
   @RequirePermission(Permission.SALES_QUOTATIONS_VIEW)
@@ -75,5 +103,12 @@ export class QuotationsController {
   @Post(':id/expire')
   expire(@Param('id', ParseUUIDPipe) id: string) {
     return this.quotationsService.expire(id);
+  }
+
+  @RequirePermission(Permission.SALES_QUOTATIONS_MANAGE)
+  @Post(':id/mark-response-seen')
+  @HttpCode(HttpStatus.OK)
+  markResponseSeen(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: JwtPayload) {
+    return this.quotationsService.markResponseSeen(id, user.sub);
   }
 }
