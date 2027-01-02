@@ -87,3 +87,20 @@ Fix: in both scripts use `DB_VARS="$(... node -e ...)" || exit 1` then `eval "$D
 
 ### When done
 Update `docs/supervision/reports/REPORT-017.md`, push `supervision/017`, and stop.
+
+---
+
+## Review of rework 2
+
+**Verdict: ACCEPTED.**
+
+Only `docs/` and `scripts/` changed since rework 1, so the test results above still apply (no backend or frontend code changed).
+
+Re-tested here:
+- **A.** Guide's Nginx configuration, including plain `http` and with the API stopped: 0 log lines contain a share token.
+- **B.** The guide now gives `VITE_API_URL=/api/v1`; a build made that way was already tested through Nginx in the previous round.
+- **C.** Unparseable URL, unencoded `#`, missing database, missing user and unknown parameter all exit 1 and write no file. Backup and restore still work with a difficult password.
+
+### Noted, not required
+- An IPv6 address in the database URL (`[::1]`) is passed with its brackets and will fail with a connection error. It fails loudly.
+- The systemd units have never been run. Treat the first real server setup as a rehearsal: start and stop the service, run the backup timer once, and restore from that backup.
