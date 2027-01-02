@@ -83,6 +83,12 @@ export class Quotation {
   @Column({ type: 'varchar', length: 500, name: 'response_reason', nullable: true })
   responseReason!: string | null;
 
+  @Column({ type: 'timestamptz', name: 'response_seen_at', nullable: true })
+  responseSeenAt!: Date | null;
+
+  @Column({ type: 'uuid', name: 'response_seen_by_user_id', nullable: true })
+  responseSeenByUserId!: string | null;
+
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date;
 

@@ -4,15 +4,20 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { AuditService } from '../../audit/audit.service.js';
 import { CustomersService } from '../../crm/customers.service.js';
 import { EMAIL_PROVIDER } from '../../common/email/email-provider.interface.js';
 import type { EmailProvider } from '../../common/email/email-provider.interface.js';
+import { MembershipsService } from '../../common/memberships/memberships.service.js';
+import { Permission } from '../../common/permissions/permission.enum.js';
+import { roleHasPermission } from '../../common/permissions/role-permissions.js';
 import { OrganizationsService } from '../../organizations/organizations.service.js';
 import { PdfService } from '../../common/pdf/pdf.service.js';
 import { STORAGE_PROVIDER } from '../../common/storage/storage-provider.interface.js';
 import type { StorageProvider } from '../../common/storage/storage-provider.interface.js';
+import { TenantContextStore } from '../../common/tenant-context/tenant-context.store.js';
 import { CatalogItemsService } from '../catalog-items.service.js';
 import { TaxCalculationService } from '../tax-calculation.service.js';
 import type { TaxLineInput, TaxRuleInput } from '../tax-calculation.types.js';
@@ -33,7 +38,32 @@ export interface QuotationDetail extends Quotation {
   items: QuotationItem[];
 }
 
+export interface UnseenCustomerAnswerItem {
+  quotationId: string;
+  quotationNumber: string;
+  customerName: string;
+  outcome: 'accepted' | 'declined';
+  responderName: string | null;
+  reason: string | null;
+  respondedAt: string;
+  totalAmount: number;
+  currencyCode: string;
+}
+
+export interface UnseenCustomerAnswersResponse {
+  totalCount: number;
+  canMarkSeen: boolean;
+  items: UnseenCustomerAnswerItem[];
+}
+
+export interface MarkResponseSeenResponse {
+  quotationId: string;
+  seenAt: string;
+  seenByUserId: string | null;
+}
+
 const PDF_SIGNED_URL_TTL_SECONDS = 5 * 60;
+const UNSEEN_ANSWERS_LIMIT = 20;
 
 @Injectable()
 export class QuotationsService {
@@ -49,10 +79,106 @@ export class QuotationsService {
     private readonly pdfService: PdfService,
     @Inject(STORAGE_PROVIDER) private readonly storageProvider: StorageProvider,
     @Inject(EMAIL_PROVIDER) private readonly emailProvider: EmailProvider,
+    @Optional() private readonly membershipsService?: MembershipsService,
+    @Optional() private readonly tenantContext?: TenantContextStore,
   ) {}
 
   list(): Promise<Quotation[]> {
     return this.quotationsRepository.listForCurrentOrganization();
+  }
+
+  async listUnseenCustomerAnswers(actorUserId: string): Promise<UnseenCustomerAnswersResponse> {
+    let canMarkSeen = false;
+    const organizationId = this.tenantContext?.organizationId;
+    if (this.membershipsService && organizationId) {
+      const membership = await this.membershipsService.findMembership(actorUserId, organizationId);
+      if (membership) {
+        canMarkSeen = roleHasPermission(membership.role, Permission.SALES_QUOTATIONS_MANAGE);
+      }
+    }
+
+    const { totalCount, rows } =
+      await this.quotationsRepository.listUnseenCustomerAnswers(UNSEEN_ANSWERS_LIMIT);
+
+    return {
+      totalCount,
+      canMarkSeen,
+      items: rows.map((row) => ({
+        quotationId: row.id,
+        quotationNumber: `Q-${String(row.number).padStart(4, '0')}`,
+        customerName: row.customerName,
+        outcome: row.status === 'accepted' ? 'accepted' : 'declined',
+        responderName: row.responderName,
+        reason: row.responseReason,
+        respondedAt: row.respondedAt.toISOString(),
+        totalAmount: row.totalAmount,
+        currencyCode: row.currencyCode,
+      })),
+    };
+  }
+
+  async markResponseSeen(id: string, actorUserId: string): Promise<MarkResponseSeenResponse> {
+    const quotation = await this.findByIdForUpdate(id);
+    const isAnswered =
+      quotation.status === QuotationStatus.ACCEPTED ||
+      quotation.status === QuotationStatus.REJECTED;
+    if (!isAnswered || quotation.responseSource !== QuotationResponseSource.SHARE_LINK) {
+      throw new ConflictException(
+        'Only customer share-link answers can be marked as seen',
+      );
+    }
+
+    if (quotation.responseSeenAt) {
+      return {
+        quotationId: quotation.id,
+        seenAt: quotation.responseSeenAt.toISOString(),
+        seenByUserId: quotation.responseSeenByUserId,
+      };
+    }
+
+    const stamped = await this.quotationsRepository.markResponseSeenAtomically(
+      quotation.id,
+      actorUserId,
+    );
+    if (!stamped) {
+      const reloaded = await this.findById(id);
+      return {
+        quotationId: reloaded.id,
+        seenAt: (reloaded.responseSeenAt ?? new Date()).toISOString(),
+        seenByUserId: reloaded.responseSeenByUserId,
+      };
+    }
+
+    return {
+      quotationId: quotation.id,
+      seenAt: stamped.seenAt.toISOString(),
+      seenByUserId: stamped.seenByUserId,
+    };
+  }
+
+  async markAllResponsesSeen(
+    upToQuotationId: string,
+    actorUserId: string,
+  ): Promise<{ markedCount: number }> {
+    const reference = await this.findById(upToQuotationId);
+    const isAnswered =
+      reference.status === QuotationStatus.ACCEPTED ||
+      reference.status === QuotationStatus.REJECTED;
+    if (
+      !isAnswered ||
+      reference.responseSource !== QuotationResponseSource.SHARE_LINK ||
+      !reference.respondedAt
+    ) {
+      throw new ConflictException(
+        'The reference quotation does not have a customer share-link answer',
+      );
+    }
+
+    const markedCount = await this.quotationsRepository.markAllResponsesSeenUpTo(
+      reference.id,
+      actorUserId,
+    );
+    return { markedCount };
   }
 
   async findById(id: string): Promise<Quotation> {
